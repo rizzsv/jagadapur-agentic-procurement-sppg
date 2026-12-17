@@ -1,0 +1,116 @@
+# Deploy to Cloud Run on merge to main (INFRA.md §4).
+#
+# Nothing here runs until the checklist in docs/phase-1/DEPLOY_CHECKLIST.md has
+# been completed by a repo owner: the workflow needs a Workload Identity
+# provider and four repository variables. It has never been run.
+#
+# Auth is Workload Identity Federation, so no service account JSON key exists
+# in the repo or in a secret (INFRA.md §4, SECURITY.md §3.1).
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  NODE_VERSION: '24.16.0'
+  REGION: asia-southeast1
+  SERVICE: dapurjaga-api
+  REPOSITORY: dapurjaga
+
+jobs:
+  deploy:
+    name: Build image, migrate, deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Authenticate to Google Cloud
+        id: auth
+        uses: google-github-actions/auth@v3
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
+      - name: Configure Artifact Registry auth
+        run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
+
+      - name: Build and push image
+        id: image
+        run: |
+          IMAGE="${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${REPOSITORY}/${SERVICE}:${GITHUB_SHA}"
+          docker build \
+            --file apps/api/Dockerfile \
+            --build-arg COMMIT_SHA="${GITHUB_SHA}" \
+            --tag "${IMAGE}" \
+            .
+          docker push "${IMAGE}"
+          echo "image=${IMAGE}" >> "${GITHUB_OUTPUT}"
+
+      # Migrations run here, not at container start (DATA.md §6), and over the
+      # direct Neon connection rather than the pooled one.
+      - name: Enable corepack
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply migrations
+        run: pnpm --filter @dapurjaga/api exec prisma migrate deploy
+        env:
+          DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+          DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy "${SERVICE}" \
+            --image "${{ steps.image.outputs.image }}" \
+            --region "${REGION}" \
+            --platform managed \
+            --allow-unauthenticated \
+            --port 8080 \
+            --cpu 1 \
+            --memory 512Mi \
+            --min-instances 0 \
+            --max-instances 3 \
+            --timeout 900 \
+            --set-env-vars "NODE_ENV=production,COMMIT_SHA=${GITHUB_SHA},CORS_ORIGINS=${{ vars.CORS_ORIGINS }},AGENT_MODE=live,DEMO_MODE=true" \
+            --set-secrets "DATABASE_URL=dapurjaga-database-url:latest,JWT_SECRET=dapurjaga-jwt-secret:latest,GEMINI_API_KEY=dapurjaga-gemini-api-key:latest" \
+            --quiet
+
+      - name: Smoke test health endpoint
+        run: |
+          URL="$(gcloud run services describe "${SERVICE}" --region "${REGION}" --format 'value(status.url)')"
+          for attempt in 1 2 3 4 5; do
+            if curl --fail --silent --show-error "${URL}/api/v1/health"; then
+              echo "health ok"
+              exit 0
+            fi
+            echo "attempt ${attempt} failed, retrying after cold start"
+            sleep 10
+          done
+          echo "health check never passed"
+          exit 1

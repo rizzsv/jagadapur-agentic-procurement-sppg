@@ -3,10 +3,13 @@ import { PrismaPg } from '@prisma/adapter-pg';
 
 import { PrismaClient } from '../generated/prisma/client.js';
 
+/** How long the optional warm-up connect may take before it is abandoned. */
+const WARMUP_TIMEOUT_MS = 5_000;
+
 /**
  * Prisma access for the whole API.
  *
- * Connects through @prisma/adapter-pg (DATA.md) over Neon's pooled connection.
+ * Connects through @prisma/adapter-pg over Neon's pooled connection (DATA.md).
  * Migrations use the direct connection from the deploy pipeline instead, never
  * from here and never at container start (DATA.md §6).
  */
@@ -18,9 +21,37 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     super({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
   }
 
-  public async onModuleInit(): Promise<void> {
-    await this.$connect();
-    this.logger.log('Prisma connected');
+  /**
+   * Warms the connection without blocking startup.
+   *
+   * Awaiting $connect here would hold the process in bootstrap whenever the
+   * database is unreachable, and Neon's free tier autosuspends after five
+   * minutes (INFRA.md §1). The app must still come up and let /health report
+   * the database as down, which is more useful than a container that never
+   * becomes ready. Prisma connects lazily on first query regardless.
+   */
+  public onModuleInit(): void {
+    const warmup = Promise.race([
+      this.$connect(),
+      new Promise<never>((_resolve, reject) => {
+        setTimeout(() => {
+          reject(new Error('warm-up connect timed out'));
+        }, WARMUP_TIMEOUT_MS).unref();
+      }),
+    ]);
+
+    void warmup.then(
+      () => {
+        this.logger.log('Prisma connected');
+      },
+      (error: unknown) => {
+        this.logger.warn(
+          `Prisma warm-up connect failed, continuing: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      },
+    );
   }
 
   public async onModuleDestroy(): Promise<void> {
@@ -38,7 +69,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
       await this.$queryRaw`SELECT 1`;
       return now() - startedAt;
     } catch (error) {
-      this.logger.error('Database ping failed', error instanceof Error ? error.stack : undefined);
+      this.logger.error(
+        `Database ping failed: ${error instanceof Error ? error.message : String(error)}`,
+      );
       return null;
     }
   }

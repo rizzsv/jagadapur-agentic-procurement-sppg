@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // TypeScript 6 wants rootDir stated explicitly when a single file is
+    // compiled in isolation, which is what ts-jest does per test file.
+    "rootDir": ".",
+    "noEmit": true
+  }
+}

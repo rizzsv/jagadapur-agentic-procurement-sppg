@@ -1,0 +1,25 @@
+# Keep the build context small and free of anything secret (INFRA.md §3).
+**/node_modules
+**/dist
+**/.next
+**/coverage
+**/.turbo
+
+# Never into an image.
+.env
+.env.*
+!.env.example
+
+.git
+.github
+.vscode
+.idea
+docs
+*.md
+!apps/api/README.md
+
+# Generated inside the build stage, not copied in.
+apps/api/src/generated
+
+docker-compose.yml
+**/*.log
