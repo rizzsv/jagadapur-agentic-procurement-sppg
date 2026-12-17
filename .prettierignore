@@ -1,0 +1,9 @@
+pnpm-lock.yaml
+dist/
+.next/
+coverage/
+apps/api/prisma/migrations/
+
+# Markdown is authored by hand and reviewed as prose; Prettier would reflow the
+# team's tables and Mermaid blocks for no gain.
+*.md

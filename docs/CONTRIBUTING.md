@@ -3,12 +3,12 @@
 ## 1. Branch
 
 - `main` = selalu bisa deploy; diproteksi (wajib PR, CI hijau, 1 review).
-- Branch kerja: `<tipe>/RIZ-<nomor>-<slug>`, contoh `feat/RIZ-215-approval-hash`.
+- Branch kerja: `<tipe>/KAN-<nomor>-<slug>`, contoh `feat/KAN-8-monorepo-ci`. Nomor diambil dari board Jira (`KAN-xx`); kalau task juga punya issue Linear, nomor `RIZ-xxx` ditulis di footer commit.
 - Umur branch ≤ 2 hari; rebase dari `main` sebelum PR.
 
 ## 2. Commit (Conventional Commits)
 
-`<tipe>(<scope>): <ringkas, imperatif>` + footer `Refs: RIZ-215`.
+`<tipe>(<scope>): <ringkas, imperatif>` + footer `Refs: KAN-8` (tambahkan `RIZ-xxx` bila issue Linear-nya ada).
 
 | Tipe | Untuk |
 |---|---|
@@ -65,4 +65,4 @@ Commit yang dibantu AI tetap ditulis dan direview manusia; daftar alat AI dicata
 - Sinkron harian singkat (apa kemarin, hari ini, terhambat).
 - Checkpoint: CP1 22 Des 19.30, CP2 27 Des 19.30, CP3 31 Des 16.00 → demo dari URL live.
 - Setelah **freeze 3 Jan**: hanya `fix` yang disetujui tim. Setelah **submit 6 Jan**: tidak ada commit ke `main` sampai pengumuman.
-- Sumber tugas: Linear proyek DapurJaga (RIZ-207..RIZ-253) dan Task Board di sheet tim.
+- Sumber tugas: board Jira (`KAN-xx`), Linear proyek DapurJaga (RIZ-207..RIZ-253), dan Task Board di sheet tim. Pemetaan `T-xx` → `KAN-xx` → `RIZ-xxx` belum lengkap; selama belum lengkap, kunci Jira yang dipakai di branch dan commit.

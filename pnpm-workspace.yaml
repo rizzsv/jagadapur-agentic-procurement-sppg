@@ -1,0 +1,25 @@
+packages:
+  - 'apps/*'
+  - 'packages/*'
+
+# Supply chain guard (SECURITY.md §3.8): refuse a release younger than 24 hours,
+# so a compromised publish has a window to be caught before it reaches the
+# lockfile. Raise this, never lower it. 1440 minutes = 1 day.
+minimumReleaseAge: 1440
+
+# CI and Docker must install exactly what the lockfile says, never re-resolve.
+preferFrozenLockfile: true
+
+# Install scripts run only where they are needed, and the decision is recorded
+# rather than left to whoever installs next.
+#   true  - the package needs its build step (native engine, binary download)
+#   false - skipped on purpose
+allowBuilds:
+  '@prisma/client': true
+  '@prisma/engines': true
+  prisma: true
+  esbuild: true
+  unrs-resolver: true
+  # Backs `nest start --watch` only, ships prebuilt binaries, and is absent
+  # from the Cloud Run image.
+  '@parcel/watcher': false

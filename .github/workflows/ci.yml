@@ -1,0 +1,89 @@
+# Pull request gate (INFRA.md §4): install frozen -> lint -> typecheck -> test
+# -> prisma validate -> build api + web -> secret scan.
+#
+# No secret and no cloud credential is needed here: nothing in this workflow
+# touches Neon, GCP or Vercel. Deployment lives in deploy.yml.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '24.16.0'
+
+jobs:
+  verify:
+    name: Lint, typecheck, test, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Enable corepack
+        run: corepack enable
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: pnpm test
+
+      # Validates schema syntax and relations only. It opens no connection, so
+      # DATABASE_URL may be a placeholder and never a real credential.
+      - name: Validate Prisma schema
+        run: pnpm prisma:validate
+        env:
+          DATABASE_URL: postgresql://validate:validate@localhost:5432/validate
+          DIRECT_DATABASE_URL: postgresql://validate:validate@localhost:5432/validate
+
+      - name: Build
+        run: pnpm build
+        env:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8080
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # The repo is public (PRD.md §12). A leaked key must fail the PR, not the
+      # post-mortem.
+      - name: Scan history for secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
+          GITLEAKS_ENABLE_SUMMARY: true

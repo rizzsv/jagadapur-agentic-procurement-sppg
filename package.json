@@ -1,0 +1,35 @@
+{
+  "name": "dapurjaga",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agen AI pengadaan bahan pangan untuk satu dapur SPPG program Makan Bergizi Gratis",
+  "license": "MIT",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=24.15.0",
+    "pnpm": ">=12.30.1"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "pnpm -r --sequential run typecheck",
+    "test": "pnpm -r --sequential run test",
+    "build": "pnpm -r --sequential run build",
+    "prisma:validate": "pnpm --filter @dapurjaga/api prisma:validate",
+    "dev:api": "pnpm --filter @dapurjaga/api dev",
+    "dev:web": "pnpm --filter @dapurjaga/web dev"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.10.3",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "eslint-plugin-import-x": "4.20.3",
+    "globals": "17.15.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0"
+  }
+}
