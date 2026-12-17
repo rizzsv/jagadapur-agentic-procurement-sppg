@@ -28,6 +28,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
+    services:
+      # Shadow database for the migration drift check only. Throwaway
+      # credentials on a job-local container, reachable by nothing else.
+      shadow-postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shadow
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -43,6 +60,11 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # The generated client is not committed, and typecheck, lint and build all
+      # need it. `generate` reads the schema only: it opens no connection.
+      - name: Generate Prisma client
+        run: pnpm --filter @dapurjaga/api run prisma:generate
 
       - name: Check formatting
         run: pnpm format:check
@@ -60,9 +82,18 @@ jobs:
       # DATABASE_URL may be a placeholder and never a real credential.
       - name: Validate Prisma schema
         run: pnpm prisma:validate
+
+      # Proves the committed migration still produces exactly the schema in
+      # schema.prisma. Replaying needs a throwaway database, hence the service
+      # below rather than any remote one.
+      - name: Check migrations match the schema
+        run: |
+          pnpm --filter @dapurjaga/api exec prisma migrate diff \
+            --from-migrations prisma/migrations \
+            --to-schema prisma/schema.prisma \
+            --exit-code
         env:
-          DATABASE_URL: postgresql://validate:validate@localhost:5432/validate
-          DIRECT_DATABASE_URL: postgresql://validate:validate@localhost:5432/validate
+          SHADOW_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shadow
 
       - name: Build
         run: pnpm build

@@ -1,0 +1,44 @@
+# Local Postgres for migrations and integration tests.
+#
+# Production runs on Neon (INFRA.md §1); this exists so `prisma migrate dev`
+# and the migrations-vs-schema drift check can run without touching a remote
+# database. The credentials below are local-only placeholders, which is why
+# they may sit in a public repo.
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: dapurjaga-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dapurjaga
+      POSTGRES_PASSWORD: localdev
+      POSTGRES_DB: dapurjaga
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U dapurjaga -d dapurjaga']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Prisma replays migrations into a throwaway database to detect drift.
+  postgres-shadow:
+    image: postgres:17-alpine
+    container_name: dapurjaga-postgres-shadow
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dapurjaga
+      POSTGRES_PASSWORD: localdev
+      POSTGRES_DB: dapurjaga_shadow
+    ports:
+      - '5433:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U dapurjaga -d dapurjaga_shadow']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:

@@ -1,0 +1,655 @@
+// DapurJaga data model — 17 core models plus OutboxMessage (DATA.md §2).
+//
+// Conventions (DATA.md §1), enforced here and in packages/shared:
+//   - ids are cuid() strings
+//   - money is BigInt rupiah, no decimals, serialised to JSON as a string
+//   - quantities are Decimal(12,3) with an explicit unit
+//   - timestamps are UTC DateTime, displayed as WIB
+//   - models are singular PascalCase, columns camelCase, enums UPPER_SNAKE
+//   - transaction data is never hard deleted; status carries the lifecycle
+//   - supplier bank accounts exist only as a hash plus the last four digits
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+// Prisma 7 no longer accepts connection URLs here. The migration URL lives in
+// prisma.config.ts and the runtime connection is handed to PrismaClient as a
+// driver adapter (DATA.md: @prisma/adapter-pg).
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------------------------------------------------------------- enums
+
+enum UserRole {
+  PENGAWAS_KEUANGAN
+  KEPALA_SPPG
+  MITRA
+}
+
+enum Unit {
+  KG
+  LITER
+  BUTIR
+  PCS
+}
+
+enum PeriodStatus {
+  DRAFT
+  ACTIVE
+  LOCKED
+}
+
+enum ReferencePriceKind {
+  HET
+  HAP
+}
+
+enum QuoteStatus {
+  REQUESTED
+  RECEIVED
+  EXPIRED
+  REJECTED
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  SENT
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CLOSED_SHORT
+  INVOICED
+  MATCHED
+  PAID
+  CANCELLED
+}
+
+enum GoodsReceiptStatus {
+  COMPLETE
+  SHORT
+  DAMAGED
+  REJECTED
+}
+
+enum InvoiceStatus {
+  RECEIVED
+  MATCHED
+  DISPUTED
+  PAID
+}
+
+enum PaymentStatus {
+  SCHEDULED
+  SENT
+  FAILED
+  CANCELLED
+}
+
+enum ApprovalGate {
+  G1
+  G2
+  G3
+  G4
+  G5
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+  CONSUMED
+}
+
+enum AgentRunStatus {
+  PLANNING
+  RUNNING
+  WAITING_APPROVAL
+  RESUMABLE
+  COMPLETED
+  FAILED
+  STOPPED
+  EXPIRED
+}
+
+enum AgentPhase {
+  PLAN
+  SOURCE
+  EXECUTE
+  SETTLE
+  CLOSE
+}
+
+enum AgentMode {
+  LIVE
+  REPLAY
+  MANUAL
+}
+
+enum AgentStepType {
+  PLAN
+  MODEL_MESSAGE
+  TOOL_CALL
+  OBSERVATION
+  APPROVAL_WAIT
+}
+
+enum OutboxStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+// --------------------------------------------------------- organisation
+
+/// One kitchen. The MVP serves a single SPPG per data set (ARCHITECTURE.md §9).
+model Sppg {
+  id              String   @id @default(cuid())
+  code            String   @unique
+  name            String
+  district        String
+  province        String
+  /// Pricing zone for HET/HAP lookup (R1).
+  priceZone       Int      @default(1)
+  /// Hard ceiling of 3.000 portions per day (R10).
+  maxPortionsDaily Int     @default(3000)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  users      User[]
+  periods    Period[]
+  stockItems StockItem[]
+  suppliers  Supplier[]
+
+  @@index([code])
+}
+
+/// Demo accounts only (ADR-006): no password column, sign-in is by role.
+model User {
+  id        String   @id @default(cuid())
+  sppgId    String
+  name      String
+  email     String   @unique
+  role      UserRole
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sppg             Sppg            @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  agentRuns        AgentRun[]
+  approvalsCreated Approval[]      @relation("ApprovalCreatedBy")
+  goodsReceipts    GoodsReceipt[]
+  auditEvents      AuditEvent[]
+  periodsLocked    Period[]        @relation("PeriodLockedBy")
+
+  @@index([sppgId, role])
+}
+
+// ------------------------------------------------------------- planning
+
+/// A ten-day procurement period, the unit of budget and reporting.
+model Period {
+  id        String       @id @default(cuid())
+  sppgId    String
+  /// Sequence within the programme, e.g. period 4.
+  sequence  Int
+  startDate DateTime     @db.Date
+  endDate   DateTime     @db.Date
+  status    PeriodStatus @default(DRAFT)
+
+  /// Ingredient budget for the period, in rupiah.
+  ingredientBudgetRupiah BigInt
+  /// Unspent ingredient funds carried in from the previous period (R8).
+  carryInRupiah          BigInt @default(0)
+  /// Unspent funds carried out to the next period, set when G5 locks (R8).
+  carryOutRupiah         BigInt @default(0)
+
+  /// Set by G5. While this is non-null every write to the period is 409.
+  lockedAt     DateTime?
+  lockedById   String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  sppg            Sppg             @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  lockedBy        User?            @relation("PeriodLockedBy", fields: [lockedById], references: [id])
+  menuPlans       MenuPlan[]
+  agentRuns       AgentRun[]
+  purchaseOrders  PurchaseOrder[]
+  quotes          Quote[]
+
+  @@unique([sppgId, sequence])
+  @@index([sppgId, status])
+}
+
+/// One service day of the menu. Dishes and per-portion grammage live in `items`
+/// as validated JSON; the agent never invents these numbers, it reads them.
+model MenuPlan {
+  id          String   @id @default(cuid())
+  periodId    String
+  serviceDate DateTime @db.Date
+  /// Portions for the day, checked against R10 before anything is ordered.
+  portions    Int
+  /// [{ ingredientId, gramsPerPortion, portionGroupRupiah, dish }]
+  items       Json
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  period Period @relation(fields: [periodId], references: [id], onDelete: Cascade)
+
+  @@unique([periodId, serviceDate])
+}
+
+/// A commodity. R4 and R9 are properties of the commodity, so they live here
+/// rather than in a rule body.
+model Ingredient {
+  id       String @id @default(cuid())
+  code     String @unique
+  name     String
+  unit     Unit
+  category String
+
+  /// R9: must be bought through the mandated portal (rice, oil, chicken, egg,
+  /// beef, fish, milk).
+  isPortalMandatory Boolean @default(false)
+  /// R4: prohibited outright (Minyakita, 3 kg LPG, SPHP rice). Never waivable.
+  isProhibited      Boolean @default(false)
+  prohibitedReason  String?
+  /// Expected trim and spoilage loss, in basis points, added when computing
+  /// requirements (F1).
+  shrinkageBasisPoints Int  @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  referencePrices ReferencePrice[]
+  stockItems      StockItem[]
+  quotes          Quote[]
+
+  @@index([category])
+}
+
+/// Public reference ceiling (HET for rice, HAP for the rest) used by R1.
+/// Source and date are recorded because the figures are public data that the
+/// README and the proposal must cite (DATA.md §5).
+model ReferencePrice {
+  id            String             @id @default(cuid())
+  ingredientId  String
+  kind          ReferencePriceKind
+  priceZone     Int                @default(1)
+  priceRupiah   BigInt
+  effectiveFrom DateTime
+  source        String
+  sourceNote    String?
+  createdAt     DateTime           @default(now())
+
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+
+  @@unique([ingredientId, kind, priceZone, effectiveFrom])
+  @@index([ingredientId, effectiveFrom])
+}
+
+/// Stock on hand, subtracted from requirements before anything is ordered (F1).
+model StockItem {
+  id           String   @id @default(cuid())
+  sppgId       String
+  ingredientId String
+  quantity     Decimal  @db.Decimal(12, 3)
+  unit         Unit
+  countedAt    DateTime
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sppg       Sppg       @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+
+  @@unique([sppgId, ingredientId, countedAt])
+  @@index([sppgId, ingredientId])
+}
+
+// ------------------------------------------------------------- suppliers
+
+/// A supplier. The bank account is never stored in full: only a hash and the
+/// last four digits, so G4 can detect a changed account without the repo or the
+/// logs ever holding one (DATA.md §1, SECURITY.md §1).
+model Supplier {
+  id       String  @id @default(cuid())
+  sppgId   String
+  code     String  @unique
+  name     String
+  /// R3 gives local suppliers priority.
+  isLocal  Boolean @default(false)
+  district String
+  province String
+  /// Fictional contact label, never a real phone number (SECURITY.md §3.1).
+  contactLabel String?
+
+  bankName           String
+  bankAccountHash    String
+  bankAccountLast4   String  @db.VarChar(4)
+  bankAccountUpdatedAt DateTime?
+
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  sppg           Sppg            @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  quotes         Quote[]
+  purchaseOrders PurchaseOrder[]
+
+  @@index([sppgId, isLocal])
+  @@index([bankAccountHash])
+}
+
+/// A supplier's answer to an RFQ. `supplierNote` is free text from outside the
+/// system: it is data, never an instruction, and the prompt-injection demo
+/// scenario plants its trap text here (AI_AGENT.md §7, DATA.md §4).
+model Quote {
+  id           String      @id @default(cuid())
+  supplierId   String
+  ingredientId String
+  periodId     String
+  agentRunId   String?
+  status       QuoteStatus @default(REQUESTED)
+
+  unitPriceRupiah   BigInt?
+  quantityAvailable Decimal? @db.Decimal(12, 3)
+  unit              Unit
+  validUntil        DateTime?
+  supplierNote      String?
+
+  requestedAt DateTime  @default(now())
+  receivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  supplier   Supplier   @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+  period     Period     @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  agentRun   AgentRun?  @relation(fields: [agentRunId], references: [id])
+
+  /// One RFQ per supplier per ingredient per period (BACKEND.md §5).
+  @@unique([periodId, supplierId, ingredientId])
+  @@index([periodId, status])
+}
+
+// ----------------------------------------------------------- transactions
+
+/// A purchase order to one supplier. Lines are validated JSON rather than a
+/// separate table, to hold the model count at the 18 of DATA.md §2; the Zod
+/// schema in packages/shared is what guarantees their shape.
+model PurchaseOrder {
+  id         String              @id @default(cuid())
+  periodId   String
+  supplierId String
+  number     String              @unique
+  status     PurchaseOrderStatus @default(DRAFT)
+
+  /// [{ ingredientId, quantity, unit, unitPriceRupiah, lineTotalRupiah }]
+  lines         Json
+  subtotalRupiah BigInt
+  totalRupiah   BigInt
+
+  /// Why the allocator gave this supplier this share (F2, shown to the user).
+  allocationReason String?
+
+  agentRunId String?
+  approvalId String?  @unique
+  sentAt     DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  period        Period         @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  supplier      Supplier       @relation(fields: [supplierId], references: [id])
+  agentRun      AgentRun?      @relation(fields: [agentRunId], references: [id])
+  approval      Approval?      @relation(fields: [approvalId], references: [id])
+  goodsReceipts GoodsReceipt[]
+  invoices      Invoice[]
+
+  @@index([periodId, status])
+  @@index([supplierId])
+}
+
+/// What actually arrived. A shortfall here is what opens G3.
+model GoodsReceipt {
+  id              String             @id @default(cuid())
+  purchaseOrderId String
+  status          GoodsReceiptStatus @default(COMPLETE)
+  /// [{ ingredientId, orderedQuantity, receivedQuantity, unit, note }]
+  lines           Json
+  receivedAt      DateTime
+  recordedById    String
+  notes           String?
+  /// Optional photo of the delivery note (T-53, a cut candidate).
+  photoUrl        String?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  recordedBy    User          @relation(fields: [recordedById], references: [id])
+
+  @@index([purchaseOrderId])
+}
+
+/// A supplier invoice, matched against its PO and receipt before any payment
+/// is scheduled (F4, R7).
+model Invoice {
+  id              String        @id @default(cuid())
+  purchaseOrderId String
+  number          String
+  status          InvoiceStatus @default(RECEIVED)
+
+  amountRupiah BigInt
+  /// [{ ingredientId, quantity, unit, unitPriceRupiah, lineTotalRupiah }]
+  lines        Json
+  /// Three-way match result: per-line verdict and the variance found.
+  matchResult  Json?
+
+  issuedAt   DateTime
+  receivedAt DateTime  @default(now())
+  matchedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  payment       Payment?
+
+  @@unique([purchaseOrderId, number])
+  @@index([status])
+}
+
+/// A scheduled payment. The supplier's bank account hash is snapshotted at
+/// approval time, so G4 can compare it with the account on file and refuse when
+/// it has changed (PRD.md §6, SECURITY.md §1).
+model Payment {
+  id        String        @id @default(cuid())
+  invoiceId String        @unique
+  status    PaymentStatus @default(SCHEDULED)
+
+  amountRupiah             BigInt
+  supplierBankAccountHash  String
+  supplierBankAccountLast4 String @db.VarChar(4)
+
+  scheduledFor DateTime
+  sentAt       DateTime?
+  failureReason String?
+
+  approvalId String?  @unique
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  invoice  Invoice   @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  approval Approval? @relation(fields: [approvalId], references: [id])
+
+  @@index([status, scheduledFor])
+}
+
+// --------------------------------------------------------------- control
+
+/// A human gate (ADR-003). The hash binds the decision to the exact payload the
+/// approver saw; one changed rupiah produces a different hash and the action is
+/// refused. G4 needs two distinct approvers, recorded in `decisions`.
+model Approval {
+  id     String         @id @default(cuid())
+  gate   ApprovalGate
+  status ApprovalStatus @default(PENDING)
+
+  /// sha256(canonicalJson(payload)) — see packages/shared/canonical-json.ts.
+  payloadHash String
+  payload     Json
+
+  entityType String
+  entityId   String
+
+  /// How many distinct approvers are required: 1, or 2 for G4.
+  requiredApprovals Int @default(1)
+  /// [{ userId, role, decision, reason, payloadHash, decidedAt }] — append only.
+  decisions         Json @default("[]")
+
+  /// Why the agent is asking, shown on the approval card.
+  requestReason String?
+  /// Rules that failed, for a G2 card.
+  failedRules   Json?
+
+  agentRunId  String?
+  createdById String
+  expiresAt   DateTime
+  decidedAt   DateTime?
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  agentRun       AgentRun?       @relation(fields: [agentRunId], references: [id])
+  createdBy      User            @relation("ApprovalCreatedBy", fields: [createdById], references: [id])
+  purchaseOrder  PurchaseOrder?
+  payment        Payment?
+  outboxMessages OutboxMessage[]
+
+  @@index([status, gate])
+  @@index([agentRunId])
+  @@index([expiresAt])
+}
+
+/// One agent task. State lives here rather than in memory, so a run can wait
+/// hours for an approval and then resume (ARCHITECTURE.md §1.4).
+model AgentRun {
+  id       String         @id @default(cuid())
+  periodId String
+  goal     String
+  status   AgentRunStatus @default(PLANNING)
+  phase    AgentPhase     @default(PLAN)
+  mode     AgentMode      @default(LIVE)
+
+  /// Recorded so a run can be explained after the fact (AI_AGENT.md §5).
+  promptVersion    String
+  model            String
+  /// Which version of the rule parameters this run was judged against
+  /// (DATA.md §3). Nullable while OD-4 is open.
+  ruleConfigVersion String?
+
+  /// { steps: [{ id, tujuan, tool }] } as returned by the planning call.
+  plan Json?
+
+  toolCallCount Int     @default(0)
+  stoppedReason String?
+  errorCode     String?
+  errorMessage  String?
+
+  createdById String
+  startedAt   DateTime  @default(now())
+  finishedAt  DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  period         Period          @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  createdBy      User            @relation(fields: [createdById], references: [id])
+  steps          AgentStep[]
+  approvals      Approval[]
+  quotes         Quote[]
+  purchaseOrders PurchaseOrder[]
+
+  @@index([periodId, status])
+}
+
+/// One step of a run, kept for the audit replay the judges are shown.
+/// `modelContent` holds Gemini's response object verbatim, because a thought
+/// signature rebuilt from text is rejected on resume (AI_AGENT.md §6).
+model AgentStep {
+  id         String        @id @default(cuid())
+  agentRunId String
+  sequence   Int
+  type       AgentStepType
+
+  toolName String?
+  args     Json?
+  result   Json?
+
+  modelContent Json?
+
+  isError      Boolean  @default(false)
+  errorCode    String?
+  errorMessage String?
+  durationMs   Int?
+  createdAt    DateTime @default(now())
+
+  agentRun AgentRun @relation(fields: [agentRunId], references: [id], onDelete: Cascade)
+
+  @@unique([agentRunId, sequence])
+  @@index([agentRunId, createdAt])
+}
+
+/// Append-only audit trail (NFR-5). Nothing in the application updates or
+/// deletes a row here; a DB trigger refusing writes is an option later.
+model AuditEvent {
+  id         String  @id @default(cuid())
+  actorId    String?
+  actorRole  String?
+  action     String
+  entityType String
+  entityId   String
+
+  /// Hashes rather than copies: the trail proves a change without duplicating
+  /// the data it describes.
+  beforeHash String?
+  afterHash  String?
+  metadata   Json?
+  traceId    String?
+
+  createdAt DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@index([actorId])
+}
+
+// ----------------------------------------------------------- integration
+
+/// Transactional outbox, the single path for every external action
+/// (ARCHITECTURE.md §6). The same table serves both options of ADR-004; only
+/// what triggers dispatch differs, so building it now commits to neither.
+model OutboxMessage {
+  id   String       @id @default(cuid())
+  type String
+  payload Json
+  status  OutboxStatus @default(PENDING)
+
+  /// `${approvalId}:${tool}` — makes a repeated external action a no-op
+  /// (NFR-4, SECURITY.md §1).
+  idempotencyKey String @unique
+
+  attempts   Int       @default(0)
+  lastError  String?
+  approvalId String?
+  createdAt  DateTime  @default(now())
+  sentAt     DateTime?
+  updatedAt  DateTime  @updatedAt
+
+  approval Approval? @relation(fields: [approvalId], references: [id])
+
+  @@index([status, createdAt])
+}
