@@ -1,0 +1,49 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens (FRONTEND.md §6). Components reference these, never a raw hex
+ * value, so the status colours stay consistent: green passed or approved,
+ * amber waiting or warning, red failed or rejected, grey neutral.
+ */
+@theme {
+  --color-background: oklch(0.99 0 0);
+  --color-foreground: oklch(0.21 0.02 250);
+  --color-muted: oklch(0.96 0.005 250);
+  --color-muted-foreground: oklch(0.52 0.015 250);
+  --color-border: oklch(0.91 0.01 250);
+
+  --color-primary: oklch(0.47 0.13 160);
+  --color-primary-foreground: oklch(0.99 0 0);
+
+  --color-pass: oklch(0.58 0.14 150);
+  --color-pass-surface: oklch(0.95 0.04 150);
+  --color-warn: oklch(0.72 0.15 75);
+  --color-warn-surface: oklch(0.96 0.05 85);
+  --color-fail: oklch(0.55 0.19 25);
+  --color-fail-surface: oklch(0.95 0.04 25);
+
+  --radius-card: 0.75rem;
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-feature-settings: 'tnum' 1;
+  }
+
+  /* Numbers line up in tables (FRONTEND.md §6). */
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Focus must be visible for keyboard users (FRONTEND.md §3.9). */
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+}

@@ -1,10 +1,20 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 
 import { APP_DISPLAY_NAME, APP_TAGLINE } from '@dapurjaga/shared';
+
+import { AppHeader } from '@/components/layout/app-header';
+
+import './globals.css';
 
 export const metadata: Metadata = {
   title: APP_DISPLAY_NAME,
   description: APP_TAGLINE,
+};
+
+export const viewport: Viewport = {
+  // Approval cards are used on a phone at 360 px (NFR-7).
+  width: 'device-width',
+  initialScale: 1,
 };
 
 export default function RootLayout({
@@ -12,7 +22,10 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>): React.ReactElement {
   return (
     <html lang="id">
-      <body>{children}</body>
+      <body className="min-h-dvh antialiased">
+        <AppHeader />
+        <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6">{children}</main>
+      </body>
     </html>
   );
 }
