@@ -103,11 +103,13 @@ docs/phase-1/           # PLAN.md, ARCHITECTURE_PHASE1.md, DEPLOY_CHECKLIST.md, 
 
 ## 7. Definition of Done phase 1
 
-- [ ] `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` hijau dari root.
-- [ ] `prisma validate` lolos, migrasi awal ada di repo, 18 model sesuai `DATA.md`.
-- [ ] `apps/api` jalan lokal, `/api/v1/health` balas 200, gagal start kalau env wajib kosong.
-- [ ] `docker build` sukses dan container jalan non-root (terverifikasi bila Docker tersedia).
-- [ ] `apps/web` jalan lokal dan menampilkan status health dari API.
-- [ ] Workflow GitHub Actions PR dan deploy ada (deploy belum dijalankan).
-- [ ] Tidak ada secret di repo (`git grep` pola key/URL sudah dicek).
-- [ ] `REPORT.md` lengkap per KAN.
+Hasil akhir dan buktinya ada di `REPORT.md` §2.
+
+- [x] `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` hijau dari root (130 test).
+- [x] `prisma validate` lolos, migrasi awal ada di repo, 18 model sesuai `DATA.md`.
+- [x] `apps/api` jalan lokal, `/api/v1/health` balas 200, gagal start kalau env wajib kosong.
+- [ ] `docker build` sukses dan container jalan non-root — **belum terverifikasi**, Docker tidak tersedia di WSL ini. Perintah uji di `DEPLOY_CHECKLIST.md` §10.
+- [x] `apps/web` jalan lokal dan menampilkan status health dari API.
+- [x] Workflow GitHub Actions PR dan deploy ada (deploy belum dijalankan).
+- [x] Tidak ada secret di repo (`git grep` pola key/URL sudah dicek).
+- [x] `REPORT.md` lengkap per KAN.
