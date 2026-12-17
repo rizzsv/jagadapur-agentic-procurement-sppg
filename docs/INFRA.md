@@ -1,0 +1,98 @@
+# Infrastruktur, deploy, dan operasional
+
+> PIC: Valeant (backend, DB, secret), Jonathan (Vercel). Semua di free tier kecuali Gemini.
+
+## 1. Topologi
+
+| Komponen | Layanan | Region | Catatan |
+|---|---|---|---|
+| Frontend | Vercel Hobby | otomatis | deploy dari `main` |
+| Backend | Cloud Run (request-based) | `asia-southeast1` | timeout 900 dtk, min instance 0 (1 saat jendela juri) |
+| DB | Neon Free (Postgres) | Singapura | 1 GB, 100 CU-jam/bln, autosuspend 5 mnt |
+| Secret | Secret Manager | – | maks. 6 versi aktif (free) |
+| LLM | Gemini API (billing aktif) | – | budget alert wajib |
+| Queue | **Tergantung ADR-004**: tidak ada (A) atau Upstash Redis (B) | – | – |
+| Log | Cloud Logging + Error Reporting | – | log JSON |
+| Repo + CI | GitHub (publik) + GitHub Actions | – | – |
+
+## 2. Environment variable
+
+| Nama | Di mana | Rahasia | Keterangan |
+|---|---|---|---|
+| `DATABASE_URL` | api | ya | Neon pooled |
+| `DIRECT_DATABASE_URL` | CI migrasi | ya | Neon direct |
+| `GEMINI_API_KEY` | api | ya | |
+| `GEMINI_MODEL` | api | tidak | `gemini-3.8-flash` |
+| `GEMINI_FALLBACK_MODEL` | api | tidak | `gemini-3.5-flash-lite` |
+| `AGENT_MODE` | api | tidak | `live` / `replay` / `manual` |
+| `JWT_SECRET` | api | ya | ≥ 32 byte acak |
+| `CORS_ORIGINS` | api | tidak | domain Vercel produksi |
+| `DEMO_MODE` | api | tidak | `true` di live demo |
+| `REDIS_URL` | api | ya | **hanya jalur B** |
+| `NEXT_PUBLIC_API_BASE_URL` | web | tidak | URL Cloud Run |
+
+- Semua env divalidasi Zod saat boot; gagal validasi = app tidak start.
+- `.env.example` di repo (tanpa nilai rahasia). `.env*` lain di `.gitignore`.
+
+## 3. Docker (apps/api)
+
+- Multi-stage: `node:24-slim` build → runtime minimal.
+- `corepack enable && pnpm install --frozen-lockfile`.
+- `prisma generate` di stage build.
+- Jalan sebagai user non-root, `PORT` dari env, `NODE_ENV=production`.
+- Tidak ada secret di image; `.dockerignore` untuk `.env`, `node_modules`, `.git`.
+
+## 4. CI/CD (GitHub Actions)
+
+**Setiap PR:** install (frozen) → lint → typecheck → unit test → `prisma validate` → build api + web → (opsional) secret scan.
+**Merge ke `main`:**
+1. Build image → push Artifact Registry.
+2. `prisma migrate deploy` (direct URL).
+3. `gcloud run deploy` dengan secret dari Secret Manager.
+4. Vercel deploy otomatis.
+5. Smoke test Playwright ke URL live (`/health`, login demo, buka dashboard).
+
+Auth GitHub → GCP: Workload Identity Federation **[Usulan]**; jangan simpan JSON key service account di repo.
+
+## 5. Kalender operasional
+
+| Kapan | Aksi |
+|---|---|
+| 17 Des | Kerangka kosong live (T-19, T-21, T-22) |
+| Setiap CP | Demo dari URL live, bukan localhost |
+| 3 Jan | Freeze fitur; catat commit SHA kandidat |
+| 6 Jan | Tag rilis `v1.0.0-submission`, catat SHA di README; video direkam dari versi ini |
+| 7–10 Jan | Min instance 1 (jendela smoke test juri) |
+| 11–19 Jan | Pantau uptime harian (T-68), QR poster aktif tanpa login |
+| 17 Jan | Min instance 1, panaskan `/health` 1 menit sebelum tampil |
+| 30 Jan | Awarding: app tetap aktif (diimbau) |
+
+## 6. Aturan setelah freeze (guidebook)
+
+**Boleh:** restart, redeploy **commit yang sama**, perpanjang hosting, isi ulang kuota/API key, reset/tambah akun demo dummy, rekam video cadangan.
+**Tidak boleh:** ubah kode, arsitektur, fitur inti, skema.
+**Abu-abu (hindari):** mengganti `GEMINI_MODEL` lewat env. Siapkan model final sebelum 6 Jan.
+
+## 7. Observability
+
+- `/health`: status app + `SELECT 1` ke DB + versi commit.
+- Log JSON: `traceId`, `runId`, `route`, `status`, `latencyMs`.
+- Error Reporting aktif; cek setiap hari selama jendela juri.
+- AgentStep/AuditEvent = sumber kebenaran untuk perilaku agen.
+- Budget alert GCP (mis. 50% / 90% dari anggaran yang disepakati tim).
+
+## 8. Aturan hemat kuota
+
+- **Tidak ada cron per menit ke DB** (Neon jadi nyala terus, CU-jam habis).
+- Uji agen di dev pakai `gemini-3.5-flash-lite` atau `AGENT_MODE=replay`.
+- Batas tool call per run dan rate limit endpoint `POST /agent-runs`.
+
+## 9. Runbook singkat
+
+| Gejala | Langkah |
+|---|---|
+| App lambat pertama kali dibuka | Cold start Cloud Run/Neon → panggil `/health`, tunggu, coba lagi |
+| Gemini 429/5xx | Cek kuota & billing → ganti ke `AGENT_MODE=replay` untuk demo |
+| Data demo berantakan | `POST /demo/reset` atau `pnpm demo:reset` |
+| Outbox FAILED | Buka run → tombol Kirim ulang |
+| Neon tersuspend karena kuota | Cek CU-jam di dashboard Neon; pindah ke cadangan (Cloud SQL) hanya jika darurat |
