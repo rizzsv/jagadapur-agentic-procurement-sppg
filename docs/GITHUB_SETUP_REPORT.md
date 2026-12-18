@@ -21,11 +21,19 @@ $ git log origin/main --format='%an %ae%n%B' | grep -niE 'co-authored|generated 
 (tidak ada keluaran)
 ```
 
-**Collaborator hanya pemilik.**
+**Tidak ada collaborator yang ditambahkan oleh proses setup ini.** Saat repo baru dibuat, daftarnya hanya pemilik:
 
 ```
 $ gh api repos/rizzsv/jagadapur-agentic-procurement-sppg/collaborators --jq '.[].login'
 rizzsv
+```
+
+Sesudah itu pemilik mengundang `JonathanA-P` sendiri (akses `write`), dan undangannya sudah diterima. Jadi daftar sekarang berisi dua orang. Itu memang langkah manual nomor 1 di §9 dan bukan dilakukan oleh setup ini — disebut di sini supaya laporan cocok dengan keadaan repo, bukan dengan keadaan saat perintah di atas dijalankan.
+
+```
+$ gh api repos/rizzsv/jagadapur-agentic-procurement-sppg/collaborators --jq '.[] | "\(.login): \(.role_name)"'
+rizzsv: admin
+JonathanA-P: write
 ```
 
 **Contributors di GitHub** hanya akan berisi `rizzsv`, karena author dan committer semua commit adalah `rizq.syafriano <rizq.syafriano@gmail.com>`. Halaman Contributors kadang perlu beberapa menit untuk terisi setelah push pertama.
@@ -148,13 +156,12 @@ Itu akurat dan jalan hari ini, tapi bukan perbaikan sebenarnya. Perbaikan sebena
 
 ## 9. Langkah manual untuk pemilik
 
-**1. Undang tiga anggota tim sebagai collaborator.** Username GitHub mereka belum saya ketahui, jadi ini tidak bisa saya kerjakan.
+**1. Undang sisa anggota tim sebagai collaborator.** `JonathanA-P` sudah Anda undang dan sudah menerima. Tinggal Abiyi dan Rasthydian; username GitHub mereka belum saya ketahui, jadi ini tidak bisa saya kerjakan.
 
 ```bash
 REPO=rizzsv/jagadapur-agentic-procurement-sppg
-gh api -X PUT repos/$REPO/collaborators/<username-jonathan> -f permission=push
-gh api -X PUT repos/$REPO/collaborators/<username-abiyi>     -f permission=push
-gh api -X PUT repos/$REPO/collaborators/<username-rasthy>    -f permission=push
+gh api -X PUT repos/$REPO/collaborators/<username-abiyi>  -f permission=push
+gh api -X PUT repos/$REPO/collaborators/<username-rasthy> -f permission=push
 ```
 
 `permission=push` memberi hak menulis branch dan membuka PR, tapi tidak bisa menembus proteksi `main`. Undangan perlu mereka terima dulu lewat email atau notifikasi GitHub.
