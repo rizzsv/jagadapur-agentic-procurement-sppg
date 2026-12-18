@@ -66,6 +66,14 @@ jobs:
       - name: Generate Prisma client
         run: pnpm --filter @dapurjaga/api run prisma:generate
 
+      # apps/api and apps/web consume @dapurjaga/shared through its built types,
+      # so on a clean checkout its dist/ must exist before anything type-aware
+      # runs. Without it every importing file lints as an unresolved type and
+      # the no-unsafe-* rules fail by the dozen. A local run hides this,
+      # because dist/ is still there from the last build.
+      - name: Build shared package
+        run: pnpm --filter @dapurjaga/shared run build
+
       - name: Check formatting
         run: pnpm format:check
 
@@ -116,5 +124,10 @@ jobs:
       - name: Scan history for secrets
         uses: gitleaks/gitleaks-action@v2
         env:
+          # Required since gitleaks-action v2 for pull_request events; without
+          # it the action refuses to scan and the job fails before looking at
+          # a single commit. This is the token GitHub mints for the run, not a
+          # secret anyone has to create.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
           GITLEAKS_ENABLE_SUMMARY: true
