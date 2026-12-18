@@ -72,8 +72,9 @@ Satu temuan lagi muncul saat menulis test, bukan saat menjalankan aplikasi: **me
 | Hal | Kenapa | Cara memverifikasi |
 |---|---|---|
 | **`docker build` dan container non-root** | Docker tidak tersedia di WSL distro ini (`docker` not found, WSL integration mati) | `DEPLOY_CHECKLIST.md` §10. Termasuk `docker run --rm dapurjaga-api:local whoami` yang harus mencetak `node`, bukan `root` |
-| **Migrasi ↔ skema tidak drift** | `prisma migrate diff --from-migrations` butuh shadow database, yang butuh Postgres yang hidup | `DEPLOY_CHECKLIST.md` §11. CI juga sudah menjalankan cek ini dengan service Postgres sekali pakai. Secara konstruksi SQL-nya digenerate langsung dari `schema.prisma`, tapi itu bukan pengganti verifikasi |
-| **Workflow CI dan deploy berjalan di GitHub** | Belum ada remote, belum ada push (sesuai batas yang disepakati) | Akan terjadi sendiri di PR pertama setelah repo di-push |
+| ~~**Migrasi ↔ skema tidak drift**~~ | ~~butuh shadow database~~ | **Sudah terverifikasi 18 Des**, bukan lagi item terbuka: langkah `Check migrations match the schema` lolos di CI run pertama dengan service Postgres sekali pakai. Lihat `docs/GITHUB_SETUP_REPORT.md` §9 |
+| **Workflow CI berjalan di GitHub** | ~~Belum ada remote, belum ada push~~ | **Sudah berjalan 18 Des.** Run pertama merah dan menemukan tiga masalah nyata; sesudah diperbaiki, seluruh langkah hijau. Rinciannya di `docs/GITHUB_SETUP_REPORT.md` §9 |
+| **Workflow deploy berjalan** | Belum dikonfigurasi, dan sekarang sengaja dijaga supaya dilewati sampai Workload Identity diisi | Terbukti saat PR perbaikan CI di-merge ke `main`: job deploy harus **skipped**, bukan merah |
 | **`/health` dengan database benar-benar hidup** | Tidak ada Postgres lokal | Setelah `docker compose up -d postgres`, `status` harus jadi `ok` dan `database.status` jadi `up` |
 
 ## 6. Versi final yang dikunci

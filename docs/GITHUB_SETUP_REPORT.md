@@ -179,7 +179,7 @@ rm -rf packages/shared/dist packages/shared/*.tsbuildinfo
 pnpm lint
 ```
 
-Langkah cek drift migrasi — yang semula saya duga paling rewel — belum sempat dijalankan karena job-nya berhenti di lint. Itu masih belum terverifikasi.
+Satu kabar baik dari run yang sudah hijau: **langkah cek drift migrasi lolos.** Itu salah satu dari dua item yang masih terbuka di `docs/phase-1/REPORT.md` §5, karena di lokal butuh shadow database yang tidak bisa dijalankan tanpa Docker. Jadi `prisma/migrations/` memang cocok dengan `schema.prisma`, sekarang terbukti dan bukan lagi asumsi. Tabel di laporan phase 1 sudah dikoreksi. Yang tersisa belum terverifikasi tinggal `docker build`.
 
 **3. Nama proyek belum konsisten.** URL repo berbunyi `jagadapur`, nama paket `@dapurjaga/*`, dan docs menulis "DapurJaga". OD-3 soal DapurJaga vs JagaDapur masih terbuka. Nama tampilan sudah dikumpulkan di satu konstanta `APP_DISPLAY_NAME` di `packages/shared`, jadi mengubahnya murah — tapi mengganti nama paket dan URL repo tidak. Sebaiknya diputuskan sebelum poster dan README juri dikerjakan.
 
