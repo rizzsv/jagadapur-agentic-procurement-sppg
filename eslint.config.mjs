@@ -1,7 +1,7 @@
 // @ts-check
 import eslint from '@eslint/js';
 import tseslint from 'typescript-eslint';
-import importX from 'eslint-plugin-import-x';
+import importX, { createNodeResolver } from 'eslint-plugin-import-x';
 import prettierConfig from 'eslint-config-prettier/flat';
 import globals from 'globals';
 
@@ -43,6 +43,28 @@ export default tseslint.config(
       globals: { ...globals.node },
     },
     plugins: { 'import-x': importX },
+    // These two settings are what make the `import-x` rules below do anything
+    // at all. Without them the rules load, report nothing, and look healthy.
+    settings: {
+      // `no-cycle` walks the dependency graph and skips any file whose
+      // extension is not listed here; the default is `.js`, `.mjs`, `.cjs`
+      // only, which makes it blind to a cycle between two `.ts` files.
+      'import-x/extensions': ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'],
+      // Without a resolver, import-x cannot turn a specifier into a file path,
+      // so every path-based rule passes everything. The bundled node resolver
+      // needs `extensionAlias` because this workspace is ESM: source files
+      // import `./x.js`, which on disk is `./x.ts`.
+      'import-x/resolver-next': [
+        createNodeResolver({
+          extensions: ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.json'],
+          extensionAlias: {
+            '.js': ['.ts', '.tsx', '.js', '.jsx'],
+            '.mjs': ['.mts', '.mjs'],
+            '.cjs': ['.cts', '.cjs'],
+          },
+        }),
+      ],
+    },
     rules: {
       // CLEAN_CODE.md §1: no `any`, no silent escape hatches.
       '@typescript-eslint/no-explicit-any': 'error',
@@ -124,10 +146,20 @@ export default tseslint.config(
       'import-x/no-restricted-paths': [
         'error',
         {
+          // Zone paths resolve against `basePath`, which defaults to the
+          // working directory. Pinning it to the repo root keeps the zone alive
+          // when ESLint runs from a package folder or an editor plugin.
+          basePath: import.meta.dirname,
           zones: [
             {
-              target: './apps/api/src/**/domain',
-              from: './apps/api/src/modules/*/!(domain)',
+              // `target` is matched against the linted file's own path, not its
+              // folder, so the pattern has to reach past `domain/` — without the
+              // trailing `/**` no file ever matches and the zone is dead.
+              target: './apps/api/src/**/domain/**',
+              // Everything under `src` is "above" domain, except domain itself.
+              // Naming the layers one by one would miss any layer added later.
+              from: './apps/api/src/**',
+              except: ['**/domain/**'],
               message: 'domain must not import from the layers above it.',
             },
           ],
