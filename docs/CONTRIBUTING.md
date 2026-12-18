@@ -2,9 +2,23 @@
 
 ## 1. Branch
 
-- `main` = selalu bisa deploy; diproteksi (wajib PR, CI hijau, 1 review).
-- Branch kerja: `<tipe>/KAN-<nomor>-<slug>`, contoh `feat/KAN-8-monorepo-ci`. Nomor diambil dari board Jira (`KAN-xx`); kalau task juga punya issue Linear, nomor `RIZ-xxx` ditulis di footer commit.
+- `main` = selalu bisa di-build dan di-deploy. **Hanya diisi lewat PR.** Tidak ada push langsung ke `main` setelah push awal repo.
+- Satu fitur satu branch, selalu dicabang dari `main`. Prefix mengikuti area kerja:
+
+| Prefix | Untuk |
+|---|---|
+| `backend-feature/` | API, service, Prisma, logika domain |
+| `frontend-feature/` | Next.js, komponen, halaman |
+| `agent-feature/` | agen AI, prompt, tool registry |
+| `infra-feature/` | CI, Docker, deploy, konfigurasi cloud |
+| `docs-feature/` | dokumentasi, materi, laporan |
+| `fix/` | perbaikan bug di area mana pun |
+
+- Format: `<prefix>/<KAN-key>-<slug>`, contoh `backend-feature/KAN-23-tool-registry`.
+- Slug huruf kecil, kata dipisah `-`. `KAN-key` **wajib** kalau task-nya ada di board Jira; kalau task-nya tidak ada di Jira, tulis slug saja.
 - Umur branch ≤ 2 hari; rebase dari `main` sebelum PR.
+
+> Commit phase 1 (KAN-7 sampai KAN-11) dibuat sebelum aturan ini ada dan memakai format lama `<tipe>/KAN-<nomor>-<slug>`. Branch-nya sudah ter-merge ke `main` dan tidak di-push. Aturan di atas berlaku untuk semua branch baru.
 
 ## 2. Commit (Conventional Commits)
 
@@ -25,7 +39,9 @@ Commit yang dibantu AI tetap ditulis dan direview manusia; daftar alat AI dicata
 ## 3. Pull request
 
 - Kecil: target ≤ 400 baris diff (di luar lockfile/migrasi).
-- Judul mengikuti format commit; deskripsi pakai template:
+- Judul: `[KAN-23] ringkas, imperatif`. Kalau tidak ada task Jira-nya, judul mengikuti format commit.
+- **Minimal 1 approval dari anggota lain** dan CI hijau sebelum merge. Tidak merge PR sendiri.
+- Deskripsi memakai `.github/pull_request_template.md`, yang terisi otomatis saat PR dibuat:
 
 ```
 ## Apa

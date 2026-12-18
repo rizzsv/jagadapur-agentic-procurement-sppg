@@ -41,3 +41,6 @@ Thumbs.db
 # Misc
 .turbo/
 .vercel/
+
+# Claude Code (per-mesin, jangan di-commit)
+.claude/settings.local.json
