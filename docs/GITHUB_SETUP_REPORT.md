@@ -159,7 +159,27 @@ gh api -X PUT repos/$REPO/collaborators/<username-rasthy>    -f permission=push
 
 `permission=push` memberi hak menulis branch dan membuka PR, tapi tidak bisa menembus proteksi `main`. Undangan perlu mereka terima dulu lewat email atau notifikasi GitHub.
 
-**2. Perhatikan CI run pertama.** Workflow `ci.yml` belum pernah benar-benar jalan di GitHub. PR dari laporan ini adalah ujian pertamanya. Yang paling mungkin rewel adalah langkah cek drift migrasi, karena butuh service `shadow-postgres` yang belum pernah diuji di runner. Kalau merah, perbaikannya masuk `infra-feature/`, bukan push langsung ke `main`.
+**2. Merge PR #2 lebih dulu, baru PR #1.** CI run pertama memang merah, dan ini hasilnya — tiga masalah nyata yang tidak mungkin ketahuan dari mesin lokal:
+
+| Masalah | Sebab | Dampak kalau dibiarkan |
+|---|---|---|
+| Lint gagal, 32 error `no-unsafe-*` | CI lint sebelum ada yang mem-build `@dapurjaga/shared`; di lokal `dist/` masih tertinggal dari build sebelumnya | **Setiap PR tim merah**, dengan error yang menunjuk ke file yang tidak salah apa-apa |
+| `Secret scan` gagal sebelum memindai | `gitleaks-action@v2` mewajibkan `GITHUB_TOKEN` untuk event `pull_request` | Status check wajib yang **tidak pernah benar-benar memindai**; lebih berbahaya daripada tidak ada, karena aturan branch menunjuk ke pemeriksaan kosong |
+| Workflow `Deploy` ikut jalan saat push ke `main` | Trigger `push: branches: [main]` tanpa penjaga | Setiap push ke `main` merah. **Tidak ada yang tersentuh di Google Cloud** — gagal di langkah autentikasi karena tidak ada kredensial sama sekali |
+
+Ketiganya sudah diperbaiki di **PR #2** (`infra-feature/ci-clean-checkout-fixes`). Urutannya penting:
+
+1. Review dan merge **PR #2** dulu.
+2. Baru update branch PR #1 dari `main` dan merge PR #1. Sebelum PR #2 masuk, CI di PR #1 akan tetap merah karena perbaikannya belum ada di sana — bukan karena isi PR #1 bermasalah.
+
+Masalah pertama layak diingat di luar konteks ini: `pnpm lint` yang hijau di laptop **bukan** bukti lint akan hijau di CI, karena `dist/` dan `*.tsbuildinfo` masuk `.gitignore` dan runner selalu mulai bersih. Cara mengeceknya sendiri:
+
+```bash
+rm -rf packages/shared/dist packages/shared/*.tsbuildinfo
+pnpm lint
+```
+
+Langkah cek drift migrasi — yang semula saya duga paling rewel — belum sempat dijalankan karena job-nya berhenti di lint. Itu masih belum terverifikasi.
 
 **3. Nama proyek belum konsisten.** URL repo berbunyi `jagadapur`, nama paket `@dapurjaga/*`, dan docs menulis "DapurJaga". OD-3 soal DapurJaga vs JagaDapur masih terbuka. Nama tampilan sudah dikumpulkan di satu konstanta `APP_DISPLAY_NAME` di `packages/shared`, jadi mengubahnya murah — tapi mengganti nama paket dan URL repo tidak. Sebaiknya diputuskan sebelum poster dan README juri dikerjakan.
 
