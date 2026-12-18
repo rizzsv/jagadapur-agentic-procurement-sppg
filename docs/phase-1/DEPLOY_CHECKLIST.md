@@ -238,6 +238,8 @@ pnpm --filter @dapurjaga/api exec prisma migrate diff \
 
 Perintah kedua harus keluar dengan kode 0: artinya migrasi yang di-commit menghasilkan persis skema yang ada di `schema.prisma`.
 
+`SHADOW_DATABASE_URL` di atas hanya dibutuhkan oleh `migrate diff --from-migrations` (dan `migrate dev`). `migrate deploy` tidak memerlukannya, jadi workflow deploy sengaja tidak menyetelnya — dan memang tidak boleh menyetelnya ke string kosong, karena Prisma 7 menolak URL shadow kosong dengan `P1013` sebelum satu migrasi pun dijalankan.
+
 ## 12. Setelah deploy
 
 - [ ] Catat URL Cloud Run dan URL Vercel di `README.md` publik (T-66).
