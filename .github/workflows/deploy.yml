@@ -85,6 +85,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # `migrate deploy` replays committed migrations and needs no shadow
+      # database, so SHADOW_DATABASE_URL stays unset here. prisma.config.ts
+      # omits the key when the variable is absent; setting it to '' makes
+      # Prisma 7 refuse to run at all (P1013).
       - name: Apply migrations
         run: pnpm --filter @dapurjaga/api exec prisma migrate deploy
         env:
