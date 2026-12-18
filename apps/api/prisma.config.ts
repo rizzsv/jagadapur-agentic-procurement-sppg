@@ -12,6 +12,11 @@ import { defineConfig } from 'prisma/config';
  * read from process.env directly. `prisma validate` needs no reachable database
  * and accepts a placeholder.
  */
+// Empty string is not "no shadow database" to Prisma 7: it is an invalid URL.
+// `migrate deploy` needs no shadow database at all, so an unset variable has to
+// stay unset all the way into the config object.
+const shadowDatabaseUrl = process.env.SHADOW_DATABASE_URL || undefined;
+
 export default defineConfig({
   schema: 'prisma/schema.prisma',
   migrations: {
@@ -21,8 +26,11 @@ export default defineConfig({
   },
   datasource: {
     url: process.env.DIRECT_DATABASE_URL ?? process.env.DATABASE_URL ?? '',
-    // Only `prisma migrate dev` and `migrate diff --from-migrations` need this.
-    // docker-compose.yml provides one locally; it is never set in production.
-    shadowDatabaseUrl: process.env.SHADOW_DATABASE_URL ?? '',
+    // Only `prisma migrate dev` and `migrate diff --from-migrations` need this,
+    // and docker-compose.yml provides one locally. It is never set in
+    // production, so the key is left out entirely rather than set to '':
+    // Prisma 7 rejects an empty shadow URL with P1013 and refuses to run, which
+    // made `prisma migrate deploy` fail before touching a single migration.
+    ...(shadowDatabaseUrl === undefined ? {} : { shadowDatabaseUrl }),
   },
 });
