@@ -16,7 +16,7 @@
 | Audit | `AuditEvent` append-only (tidak ada UPDATE/DELETE di kode; opsional trigger DB yang menolak) |
 | Rahasia | Rekening pemasok disimpan sebagai `bankAccountHash` + 4 digit terakhir saja |
 
-## 2. Model (17 inti + OutboxMessage)
+## 2. Model (17 inti + OutboxMessage + RuleConfig)
 
 | Kelompok | Model |
 |---|---|
@@ -26,8 +26,9 @@
 | Transaksi | `PurchaseOrder`, `GoodsReceipt`, `Invoice`, `Payment` |
 | Kontrol | `Approval`, `AgentRun`, `AgentStep`, `AuditEvent` |
 | Integrasi | `OutboxMessage` (model ke-18; dipakai di kedua jalur ADR-004) |
+| Parameter | `RuleConfig` (model ke-19; parameter R1–R10 berversi, ADR-008) |
 
-T-20 di sheet masih menulis 17 model → tambahkan OutboxMessage saat T-20/T-39.
+T-20 di sheet masih menulis 17 model → OutboxMessage ditambah di T-20, `RuleConfig` di T-26. Jumlah sekarang **19**.
 
 ```mermaid
 erDiagram
@@ -46,14 +47,49 @@ erDiagram
   Invoice ||--o| Payment : paid_by
   AgentRun ||--o{ AgentStep : logs
   AgentRun ||--o{ Approval : requests
+  RuleConfig ||--o{ AgentRun : judged_by
   Approval ||--o{ OutboxMessage : authorizes
 ```
 
-## 3. Parameter aturan (keputusan terbuka OD-4)
+## 3. Parameter aturan — `RuleConfig` (OD-4 ditutup 19 Des, ADR-008)
 
-T-26 minta "aturan berubah = ganti data, bukan kode". Parameter (batas pangsa 20%, target lokal 50%, toleransi nota 2%, porsi max 3.000, anggaran per porsi, daftar barang terlarang R4, daftar 7 barang portal R9) belum punya model.
-- **Usulan:** model `RuleConfig { id, version, effectiveFrom, params Json }`, divalidasi Zod saat dibaca; `AgentRun` menyimpan `ruleConfigVersion`.
-- HET/HAP tetap di `ReferencePrice` (per komoditas, zona, berlaku sejak).
+T-26 minta "aturan berubah = ganti data, bukan kode". Parameter R1–R10 tinggal di model `RuleConfig`, bukan di kode.
+
+```prisma
+model RuleConfig {
+  id            String   @id @default(cuid())
+  version       Int      @unique
+  effectiveFrom DateTime
+  params        Json
+  note          String?
+  createdAt     DateTime @default(now())
+}
+```
+
+- **Append-only.** Tidak ada UPDATE dan DELETE di kode. Perubahan parameter = baris versi baru, sama seperti `AuditEvent`.
+- **Versi aktif** = versi tertinggi dengan `effectiveFrom <= now` (`rules/domain/rule-config.ts`). Versi bertanggal masa depan diabaikan, jadi perubahan bisa disiapkan lebih awal.
+- **`params` divalidasi Zod setiap kali dibaca** (`rules/domain/rule-params.ts`). Baris yang tidak sah melempar `RULE_PARAMS_INVALID` dan menyebut nomor versinya; tidak ada default diam-diam.
+- **`AgentRun.ruleConfigVersion Int`** (relasi ke `RuleConfig.version`), dikunci saat run mulai. Run yang sedang jalan tetap dinilai dengan versinya walau sudah ada versi lebih baru.
+- **Perubahan aturan di MVP hanya lewat seed/migrasi.** Tidak ada endpoint tulis dan tidak ada halaman admin; satu endpoint baca `GET /api/v1/rules/active`.
+- **Uang** disimpan sebagai string bigint di JSON, **persen** sebagai desimal (0.20 = 20%, maksimal 4 desimal = presisi 1 basis poin).
+
+Nilai awal (versi 1, `effectiveFrom` 1 Des 2026, note "Nilai awal; [Asumsi] menunggu verifikasi OD-5"):
+
+| Parameter | Nilai | Aturan |
+|---|---|---|
+| `minSuppliers` | 15 | R2 |
+| `maxSupplierShare` | 0.20 **[Asumsi]** | R2 |
+| `localSupplierTarget` | 0.50 **[Asumsi]** | R3 |
+| `invoiceTolerance` | 0.02 **[Asumsi]** | R7 |
+| `maxPortionsPerDay` | 3.000 | R10 |
+| `ingredientBudgetPerPortion` | kelompokA 8.000, kelompokB 10.000 | R5 |
+| `maxOperationalPerPortion` | 3.000 | R6 |
+| `forbiddenItems` | Minyakita, LPG 3 kg, beras SPHP | R4 |
+| `mandatoryPortalItems` | beras, minyak, ayam, telur, sapi, ikan, susu | R9 |
+
+Angka **[Asumsi]** diverifikasi lewat OD-5 (T-37) dan diganti dengan **versi 2**, bukan diedit di tempat.
+
+HET/HAP **tetap di `ReferencePrice`** (per komoditas, zona, berlaku sejak), tidak dipindah ke `RuleConfig`: angka publik bersumber Dossier tabel 2.2 lewat seed T-23. Pembacaannya lewat `RulesService.getReferencePrice(komoditas, zona, tanggal)` — harga yang **berlaku pada tanggal itu**, supaya pembelian minggu lalu dinilai dengan plafon minggu lalu.
 
 ## 4. Seed data sintetis (T-23, T-46)
 

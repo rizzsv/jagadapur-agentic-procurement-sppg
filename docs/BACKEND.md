@@ -18,7 +18,7 @@ apps/api/src/
     approval/              # hash, maker-checker, expiry, decision
     agent/                 # orchestrator, prompts, run/step repo, SSE
     tools/                 # 17 tool handler + registry + executor
-    rules/                 # R1–R10 (domain murni) + RuleConfig loader
+    rules/                 # R1–R10 (domain murni) + RuleConfig berversi (ADR-008)
     allocation/            # solver pemasok (domain murni)
     report/                # draft_period_report, G5
     outbox/                # OutboxMessage, dispatcher, retry
@@ -77,6 +77,7 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | POST | `/agent-runs` | PENGAWAS_KEUANGAN | `{ periodId, goal }` → `runId` |
 | GET | `/agent-runs/:id` | semua | run + steps |
 | GET | `/agent-runs/:id/stream` | semua | SSE: plan, step, approval, selesai; melanjutkan run `RESUMABLE` |
+| GET | `/rules/active` | semua | parameter aturan versi aktif (baca saja, T-26) |
 | GET | `/approvals?status=PENDING` | penyetuju | antrean |
 | GET | `/approvals/:id` | penyetuju | payload + hash + konteks |
 | POST | `/approvals/:id/decision` | penyetuju | `{ decision, payloadHash, reason? }` |

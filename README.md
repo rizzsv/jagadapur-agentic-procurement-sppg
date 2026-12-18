@@ -15,7 +15,7 @@ Belum semua terpasang. Yang sudah jalan ditandai.
 |---|---|
 | `GET /api/v1/health` dengan probe database dan status `degraded` yang jujur | ✅ jalan |
 | Validasi environment saat boot, gagal keras kalau konfigurasi salah | ✅ jalan |
-| Skema data 18 model, uang sebagai `BigInt` rupiah, waktu UTC | ✅ jalan |
+| Skema data 19 model, uang sebagai `BigInt` rupiah, waktu UTC | ✅ jalan |
 | Halaman web yang membaca status API | ✅ jalan |
 | Perencanaan pengadaan oleh agen (F1) | ⏳ phase berikutnya |
 | Lima gerbang persetujuan manusia G1–G5 | ⏳ phase berikutnya |
