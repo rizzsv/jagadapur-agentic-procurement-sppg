@@ -19,6 +19,7 @@ import type { ToolContext } from '../modules/tools/domain/context.js';
 import { ReadToolsService } from '../modules/tools/read-tools.service.js';
 import { SourcingDataService } from '../modules/tools/sourcing-data.service.js';
 import { SourcingToolsService } from '../modules/tools/sourcing-tools.service.js';
+import type { ToolOutcome } from '../modules/tools/tool-registry.js';
 import { ToolRegistryService } from '../modules/tools/tool-registry.service.js';
 import { ToolsRepository } from '../modules/tools/tools.repository.js';
 import { QuoteRepository } from '../modules/quote/quote.repository.js';
@@ -33,6 +34,7 @@ import {
   INGREDIENTS,
   MINYAKITA_LISTING_NAME,
   PORTIONS_PER_DAY,
+  PREVIOUS_PERIOD_SEQUENCE,
   SHORTFALL_INVOICE_NUMBER,
   SHORTFALL_PO_NUMBER,
   SPPG_CODE,
@@ -56,6 +58,20 @@ import {
  */
 
 const NOW = new Date('2027-01-04T03:00:00.000Z');
+
+/**
+ * The tool's payload, or a failure that names the tool's own error.
+ *
+ * `runTool` reports failure as a value rather than throwing, which is right for
+ * the agent and wrong for a test: `expect(outcome.ok).toBe(true)` prints
+ * "expected true, received false" and hides the reason. This throws the reason.
+ */
+function payloadOf(outcome: ToolOutcome): unknown {
+  if (!outcome.ok) {
+    throw new Error(`Tool gagal: ${outcome.error.code} — ${outcome.error.message}`);
+  }
+  return outcome.data;
+}
 
 /** Every table the seed writes, so "nothing doubled" can be checked per table. */
 async function countAll(prisma: PrismaClient): Promise<Record<string, number>> {
@@ -109,6 +125,7 @@ describe('synthetic seed against Postgres', () => {
   let prisma: PrismaClient;
   let tools: ToolRegistryService;
   let ctx: ToolContext;
+  let previousPeriodId: string;
 
   beforeAll(() => {
     prisma = createTestPrisma();
@@ -153,6 +170,11 @@ describe('synthetic seed against Postgres', () => {
       where: { sppgId_sequence: { sppgId: sppg.id, sequence: ACTIVE_PERIOD_SEQUENCE } },
       select: { id: true },
     });
+    const previous = await prisma.period.findUniqueOrThrow({
+      where: { sppgId_sequence: { sppgId: sppg.id, sequence: PREVIOUS_PERIOD_SEQUENCE } },
+      select: { id: true },
+    });
+    previousPeriodId = previous.id;
     ctx = { sppgId: sppg.id, periodId: period.id, asOf: NOW, ruleConfigVersion: 1 };
   });
 
@@ -230,40 +252,40 @@ describe('synthetic seed against Postgres', () => {
   // --- the tools that already exist, on top of the seed -------------------
 
   it('should compute requirements above zero for the active period without a unit error', async () => {
-    const outcome = await tools.runTool(
-      'compute_requirements',
-      { serviceDate: ACTIVE_SERVICE_DATES[0] },
-      ctx,
-    );
+    const data = payloadOf(
+      await tools.runTool('compute_requirements', { serviceDates: [ACTIVE_SERVICE_DATES[0]] }, ctx),
+    ) as {
+      dayCount: number;
+      lines: readonly { ingredientCode: string; grossRequirement: string; stock: string }[];
+    };
 
-    expect(outcome.ok).toBe(true);
-    if (!outcome.ok) {
-      return;
+    expect(data.dayCount).toBe(1);
+    expect(data.lines.length).toBeGreaterThan(0);
+    // A grammage the calculation cannot read stops it with
+    // MENU_ITEM_CONVERSION_MISSING rather than yielding a zero, so a positive
+    // requirement on every line also proves no line was silently dropped — the
+    // litre and piece lines of the menu included.
+    for (const row of data.lines) {
+      expect(Number(row.grossRequirement)).toBeGreaterThan(0);
     }
-    const data = outcome.data as { rows: readonly { quantity: string; unit: string }[] };
-    expect(data.rows.length).toBeGreaterThan(0);
-    // Every line has a positive quantity: a zero would mean a grammage the
-    // calculation could not read, which it answers with an error rather than a
-    // zero, so this also proves no line was silently dropped.
-    for (const row of data.rows) {
-      expect(Number(row.quantity)).toBeGreaterThan(0);
-    }
+    // Rice is stocked, so the seed can show stock being subtracted at all.
+    const rice = data.lines.find((row) => row.ingredientCode === 'BERAS-PREMIUM');
+    expect(Number(rice?.stock)).toBeGreaterThan(0);
   });
 
   it('should price chilli at its published HAP and report no ceiling for fish', async () => {
-    const chilli = await tools.runTool(
-      'get_reference_price',
-      { ingredientCode: 'CABAI-MERAH-KERITING', date: ACTIVE_SERVICE_DATES[0] },
-      ctx,
+    const chilli = payloadOf(
+      await tools.runTool(
+        'get_reference_price',
+        { ingredientCode: 'CABAI-MERAH-KERITING', kind: 'HAP', date: ACTIVE_SERVICE_DATES[0] },
+        ctx,
+      ),
     );
-    expect(chilli.ok).toBe(true);
-    if (chilli.ok) {
-      expect(chilli.data).toMatchObject({ priceRupiah: '55000', kind: 'HAP', priceZone: 1 });
-    }
+    expect(chilli).toMatchObject({ priceRupiah: '55000', kind: 'HAP', priceZone: 1 });
 
     const fish = await tools.runTool(
       'get_reference_price',
-      { ingredientCode: 'IKAN-KEMBUNG', date: ACTIVE_SERVICE_DATES[0] },
+      { ingredientCode: 'IKAN-KEMBUNG', kind: 'HAP', date: ACTIVE_SERVICE_DATES[0] },
       ctx,
     );
     // The Dossier publishes no HET or HAP for fish, so the honest answer is
@@ -275,20 +297,17 @@ describe('synthetic seed against Postgres', () => {
   });
 
   it('should never return a bank field from list_suppliers', async () => {
-    const outcome = await tools.runTool('list_suppliers', {}, ctx);
+    const data = payloadOf(await tools.runTool('list_suppliers', {}, ctx));
 
-    expect(outcome.ok).toBe(true);
-    if (!outcome.ok) {
-      return;
-    }
-    const serialised = JSON.stringify(outcome.data);
+    const serialised = JSON.stringify(data);
     // The hash is the thing G4 compares and the thing an injected prompt would
     // most like to read. Asserted on the serialised payload rather than on
     // known keys, so a field added later is caught too.
     expect(serialised).not.toMatch(/bank/i);
     expect(serialised).not.toContain(previousBankAccountHash(CHANGED_ACCOUNT_SUPPLIER_CODE));
-    const rows = outcome.data as { rows: readonly Record<string, unknown>[] };
-    expect(rows.rows).toHaveLength(20);
+    const listed = data as { count: number; localCount: number };
+    expect(listed.count).toBe(20);
+    expect(listed.localCount).toBe(12);
   });
 
   // --- the seeded scenarios ----------------------------------------------
@@ -364,13 +383,14 @@ describe('synthetic seed against Postgres', () => {
   });
 
   it('should hold payment on the invoice that bills more than was received', async () => {
-    const summary = await tools.runTool('check_compliance', { phase: 'SETTLE' }, ctx);
+    // The shortfall is in the period that already paid, not the one the agent
+    // is about to plan: `check_compliance` reads the invoices of the period in
+    // its context, so SETTLE has to be asked about period 3.
+    const settleCtx = { ...ctx, periodId: previousPeriodId };
 
-    expect(summary.ok).toBe(true);
-    if (!summary.ok) {
-      return;
-    }
-    const data = summary.data as {
+    const data = payloadOf(
+      await tools.runTool('check_compliance', { phase: 'SETTLE' }, settleCtx),
+    ) as {
       findings: readonly {
         rule: string;
         outcome: string;
@@ -448,12 +468,7 @@ describe('synthetic seed against Postgres', () => {
       },
     });
 
-    const outcome = await tools.runTool('check_compliance', { phase: 'SOURCE' }, ctx);
-    expect(outcome.ok).toBe(true);
-    if (!outcome.ok) {
-      return;
-    }
-    const data = outcome.data as {
+    const data = payloadOf(await tools.runTool('check_compliance', { phase: 'SOURCE' }, ctx)) as {
       verdict: string;
       findings: readonly {
         rule: string;
