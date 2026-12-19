@@ -22,7 +22,15 @@ export default defineConfig({
   migrations: {
     path: 'prisma/migrations',
     // The data set itself is T-23; this wires the entry point only.
-    seed: 'node --experimental-strip-types prisma/seed.ts',
+    //
+    // tsx, not `node --experimental-strip-types`. Node strips types but does
+    // not remap import specifiers, and this package's NodeNext sources import
+    // each other as `./x.js` (the file on disk being `./x.ts`). The moment the
+    // seed imported anything from src/ that resolution failed with
+    // ERR_MODULE_NOT_FOUND on every platform. tsx resolves `.js` to the `.ts`
+    // beside it, which is exactly the tsconfig's convention and needs no change
+    // to how the rest of the code is written.
+    seed: 'tsx prisma/seed.ts',
   },
   datasource: {
     url: process.env.DIRECT_DATABASE_URL ?? process.env.DATABASE_URL ?? '',

@@ -78,7 +78,7 @@ Semua persetujuan: SHA-256 payload kanonik, kedaluwarsa 12 jam, pembuat ≠ peny
 | Kode | Aturan | Perilaku sistem |
 |---|---|---|
 | R1 | Harga ≤ HET (beras) / HAP (komoditas lain) | Blok; bisa lewat G2 dengan alasan |
-| R2 | ≥15 pemasok; pangsa 1 pemasok ≤20% **[Asumsi parameter]** | PO ditahan, agen alokasi ulang |
+| R2 | ≥`minSuppliers` pemasok; pangsa 1 pemasok ≤`maxSupplierShare` (awal: 15 dan 20% **[Asumsi]**) | PO ditahan, agen alokasi ulang |
 | R3 | Prioritas pemasok lokal | Peringatan + usulan pemasok lokal |
 | R4 | Dilarang Minyakita, LPG 3 kg, beras SPHP | **Tolak, tanpa pengecualian** |
 | R5 | Bahan Rp8.000/Rp10.000 per porsi sesuai kelompok | Agen usul substitusi |
@@ -88,7 +88,7 @@ Semua persetujuan: SHA-256 payload kanonik, kedaluwarsa 12 jam, pembuat ≠ peny
 | R9 | 7 bahan wajib lewat portal (beras, minyak, ayam, telur, sapi, ikan, susu) | Ditandai kanal wajib; demo pakai lokapasar tiruan |
 | R10 | Porsi ≤3.000/hari | Input di atas batas ditolak |
 
-Parameter aturan = **data berversi**, bukan hardcode (T-26).
+Parameter aturan = **data berversi**, bukan hardcode: model `RuleConfig`, satu baris per versi, dikunci per `AgentRun` (T-26, ADR-008, `DATA.md` §3). Angka awal dan yang mana **[Asumsi]** ada di `DATA.md` §3.
 
 ## 8. User stories inti + kriteria terima
 
@@ -185,8 +185,8 @@ Diukur di T-61.
 
 | ID | Pertanyaan | Pemilik | Status |
 |---|---|---|---|
-| OD-1 | Dispatcher aksi eksternal: **Redis+BullMQ** vs **outbox Postgres in-request** | Tim (Valeant usul) | **Terbuka**, lihat `DECISIONS.md` ADR-004 |
+| OD-1 | Dispatcher aksi eksternal: **Redis+BullMQ** vs **outbox Postgres in-request** | Valeant | **Diputuskan** 19 Des: Jalur B (outbox + Redis Upstash + BullMQ), `DECISIONS.md` ADR-004. Tim dikabari sebelum CP1 |
 | OD-2 | Siapa yang mengaktifkan billing Gemini (butuh kartu) | Tim | Terbuka |
 | OD-3 | Nama produk: DapurJaga vs JagaDapur | Tim | Terbuka (dokumen ini pakai DapurJaga) |
-| OD-4 | Tempat parameter aturan R1–R10 (model baru vs tabel config) | Valeant | Terbuka, lihat `DATA.md §3` |
+| OD-4 | Tempat parameter aturan R1–R10 (model baru vs tabel config) | Valeant | **Diputuskan** 19 Des: model `RuleConfig` berversi, `DECISIONS.md` ADR-008 dan `DATA.md §3` |
 | OD-5 | Verifikasi 4 [Asumsi] Dossier (juknis 2026, format laporan, gramasi, toleransi nota) | Rasthy Dian (T-37) | Terbuka |

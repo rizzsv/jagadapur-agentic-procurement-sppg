@@ -1,4 +1,5 @@
-// DapurJaga data model — 17 core models plus OutboxMessage (DATA.md §2).
+// DapurJaga data model — 17 core models plus OutboxMessage and RuleConfig
+// (DATA.md §2).
 //
 // Conventions (DATA.md §1), enforced here and in packages/shared:
 //   - ids are cuid() strings
@@ -547,9 +548,11 @@ model AgentRun {
   /// Recorded so a run can be explained after the fact (AI_AGENT.md §5).
   promptVersion    String
   model            String
-  /// Which version of the rule parameters this run was judged against
-  /// (DATA.md §3). Nullable while OD-4 is open.
-  ruleConfigVersion String?
+  /// Which version of the rule parameters this run is judged against
+  /// (DATA.md §3, ADR-008). Locked when the run starts: a run already under
+  /// way keeps its version even after a newer one becomes effective, so the
+  /// audit trail can say which numbers a decision was made against.
+  ruleConfigVersion Int
 
   /// { steps: [{ id, tujuan, tool }] } as returned by the planning call.
   plan Json?
@@ -566,12 +569,14 @@ model AgentRun {
 
   period         Period          @relation(fields: [periodId], references: [id], onDelete: Cascade)
   createdBy      User            @relation(fields: [createdById], references: [id])
+  ruleConfig     RuleConfig      @relation(fields: [ruleConfigVersion], references: [version])
   steps          AgentStep[]
   approvals      Approval[]
   quotes         Quote[]
   purchaseOrders PurchaseOrder[]
 
   @@index([periodId, status])
+  @@index([ruleConfigVersion])
 }
 
 /// One step of a run, kept for the audit replay the judges are shown.
@@ -599,6 +604,31 @@ model AgentStep {
 
   @@unique([agentRunId, sequence])
   @@index([agentRunId, createdAt])
+}
+
+/// Versioned rule parameters (T-26, ADR-008): "a rule change is a data change,
+/// not a code change". `params` is validated with Zod on every read
+/// (rules/domain/rule-params.ts) rather than trusted, so a hand-edited row
+/// fails loudly instead of feeding a silent default into R1-R10.
+///
+/// Append only, like AuditEvent: nothing updates or deletes a row here. A
+/// changed parameter is a new version, which is what makes AgentRun's
+/// `ruleConfigVersion` meaningful. The active version is the highest one whose
+/// `effectiveFrom` has passed.
+model RuleConfig {
+  id            String   @id @default(cuid())
+  /// Monotonic, human-readable, and what AgentRun points at.
+  version       Int      @unique
+  effectiveFrom DateTime
+  /// RuleParams: money as a bigint string, percentages as decimals.
+  params        Json
+  /// Why this version exists, shown next to the numbers in the report.
+  note          String?
+  createdAt     DateTime @default(now())
+
+  agentRuns AgentRun[]
+
+  @@index([effectiveFrom])
 }
 
 /// Append-only audit trail (NFR-5). Nothing in the application updates or

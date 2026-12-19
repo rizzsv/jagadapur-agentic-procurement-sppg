@@ -15,7 +15,7 @@ Belum semua terpasang. Yang sudah jalan ditandai.
 |---|---|
 | `GET /api/v1/health` dengan probe database dan status `degraded` yang jujur | ✅ jalan |
 | Validasi environment saat boot, gagal keras kalau konfigurasi salah | ✅ jalan |
-| Skema data 18 model, uang sebagai `BigInt` rupiah, waktu UTC | ✅ jalan |
+| Skema data 19 model, uang sebagai `BigInt` rupiah, waktu UTC | ✅ jalan |
 | Halaman web yang membaca status API | ✅ jalan |
 | Perencanaan pengadaan oleh agen (F1) | ⏳ phase berikutnya |
 | Lima gerbang persetujuan manusia G1–G5 | ⏳ phase berikutnya |
@@ -51,11 +51,24 @@ Salin contohnya, lalu isi nilainya di mesin Anda sendiri:
 cp .env.example .env
 ```
 
-> **Repo ini belum memasang pemuat `.env`.** Tidak ada `dotenv`, dan `nest start` tidak membaca `.env` sendiri, jadi menyalin file saja tidak cukup — variabelnya harus ada di environment shell:
+> **Repo ini belum memasang pemuat `.env`.** Tidak ada `dotenv`, dan `nest start` tidak membaca `.env` sendiri, jadi menyalin file saja tidak cukup — variabelnya harus ada di environment shell.
+>
+> bash / zsh (Linux, macOS, WSL):
 >
 > ```bash
 > set -a; source .env; set +a
 > ```
+>
+> PowerShell (Windows):
+>
+> ```powershell
+> Get-Content .env | Where-Object { $_ -match '^\s*[^#\s]' } | ForEach-Object {
+>   $name, $value = $_ -split '=', 2
+>   [Environment]::SetEnvironmentVariable($name.Trim(), $value.Trim(), 'Process')
+> }
+> ```
+>
+> Baris komentar dan baris kosong dilewati, dan `-split '=', 2` menjaga connection string yang mengandung `=` tetap utuh. Variabelnya hanya hidup di proses PowerShell itu: buka terminal baru, muat lagi.
 >
 > Jalankan itu sekali per terminal sebelum perintah di bawah. Menyambungkan pemuat `.env` ke script `dev` adalah pekerjaan tersendiri, dicatat di `docs/GITHUB_SETUP_REPORT.md`.
 
@@ -78,12 +91,15 @@ cp .env.example .env
 corepack enable
 pnpm install --frozen-lockfile
 
-# muat environment (lihat catatan di atas)
+# muat environment (bash; di PowerShell pakai potongan di atas)
 set -a; source .env; set +a
 
 # siapkan database lokal dan skemanya
 docker compose up -d postgres postgres-shadow
 pnpm --filter @dapurjaga/api run prisma:migrate
+
+# isi parameter aturan (RuleConfig versi 1). Aman dijalankan berulang kali
+pnpm --filter @dapurjaga/api exec prisma db seed
 
 # jalankan, masing-masing di terminal sendiri
 pnpm dev:api    # http://localhost:8080
