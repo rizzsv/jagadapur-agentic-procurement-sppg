@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import {
+  allocateSuppliersTool,
   buildFunctionDeclaration,
   buildFunctionDeclarations,
+  MENU_DAY_LIMIT,
   READ_TOOL_SCHEMAS,
   requestQuotesTool,
   TOOL_SCHEMAS,
@@ -49,7 +51,7 @@ describe('buildFunctionDeclaration', () => {
     ]);
   });
 
-  it('should declare request_quotes between list_suppliers and collect_quotes', () => {
+  it('should declare the sourcing tools in the order the workflow uses them', () => {
     expect(buildFunctionDeclarations(TOOL_SCHEMAS).map((entry) => entry.name)).toStrictEqual([
       'get_menu_plan',
       'compute_requirements',
@@ -59,6 +61,7 @@ describe('buildFunctionDeclaration', () => {
       'list_suppliers',
       'request_quotes',
       'collect_quotes',
+      'allocate_suppliers',
       'check_compliance',
     ]);
   });
@@ -104,6 +107,31 @@ describe('request_quotes arguments', () => {
     expect(schema.safeParse({ ingredientCodes: ['BERAS-PREMIUM'], supplierIds: [] }).success).toBe(
       false,
     );
+  });
+});
+
+describe('allocate_suppliers arguments', () => {
+  const dates = (length: number) =>
+    Array.from({ length }, (_unused, index) => `2027-01-${String(index + 1).padStart(2, '0')}`);
+
+  it('should allocate the whole period when no service date is given', () => {
+    expect(allocateSuppliersTool.argsSchema.safeParse({}).success).toBe(true);
+  });
+
+  it('should cap the service dates at the ten days a period has', () => {
+    const schema = allocateSuppliersTool.argsSchema;
+
+    expect(schema.safeParse({ serviceDates: dates(MENU_DAY_LIMIT) }).success).toBe(true);
+    expect(schema.safeParse({ serviceDates: dates(MENU_DAY_LIMIT + 1) }).success).toBe(false);
+    expect(schema.safeParse({ serviceDates: [] }).success).toBe(false);
+  });
+
+  it('should never accept a supplier, a quantity or a price from the model', () => {
+    const schema = allocateSuppliersTool.argsSchema;
+
+    // The whole point of the tool is that the model does not decide these.
+    expect(schema.safeParse({ supplierIds: ['sup-1'] }).success).toBe(false);
+    expect(schema.safeParse({ maxSupplierShare: 0.2 }).success).toBe(false);
   });
 });
 

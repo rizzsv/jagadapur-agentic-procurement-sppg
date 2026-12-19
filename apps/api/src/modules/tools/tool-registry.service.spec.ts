@@ -5,8 +5,11 @@ import type { QuoteService } from '../quote/quote.service.js';
 import { INITIAL_RULE_PARAMS } from '../rules/domain/initial-rule-config.js';
 import { parseRuleParams } from '../rules/domain/rule-params.js';
 
+import type { AllocationRepository } from './allocation.repository.js';
+import { AllocationService } from './allocation.service.js';
 import { ComplianceService } from './compliance.service.js';
 import type { ComplianceRepository } from './compliance.repository.js';
+import type { ToolsRepository } from './tools.repository.js';
 import type { SourcingDataService } from './sourcing-data.service.js';
 import type { RulesService } from '../rules/rules.service.js';
 import type { ReadToolsService } from './read-tools.service.js';
@@ -91,12 +94,61 @@ function fakeCompliance(): ComplianceService {
   );
 }
 
+/** Which period the allocation loader was asked about, for the context test. */
+const allocationCalls: { periodId: string; sppgId: string }[] = [];
+
+/**
+ * An allocation loader over a period with a menu day and no quotes, which is
+ * what a run finds before any RFQ has been answered. Its own tests cover the
+ * loading; here it only has to be real enough that the registry entry, its
+ * schema and its context handling are the real ones.
+ */
+function fakeAllocation(): AllocationService {
+  return new AllocationService(
+    {
+      findPeriod: (periodId: string) =>
+        Promise.resolve({
+          id: periodId,
+          sppgId: 'sppg-melati',
+          startDate: new Date('2026-12-15T00:00:00.000Z'),
+          endDate: new Date('2026-12-24T00:00:00.000Z'),
+        }),
+      findMenuDays: () =>
+        Promise.resolve([
+          { serviceDate: new Date('2026-12-18T00:00:00.000Z'), portions: 10, items: [] },
+        ]),
+      findIngredientsByIds: () => Promise.resolve([]),
+      findStockForRequirements: () => Promise.resolve([]),
+      findPriceZone: () => Promise.resolve(1),
+      findQuotes: (periodId: string) => {
+        allocationCalls.push({ periodId, sppgId: 'sppg-melati' });
+        return Promise.resolve([]);
+      },
+    } as unknown as ToolsRepository,
+    {
+      findPeriod: (periodId: string) =>
+        Promise.resolve({ id: periodId, sequence: 4, lockedAt: null }),
+      replaceDraftPurchaseOrders: () => Promise.resolve([]),
+    } as unknown as AllocationRepository,
+    {
+      getByVersion: () =>
+        Promise.resolve({
+          version: 1,
+          effectiveFrom: new Date('2026-12-01T00:00:00.000Z'),
+          note: null,
+          params: parseRuleParams(INITIAL_RULE_PARAMS),
+        }),
+    } as unknown as RulesService,
+  );
+}
+
 function registryWith(entries: readonly ToolRegistryEntry[] = READ_ENTRIES): ToolRegistryService {
-  return new ToolRegistryService(
+  return new ToolRegistryService([
     fakeReadTools(entries),
     new SourcingToolsService(fakeQuotes()),
+    fakeAllocation(),
     fakeCompliance(),
-  );
+  ]);
 }
 
 describe('ToolRegistryService', () => {
@@ -110,6 +162,7 @@ describe('ToolRegistryService', () => {
       'list_suppliers',
       'request_quotes',
       'collect_quotes',
+      'allocate_suppliers',
       'check_compliance',
     ]);
   });
@@ -121,7 +174,7 @@ describe('ToolRegistryService', () => {
       registryWith(entries)
         .getRegistry()
         .map((entry) => entry.name),
-    ).toStrictEqual(['get_menu_plan', 'request_quotes', 'check_compliance']);
+    ).toStrictEqual(['get_menu_plan', 'request_quotes', 'allocate_suppliers', 'check_compliance']);
   });
 
   it('should class request_quotes as external but non-binding, so no gate', () => {
@@ -220,6 +273,9 @@ describe('ToolRegistryService', () => {
     expect(service.getDeclarations('SETTLE').map((entry) => entry.name)).toStrictEqual([
       'check_compliance',
     ]);
+    expect(service.getDeclarations('SETTLE').map((entry) => entry.name)).not.toContain(
+      'allocate_suppliers',
+    );
     expect(service.getDeclarations('PLAN').map((entry) => entry.name)).not.toContain(
       'check_compliance',
     );
@@ -257,6 +313,68 @@ describe('ToolRegistryService', () => {
     expect(outcome.ok).toBe(true);
     if (outcome.ok) {
       expect(outcome.data).toMatchObject({ verdict: 'NOTHING_TO_CHECK', resultCount: 0 });
+    }
+  });
+
+  it('should class allocate_suppliers as internal and declare it only in SOURCE', () => {
+    const service = registryWith();
+    const entry = service
+      .getRegistry()
+      .find((candidate) => candidate.name === 'allocate_suppliers');
+
+    // It writes drafts inside this system and reaches nothing outside it, so it
+    // opens no gate; G1 is what lets a draft leave the building (T-39).
+    expect(entry?.toolClass).toBe('internal');
+    expect(entry?.phases).toStrictEqual(['SOURCE']);
+    expect(service.getDeclarations('PLAN').map((declared) => declared.name)).not.toContain(
+      'allocate_suppliers',
+    );
+  });
+
+  it.each([
+    ['tanggal bukan YYYY-MM-DD', { serviceDates: ['04/01/2027'] }],
+    ['daftar tanggal kosong', { serviceDates: [] }],
+    ['field yang tidak dikenal', { supplierIds: ['sup-1'] }],
+    ['konteks run dikirim sebagai argumen', { periodId: 'period-4' }],
+  ])(
+    'should refuse allocate_suppliers arguments as a structured result when %s',
+    async (_label, rawArgs) => {
+      const outcome = await registryWith().runTool('allocate_suppliers', rawArgs, CTX);
+
+      // A result, not a throw: the orchestrator feeds it back as an observation
+      // and lets the model correct itself (AI_AGENT.md §7).
+      expect(outcome.ok).toBe(false);
+      if (!outcome.ok) {
+        expect(outcome.error.code).toBe('INVALID_ARGUMENTS');
+        expect(outcome.error.message).toContain('allocate_suppliers');
+      }
+    },
+  );
+
+  it('should take the period from the run context rather than from an argument', async () => {
+    allocationCalls.length = 0;
+
+    const outcome = await registryWith().runTool('allocate_suppliers', {}, CTX);
+
+    expect(outcome.ok).toBe(true);
+    // The model sent no period. The one the loader read is the run's own.
+    expect(allocationCalls).toStrictEqual([{ periodId: 'period-4', sppgId: 'sppg-melati' }]);
+  });
+
+  it('should run allocate_suppliers and hand back a summary without the lines', async () => {
+    const outcome = await registryWith().runTool('allocate_suppliers', {}, CTX);
+
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) {
+      expect(outcome.data).toMatchObject({
+        status: 'OK',
+        poDraftCount: 0,
+        poDraftIds: [],
+        needsExceptionCount: 0,
+        truncated: false,
+      });
+      // A summary and the ids, never a dump of the lines (AI_AGENT.md §4).
+      expect(outcome.data).not.toHaveProperty('lines');
     }
   });
 });
