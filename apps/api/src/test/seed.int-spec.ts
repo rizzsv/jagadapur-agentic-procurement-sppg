@@ -281,19 +281,27 @@ describe('synthetic seed against Postgres', () => {
         ctx,
       ),
     );
-    expect(chilli).toMatchObject({ priceRupiah: '55000', kind: 'HAP', priceZone: 1 });
+    expect(chilli).toMatchObject({
+      found: true,
+      priceRupiah: '55000',
+      kind: 'HAP',
+      priceZone: 1,
+    });
 
-    const fish = await tools.runTool(
-      'get_reference_price',
-      { ingredientCode: 'IKAN-KEMBUNG', kind: 'HAP', date: ACTIVE_SERVICE_DATES[0] },
-      ctx,
-    );
-    // The Dossier publishes no HET or HAP for fish, so the honest answer is
-    // that there is no ceiling — never a made-up number (reference-prices.ts).
-    expect(fish.ok).toBe(false);
-    if (!fish.ok) {
-      expect(fish.error.code).toBe('REFERENCE_PRICE_NOT_FOUND');
-    }
+    const fish = payloadOf(
+      await tools.runTool(
+        'get_reference_price',
+        { ingredientCode: 'IKAN-KEMBUNG', kind: 'HAP', date: ACTIVE_SERVICE_DATES[0] },
+        ctx,
+      ),
+    ) as { found: boolean; message?: string };
+
+    // The Dossier publishes no HET or HAP for fish, so the seed gives it none
+    // (reference-prices.ts). "No ceiling" is a successful answer carrying
+    // `found: false`, not a tool error: the tool says so in words precisely so
+    // the agent cannot read the absence of a limit as permission to ignore one.
+    expect(fish.found).toBe(false);
+    expect(fish.message).toContain('Jangan anggap berarti tanpa batas');
   });
 
   it('should never return a bank field from list_suppliers', async () => {
