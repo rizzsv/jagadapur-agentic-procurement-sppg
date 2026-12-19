@@ -34,3 +34,65 @@ export const allocateSuppliersTool: ToolSchemaDefinition<typeof AllocateSupplier
     'Bagi kebutuhan periode ke pemasok dari penawaran yang sudah masuk, lalu tulis hasilnya sebagai draf PO per pemasok. Pakai setelah collect_quotes menunjukkan penawaran yang cukup; jangan dipakai untuk membaca harga, dan jangan menyusun pembagian pemasok sendiri. Jalan ulang menggantikan draf PO periode ini, bukan menumpuknya.',
   argsSchema: AllocateSuppliersArgsSchema,
 };
+
+// ------------------------------------------------------------- the result
+
+/** Most reasons one result carries before it reports itself truncated. */
+export const ALLOCATION_REASON_LIMIT = 20;
+
+/**
+ * How the plan came out, which is what decides the agent's next step
+ * (AI_AGENT.md §3).
+ *
+ *  - `OK` — plan complete, every limit respected. Go on to `check_compliance`.
+ *  - `OK_WITH_EXCEPTIONS` — complete, but at least one line is over the HET/HAP
+ *    ceiling because nothing cheaper was on offer. Run `check_compliance`, then
+ *    ask for G2 with a written reason.
+ *  - `INFEASIBLE` — a limit cannot be met from the offers in hand. Ask for more
+ *    quotes or report it to a human; no approval can fix it.
+ */
+export const AllocateSuppliersStatusSchema = z.enum(['OK', 'OK_WITH_EXCEPTIONS', 'INFEASIBLE']);
+export type AllocateSuppliersStatus = z.infer<typeof AllocateSuppliersStatusSchema>;
+
+const RupiahStringSchema = z.string().regex(/^\d+$/);
+const QuantityStringSchema = z.string().regex(/^\d+(\.\d{1,3})?$/);
+/** A share in basis points, as a string: 2000 is 20,00% (BACKEND.md §2.4). */
+const BasisPointStringSchema = z.string().regex(/^\d+$/);
+
+/** The figures R2 and R3 will be judged on, so the agent need not count. */
+export const AllocationMetricsSummarySchema = z.strictObject({
+  supplierCount: z.int().nonnegative(),
+  maxShareBasisPoints: BasisPointStringSchema,
+  localShareBasisPoints: BasisPointStringSchema,
+  totalAmountRupiah: RupiahStringSchema,
+  lineCount: z.int().nonnegative(),
+});
+
+export const AllocationReasonSummarySchema = z.strictObject({
+  code: z.string().min(1),
+  message: z.string().min(1),
+  ingredientCode: z.string().min(1).nullable(),
+  supplierCode: z.string().min(1).nullable(),
+});
+
+/**
+ * What `allocate_suppliers` hands back: a summary and the ids, never the lines
+ * (AI_AGENT.md §4). The lines are in the draft purchase orders the tool just
+ * wrote, and `check_compliance` is what judges them — dumping four hundred of
+ * them into the context would cost tokens and invite the model to add them up.
+ */
+export const AllocateSuppliersSummarySchema = z.strictObject({
+  status: AllocateSuppliersStatusSchema,
+  metrics: AllocationMetricsSummarySchema,
+  /** Draft purchase orders written, one per supplier. */
+  poDraftCount: z.int().nonnegative(),
+  poDraftIds: z.array(z.string().min(1)),
+  /** Lines that will need a G2 waiver on price (R1). */
+  needsExceptionCount: z.int().nonnegative(),
+  unmet: z.array(
+    z.strictObject({ ingredientCode: z.string().min(1), qtyShort: QuantityStringSchema }),
+  ),
+  reasons: z.array(AllocationReasonSummarySchema).max(ALLOCATION_REASON_LIMIT),
+  truncated: z.boolean(),
+});
+export type AllocateSuppliersSummary = z.infer<typeof AllocateSuppliersSummarySchema>;

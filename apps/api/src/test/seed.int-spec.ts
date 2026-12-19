@@ -13,6 +13,8 @@ import { MockMarketplaceService } from '../modules/mock/marketplace.service.js';
 import { MockSupplierPortalService } from '../modules/mock/supplier-portal.service.js';
 import { RulesRepository } from '../modules/rules/rules.repository.js';
 import { RulesService } from '../modules/rules/rules.service.js';
+import { AllocationRepository } from '../modules/tools/allocation.repository.js';
+import { AllocationService } from '../modules/tools/allocation.service.js';
 import { ComplianceRepository } from '../modules/tools/compliance.repository.js';
 import { ComplianceService } from '../modules/tools/compliance.service.js';
 import type { ToolContext } from '../modules/tools/domain/context.js';
@@ -160,7 +162,12 @@ describe('synthetic seed against Postgres', () => {
       rules,
       market,
     );
-    tools = new ToolRegistryService(readTools, sourcingTools, compliance);
+    const allocation = new AllocationService(
+      new ToolsRepository(asPrismaService),
+      new AllocationRepository(asPrismaService),
+      rules,
+    );
+    tools = new ToolRegistryService([readTools, sourcingTools, allocation, compliance]);
 
     const sppg = await prisma.sppg.findUniqueOrThrow({
       where: { code: SPPG_CODE },

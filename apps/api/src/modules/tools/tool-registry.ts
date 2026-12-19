@@ -23,10 +23,14 @@ import { ToolError, type ToolErrorCode } from './domain/errors.js';
  *  - `external_nonbinding` leaves the process but commits nobody to anything,
  *    so it opens no gate either. `request_quotes` is the only one: an RFQ is a
  *    question. It is rate limited instead, at one per supplier per day.
+ *  - `internal` writes rows inside this system and reaches nothing outside it,
+ *    so it opens no gate either. `allocate_suppliers` (T-31) is the first:
+ *    what it writes is a *draft*, and G1 is what lets a draft leave the
+ *    building (`send_purchase_orders`, T-39).
  *
- * The gated classes — `internal` and `external` — arrive with T-38.
+ * The one class that is gated — `external` — arrives with T-38.
  */
-export type ToolClass = 'read' | 'external_nonbinding';
+export type ToolClass = 'read' | 'external_nonbinding' | 'internal';
 
 /** What a handler returns: a result, or a failure the model can read. */
 export type ToolOutcome =
