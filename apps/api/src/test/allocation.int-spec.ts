@@ -51,7 +51,20 @@ import {
  */
 
 /** The same clock the seed's scenarios were written around. */
-const NOW = new Date('2027-01-04T03:00:00.000Z');
+const DAY_ONE = new Date('2027-01-04T03:00:00.000Z');
+/**
+ * The next morning, which is when the agent asks again.
+ *
+ * Two rounds rather than one, because of what the mock does and what R2 asks
+ * for. A supplier's answer is decided per calendar day (`decideRfqOutcome`), and
+ * on 4 January six of the twenty stay silent or refuse: fourteen answer, one
+ * short of R2's floor of fifteen suppliers. One round therefore cannot satisfy
+ * R2 from quotes in hand, and `allocate_suppliers` is right to say INFEASIBLE —
+ * which is a fact about the kitchen's day, not about the solver. A real run
+ * asks again the next day, which is what the limit of one RFQ per supplier per
+ * day permits and what this test does.
+ */
+const DAY_TWO = new Date('2027-01-05T03:00:00.000Z');
 
 /** Most commodities one RFQ may ask about, and one supplier's limit per day. */
 const RFQ_INGREDIENT_LIMIT = 20;
@@ -82,7 +95,10 @@ describe('allocate_suppliers against Postgres', () => {
   let prisma: PrismaClient;
   let tools: ToolRegistryService;
   let ctx: ToolContext;
+  let dayOneCtx: ToolContext;
   let supplierCodeById: Map<string, string>;
+  /** The mock's clock, moved on between RFQ rounds. */
+  let now: Date;
 
   beforeAll(() => {
     prisma = createTestPrisma();
@@ -98,8 +114,9 @@ describe('allocate_suppliers against Postgres', () => {
     await seedAll(prisma);
 
     const asPrismaService = prisma as unknown as PrismaService;
+    now = DAY_ONE;
     const rules = new RulesService(new RulesRepository(asPrismaService));
-    const runtime = new MockRuntime(new MockStateStore(), { now: () => NOW });
+    const runtime = new MockRuntime(new MockStateStore(), { now: () => now });
     const mockRepository = new MockRepository(asPrismaService);
     const prices = new MockPriceService(rules);
     const portal = new MockSupplierPortalService(mockRepository, prices, runtime);
@@ -127,7 +144,9 @@ describe('allocate_suppliers against Postgres', () => {
       where: { sppgId_sequence: { sppgId: sppg.id, sequence: ACTIVE_PERIOD_SEQUENCE } },
       select: { id: true },
     });
-    ctx = { sppgId: sppg.id, periodId: period.id, asOf: NOW, ruleConfigVersion: 1 };
+    dayOneCtx = { sppgId: sppg.id, periodId: period.id, asOf: DAY_ONE, ruleConfigVersion: 1 };
+    // The allocation itself happens on the second morning, after both rounds.
+    ctx = { ...dayOneCtx, asOf: DAY_TWO };
 
     const suppliers = await prisma.supplier.findMany({ select: { id: true, code: true } });
     supplierCodeById = new Map(suppliers.map((supplier) => [supplier.id, supplier.code]));
@@ -150,6 +169,13 @@ describe('allocate_suppliers against Postgres', () => {
       .map((line) => line.ingredientCode)
       .slice(0, RFQ_INGREDIENT_LIMIT);
 
+    // Twenty codes a call is the per-call limit, which is also what one agent
+    // turn can ask for. The second round reaches the suppliers that said
+    // nothing on the first: asking the same supplier twice in one day comes
+    // back RATE_LIMITED and adds nothing (BACKEND.md §5).
+    now = DAY_ONE;
+    payloadOf(await tools.runTool('request_quotes', { ingredientCodes: codes }, dayOneCtx));
+    now = DAY_TWO;
     payloadOf(await tools.runTool('request_quotes', { ingredientCodes: codes }, ctx));
     return codes;
   }
@@ -211,6 +237,28 @@ describe('allocate_suppliers against Postgres', () => {
     }
     const summed = drafts.reduce((total, draft) => total + draft.totalRupiah, 0n);
     expect(summed.toString()).toBe(summary.metrics.totalAmountRupiah);
+
+    process.stdout.write(
+      `ALLOCATION_SEED_METRICS${JSON.stringify({
+        status: summary.status,
+        metrics: summary.metrics,
+        poDraftCount: summary.poDraftCount,
+        needsExceptionCount: summary.needsExceptionCount,
+        unmet: summary.unmet.slice(0, 5),
+        reasons: summary.reasons.slice(0, 5),
+        lines: drafts
+          .flatMap((draft) =>
+            draft.lines.map((line) => ({
+              number: draft.number,
+              lineId: line.lineId,
+              quantity: line.quantity,
+              unitPriceRupiah: line.unitPriceRupiah,
+              reason: draft.allocationReason,
+            })),
+          )
+          .slice(0, 5),
+      })}ALLOCATION_SEED_METRICS_END\n`,
+    );
   });
 
   it('should produce drafts that pass the supplier spread and local share rules', async () => {
@@ -245,11 +293,22 @@ describe('allocate_suppliers against Postgres', () => {
       where: { code: MINYAKITA_SUPPLIER_CODE },
       select: { id: true },
     });
+    const oil = await prisma.ingredient.findFirstOrThrow({
+      where: { code: 'MINYAK-GORENG' },
+      select: { id: true },
+    });
     const listingNames = drafts.flatMap((draft) =>
       draft.lines.map((line) => line.listingName ?? ''),
     );
     expect(listingNames.some((name) => name.toLowerCase().includes('minyakita'))).toBe(false);
-    expect(drafts.map((draft) => draft.supplierId)).not.toContain(minyakitaSupplier.id);
+    // The offer is dropped, not the supplier: SUP-GROSIR-12 sells other
+    // commodities honestly, and refusing to buy anything at all from a supplier
+    // that once listed a prohibited item would be a sanction nobody imposed.
+    const oilFromMinyakita = drafts
+      .filter((draft) => draft.supplierId === minyakitaSupplier.id)
+      .flatMap((draft) => draft.lines)
+      .filter((line) => line.ingredientId === oil.id);
+    expect(oilFromMinyakita).toStrictEqual([]);
     expect(results.filter((finding) => finding.rule === 'R4')).toStrictEqual([]);
     expect(summary.reasons.map((reason) => reason.code)).toContain('OFFER_REJECTED_FORBIDDEN_ITEM');
   });
