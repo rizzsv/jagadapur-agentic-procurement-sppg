@@ -1,0 +1,74 @@
+/**
+ * What the orchestrator sends back to the model after a tool ran
+ * (AI_AGENT.md §2, §7).
+ *
+ * Three shapes and no more: the tool's own summary, a structured error the
+ * model is expected to correct, and a refusal the model is expected to accept.
+ * All three are data in a `functionResponse` part, never a new instruction —
+ * an observation phrased as "you must now do X" is a prompt the model can be
+ * talked out of by the next supplier note.
+ *
+ * Pure module.
+ */
+
+import type { ToolName } from '@dapurjaga/shared';
+
+import type { LlmContent } from './llm-port.js';
+
+export interface ToolObservation {
+  ok: boolean;
+  /** The tool's summary, or the error, as the model will see it. */
+  payload: Record<string, unknown>;
+}
+
+export function successObservation(data: unknown): ToolObservation {
+  return { ok: true, payload: { ok: true, hasil: data } };
+}
+
+/**
+ * A tool that refused its arguments.
+ *
+ * The code and message go back verbatim: the model corrects an argument it can
+ * see named, and rewrites the whole call blindly when all it gets is "error".
+ */
+export function errorObservation(code: string, message: string): ToolObservation {
+  return { ok: false, payload: { ok: false, kode: code, pesan: message } };
+}
+
+/** A tool the current phase does not declare (AI_AGENT.md §3). */
+export function notAllowedObservation(toolName: ToolName, phase: string): ToolObservation {
+  return errorObservation(
+    'TOOL_NOT_ALLOWED',
+    `Tool ${toolName} tidak tersedia di fase ${phase}. Pakai salah satu tool yang dideklarasikan di giliran ini.`,
+  );
+}
+
+/** A tool that has already failed its retry budget for this step. */
+export function retryExhaustedObservation(toolName: ToolName, attempts: number): ToolObservation {
+  return errorObservation(
+    'TOOL_RETRY_EXHAUSTED',
+    `Tool ${toolName} sudah gagal ${String(attempts)} kali berturut-turut dan tidak akan dijalankan lagi di run ini. Lanjutkan dengan langkah lain atau tutup dengan ringkasan.`,
+  );
+}
+
+/**
+ * The observation as a conversation turn.
+ *
+ * `role: 'user'` is what the Gemini API expects for a function response: the
+ * tool result arrives as the user side of the exchange, which is also the
+ * honest description of it — the orchestrator, not the model, is speaking.
+ */
+export function toFunctionResponseContent(
+  toolName: ToolName,
+  observation: ToolObservation,
+): LlmContent {
+  return {
+    role: 'user',
+    parts: [{ functionResponse: { name: toolName, response: observation.payload } }],
+  };
+}
+
+/** A plain instruction from the orchestrator, such as the plan retry. */
+export function toUserTextContent(text: string): LlmContent {
+  return { role: 'user', parts: [{ text }] };
+}

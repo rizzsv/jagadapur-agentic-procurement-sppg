@@ -1,0 +1,261 @@
+import { Injectable, Logger } from '@nestjs/common';
+import {
+  ApiError,
+  GoogleGenAI,
+  type Content,
+  type FunctionCall,
+  type GenerateContentResponseUsageMetadata,
+} from '@google/genai';
+import { ToolNameSchema, type ToolFunctionDeclaration } from '@dapurjaga/shared';
+
+import { ConfigService } from '../../../config/config.service.js';
+import {
+  LlmError,
+  type LlmContent,
+  type LlmFunctionCall,
+  type LlmPort,
+  type LlmTurnRequest,
+  type LlmTurnResult,
+  type LlmUsage,
+} from '../domain/llm-port.js';
+import { MAX_TRANSPORT_RETRIES } from '../domain/limits.js';
+
+/**
+ * Gemini behind `LlmPort` (T-32, AI_AGENT.md §6).
+ *
+ * Everything the SDK knows stops here. The orchestrator above never sees a
+ * `GenerateContentResponse`, an `ApiError`, or a model name it did not ask
+ * for — which is what lets the whole loop be tested against `ScriptedLlm`
+ * with no network and no key.
+ *
+ * Three decisions worth stating:
+ *
+ *  - **Function calling is manual.** `automaticFunctionCalling.disable` is set,
+ *    because the SDK calling tools for us would route around the registry — the
+ *    one place arguments are validated and the phase is checked (BACKEND.md §5).
+ *    An agent whose tools can run without that check has no security story.
+ *  - **The response content is passed up verbatim.** It carries a thought
+ *    signature inside its parts, and a conversation resumed with a signature
+ *    rebuilt from text is rejected with a 400 (AI_AGENT.md §6).
+ *  - **Retries, then the fallback model, then an error.** 429 and 5xx get two
+ *    attempts each with exponential backoff; if the primary model is still
+ *    refusing, the whole sequence runs once more against
+ *    `GEMINI_FALLBACK_MODEL`. Only then does the run fail, and it fails with a
+ *    reason that names which model gave up.
+ */
+
+/** First backoff, doubled per attempt. Short: a run has five minutes total. */
+const BACKOFF_BASE_MS = 500;
+
+/** Low but not zero: the plan should be stable, the wording need not be. */
+const TEMPERATURE = 0.2;
+
+type Sleep = (ms: number) => Promise<void>;
+
+@Injectable()
+export class GeminiLlmAdapter implements LlmPort {
+  private readonly logger = new Logger(GeminiLlmAdapter.name);
+  private client: GoogleGenAI | null = null;
+
+  public constructor(
+    private readonly config: ConfigService,
+    /** Injected so the retry test does not actually wait two seconds. */
+    private readonly sleep: Sleep = defaultSleep,
+  ) {}
+
+  public async generate(request: LlmTurnRequest): Promise<LlmTurnResult> {
+    const { GEMINI_MODEL, GEMINI_FALLBACK_MODEL } = this.config.env;
+
+    try {
+      return await this.generateWithModel(GEMINI_MODEL, request);
+    } catch (error) {
+      if (!(error instanceof LlmError) || !error.retryable) {
+        throw error;
+      }
+      // The primary model is rate limited or down. The fallback is a smaller
+      // model on a different quota, so it is worth one full sequence of its
+      // own before the run is declared failed (AI_AGENT.md §6).
+      this.logger.warn(
+        `Model ${GEMINI_MODEL} menyerah (${error.code}); mencoba model cadangan ${GEMINI_FALLBACK_MODEL}.`,
+      );
+      return this.generateWithModel(GEMINI_FALLBACK_MODEL, request);
+    }
+  }
+
+  /** One model, with its own retries. Throws `LlmError` and nothing else. */
+  private async generateWithModel(model: string, request: LlmTurnRequest): Promise<LlmTurnResult> {
+    let lastError: LlmError | null = null;
+
+    for (let attempt = 0; attempt <= MAX_TRANSPORT_RETRIES; attempt += 1) {
+      if (attempt > 0) {
+        await this.sleep(BACKOFF_BASE_MS * 2 ** (attempt - 1));
+      }
+      try {
+        return await this.callOnce(model, request);
+      } catch (error) {
+        const failure = toLlmError(error, model);
+        if (!failure.retryable) {
+          throw failure;
+        }
+        lastError = failure;
+      }
+    }
+
+    throw (
+      lastError ??
+      new LlmError(
+        'SERVER_ERROR',
+        `Model ${model} tidak menjawab setelah beberapa percobaan.`,
+        model,
+      )
+    );
+  }
+
+  private async callOnce(model: string, request: LlmTurnRequest): Promise<LlmTurnResult> {
+    const response = await this.ensureClient().models.generateContent({
+      model,
+      contents: request.contents as unknown as Content[],
+      config: {
+        systemInstruction: request.systemInstruction,
+        temperature: TEMPERATURE,
+        // Manual function calling: the SDK must not run a tool for us.
+        automaticFunctionCalling: { disable: true },
+        tools: [{ functionDeclarations: toFunctionDeclarations(request.tools) }],
+      },
+    });
+
+    const candidate = response.candidates?.[0];
+    const content = candidate?.content;
+    if (content === undefined) {
+      throw new LlmError('SERVER_ERROR', `Model ${model} menjawab tanpa isi.`, model);
+    }
+
+    return {
+      content: toLlmContent(content),
+      text: readText(content),
+      functionCalls: readFunctionCalls(response.functionCalls ?? []),
+      model: response.modelVersion ?? model,
+      usage: readUsage(response.usageMetadata),
+    };
+  }
+
+  /**
+   * The client, built on first use.
+   *
+   * Lazily, so that an API process with `AGENT_MODE=live` and no key still
+   * boots and still serves `/health`: the failure belongs to the run that asked
+   * for a model, not to the container (INFRA.md §1).
+   */
+  private ensureClient(): GoogleGenAI {
+    if (this.client !== null) {
+      return this.client;
+    }
+    const apiKey = this.config.env.GEMINI_API_KEY;
+    if (apiKey === undefined) {
+      throw new LlmError(
+        'NOT_CONFIGURED',
+        'GEMINI_API_KEY belum diisi, jadi run live tidak bisa dijalankan.',
+      );
+    }
+    this.client = new GoogleGenAI({ apiKey });
+    return this.client;
+  }
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+/** The SDK's declaration shape, from ours. */
+function toFunctionDeclarations(
+  tools: readonly ToolFunctionDeclaration[],
+): { name: string; description: string; parametersJsonSchema: unknown }[] {
+  // `parametersJsonSchema` rather than `parameters`: ours comes straight from
+  // `z.toJSONSchema()`, and the SDK's `parameters` field is its own Schema
+  // type, which would mean translating a JSON schema into another JSON schema.
+  return tools.map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    parametersJsonSchema: tool.parameters,
+  }));
+}
+
+/** The response content, unchanged but typed as the port describes it. */
+function toLlmContent(content: Content): LlmContent {
+  return {
+    role: content.role === 'model' ? 'model' : 'user',
+    parts: content.parts ?? [],
+  };
+}
+
+function readText(content: Content): string | null {
+  const text = (content.parts ?? [])
+    .map((part) => (typeof part.text === 'string' ? part.text : ''))
+    .join('')
+    .trim();
+  return text === '' ? null : text;
+}
+
+/**
+ * The function calls, dropping any whose name is not a tool we declare.
+ *
+ * A model that invents a tool name gets told so as an observation by the
+ * orchestrator; what it must not do is reach a handler. Filtering here keeps
+ * `LlmFunctionCall.name` a real `ToolName`, so nothing downstream has to carry
+ * "might not exist" through its types.
+ */
+function readFunctionCalls(calls: readonly FunctionCall[]): LlmFunctionCall[] {
+  return calls.flatMap((call) => {
+    const name = ToolNameSchema.safeParse(call.name);
+    if (!name.success) {
+      return [];
+    }
+    return [{ name: name.data, args: call.args ?? {}, planStepId: null }];
+  });
+}
+
+function readUsage(metadata: GenerateContentResponseUsageMetadata | undefined): LlmUsage | null {
+  if (metadata === undefined) {
+    return null;
+  }
+  return {
+    promptTokens: metadata.promptTokenCount ?? null,
+    responseTokens: metadata.candidatesTokenCount ?? null,
+    totalTokens: metadata.totalTokenCount ?? null,
+  };
+}
+
+/**
+ * Maps whatever the SDK threw onto the port's four codes.
+ *
+ * Status first, message never: matching on the text of an error is how a
+ * library's next patch release silently turns a retryable failure into a fatal
+ * one.
+ */
+function toLlmError(error: unknown, model: string): LlmError {
+  if (error instanceof LlmError) {
+    return error;
+  }
+  if (error instanceof ApiError) {
+    if (error.status === 429) {
+      return new LlmError('RATE_LIMITED', `Model ${model} membatasi laju permintaan.`, model);
+    }
+    if (error.status >= 500) {
+      return new LlmError(
+        'SERVER_ERROR',
+        `Model ${model} mengembalikan ${String(error.status)}.`,
+        model,
+      );
+    }
+    return new LlmError(
+      'INVALID_REQUEST',
+      `Permintaan ke model ${model} ditolak (${String(error.status)}).`,
+      model,
+    );
+  }
+  // A transport failure — DNS, a reset socket — has no status and is worth one
+  // more try.
+  return new LlmError('SERVER_ERROR', `Panggilan ke model ${model} gagal.`, model);
+}
