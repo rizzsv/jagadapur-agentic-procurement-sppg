@@ -2,7 +2,13 @@ import { describe, expect, it } from '@jest/globals';
 import { z } from 'zod';
 
 import type { QuoteService } from '../quote/quote.service.js';
+import { INITIAL_RULE_PARAMS } from '../rules/domain/initial-rule-config.js';
+import { parseRuleParams } from '../rules/domain/rule-params.js';
 
+import { ComplianceService } from './compliance.service.js';
+import type { ComplianceRepository } from './compliance.repository.js';
+import type { SourcingDataService } from './sourcing-data.service.js';
+import type { RulesService } from '../rules/rules.service.js';
 import type { ReadToolsService } from './read-tools.service.js';
 import { SourcingToolsService } from './sourcing-tools.service.js';
 import { ToolRegistryService } from './tool-registry.service.js';
@@ -46,8 +52,51 @@ const READ_ENTRIES = [
   stubRead('collect_quotes', ['SOURCE']),
 ];
 
+const CTX = {
+  sppgId: 'sppg-melati',
+  periodId: 'period-4',
+  asOf: new Date('2026-12-19T03:00:00.000Z'),
+  ruleConfigVersion: 1,
+};
+
+/**
+ * A compliance loader over an empty period, which is the honest answer when no
+ * draft exists. Its own tests cover the loading; here it only has to be real
+ * enough that the registry entry and its schema are the real ones.
+ */
+function fakeCompliance(): ComplianceService {
+  return new ComplianceService(
+    {
+      findDraftPurchaseOrders: () => Promise.resolve([]),
+      findMenuDays: () => Promise.resolve([]),
+      findApprovedExceptions: () => Promise.resolve([]),
+      findIngredientCodes: () => Promise.resolve(new Map<string, string>()),
+      findPriceZone: () => Promise.resolve(1),
+      findLocalSupplierIds: () => Promise.resolve([]),
+      findInvoices: () => Promise.resolve([]),
+      findPeriodBudget: () => Promise.resolve({ paguRupiah: 0n, realisasiRupiah: 0n }),
+    } as unknown as ComplianceRepository,
+    {
+      getByVersion: () =>
+        Promise.resolve({
+          version: 1,
+          effectiveFrom: new Date('2026-12-01T00:00:00.000Z'),
+          note: null,
+          params: parseRuleParams(INITIAL_RULE_PARAMS),
+        }),
+    } as unknown as RulesService,
+    {
+      suppliersSelling: () => Promise.resolve(new Set<string>()),
+    } as unknown as SourcingDataService,
+  );
+}
+
 function registryWith(entries: readonly ToolRegistryEntry[] = READ_ENTRIES): ToolRegistryService {
-  return new ToolRegistryService(fakeReadTools(entries), new SourcingToolsService(fakeQuotes()));
+  return new ToolRegistryService(
+    fakeReadTools(entries),
+    new SourcingToolsService(fakeQuotes()),
+    fakeCompliance(),
+  );
 }
 
 describe('ToolRegistryService', () => {
@@ -56,7 +105,13 @@ describe('ToolRegistryService', () => {
       registryWith()
         .getRegistry()
         .map((entry) => entry.name),
-    ).toStrictEqual(['get_menu_plan', 'list_suppliers', 'request_quotes', 'collect_quotes']);
+    ).toStrictEqual([
+      'get_menu_plan',
+      'list_suppliers',
+      'request_quotes',
+      'collect_quotes',
+      'check_compliance',
+    ]);
   });
 
   it('should append request_quotes when collect_quotes is absent', () => {
@@ -66,7 +121,7 @@ describe('ToolRegistryService', () => {
       registryWith(entries)
         .getRegistry()
         .map((entry) => entry.name),
-    ).toStrictEqual(['get_menu_plan', 'request_quotes']);
+    ).toStrictEqual(['get_menu_plan', 'request_quotes', 'check_compliance']);
   });
 
   it('should class request_quotes as external but non-binding, so no gate', () => {
@@ -153,6 +208,55 @@ describe('ToolRegistryService', () => {
     expect(outcome.ok).toBe(true);
     if (outcome.ok) {
       expect(outcome.data).toStrictEqual(SUMMARY);
+    }
+  });
+
+  it('should declare check_compliance in both SOURCE and SETTLE', () => {
+    const service = registryWith();
+
+    expect(service.getDeclarations('SOURCE').map((entry) => entry.name)).toContain(
+      'check_compliance',
+    );
+    expect(service.getDeclarations('SETTLE').map((entry) => entry.name)).toStrictEqual([
+      'check_compliance',
+    ]);
+    expect(service.getDeclarations('PLAN').map((entry) => entry.name)).not.toContain(
+      'check_compliance',
+    );
+  });
+
+  it('should class check_compliance as read, so it opens no gate', () => {
+    const entry = registryWith()
+      .getRegistry()
+      .find((candidate) => candidate.name === 'check_compliance');
+
+    expect(entry?.toolClass).toBe('read');
+  });
+
+  it.each([
+    ['fase di luar SOURCE dan SETTLE', { phase: 'CLOSE' }],
+    ['poDraftIds bukan array', { phase: 'SOURCE', poDraftIds: 'po-1' }],
+    ['field yang tidak dikenal', { phase: 'SOURCE', bukanField: true }],
+    ['tanpa fase sama sekali', {}],
+  ])(
+    'should refuse check_compliance arguments as a structured result when %s',
+    async (_label, rawArgs) => {
+      const outcome = await registryWith().runTool('check_compliance', rawArgs, CTX);
+
+      expect(outcome.ok).toBe(false);
+      if (!outcome.ok) {
+        expect(outcome.error.code).toBe('INVALID_ARGUMENTS');
+        expect(outcome.error.message).toContain('check_compliance');
+      }
+    },
+  );
+
+  it('should run check_compliance and hand back the summary', async () => {
+    const outcome = await registryWith().runTool('check_compliance', { phase: 'SOURCE' }, CTX);
+
+    expect(outcome.ok).toBe(true);
+    if (outcome.ok) {
+      expect(outcome.data).toMatchObject({ verdict: 'NOTHING_TO_CHECK', resultCount: 0 });
     }
   });
 });

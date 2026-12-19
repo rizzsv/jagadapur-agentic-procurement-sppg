@@ -1,0 +1,31 @@
+{
+  "name": "Beras dibeli lewat portal wajib",
+  "rule": "R9",
+  "description": "Bahan wajib portal yang memang lewat PORTAL_WAJIB lolos, dengan kanal tercatat di facts supaya kartu approval bisa menunjukkan kanal sudah diperiksa.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BERAS-PREMIUM",
+            "unitPriceRupiah": "14000",
+            "channel": "PORTAL_WAJIB",
+            "listingName": "Beras premium 5 kg"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R9",
+      "outcome": "PASS",
+      "code": "PORTAL_CHANNEL_USED"
+    }
+  ]
+}

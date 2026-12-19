@@ -1,0 +1,33 @@
+{
+  "name": "Biaya bahan satu rupiah di atas pagu",
+  "rule": "R5",
+  "description": "Batas tepat dari sisi gagal: perbandingan mengalikan pagu dengan porsi, jadi kelebihan satu rupiah tidak hilang oleh pembulatan rata-rata per porsi.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2026-12-16",
+        "portions": "1000",
+        "groups": [
+          {
+            "portionGroup": "kelompokA",
+            "portions": "1000",
+            "ingredientCosts": [
+              {
+                "ingredientCode": "BERAS-PREMIUM",
+                "costRupiah": "8000001"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R5",
+      "outcome": "BLOCK",
+      "code": "INGREDIENT_COST_ABOVE_BUDGET"
+    }
+  ]
+}

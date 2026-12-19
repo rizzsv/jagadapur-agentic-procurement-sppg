@@ -43,6 +43,11 @@ import { ToolsRepository, type SupplierRow } from './tools.repository.js';
 /**
  * The seven read tools of T-27 (AI_AGENT.md §3, tools 1-6 and 8).
  *
+ * `check_compliance` (T-29) is a read tool too, but it carries its own registry
+ * entry in `ComplianceService`: it needs the compliance loader, and a fourth
+ * collaborator here would be a constructor nobody can read. `ToolRegistryService`
+ * composes the two, which is already how `request_quotes` joins the list.
+ *
  * Every handler reads, none writes and none calls anything outside the process.
  * The kitchen, period and clock come from the run context, never from the
  * model's arguments, so the blast radius of a prompt injection is "a question

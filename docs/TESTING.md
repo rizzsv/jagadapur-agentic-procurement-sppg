@@ -34,6 +34,18 @@
 - Gemini error → retry 2x, lalu FAILED + bisa lanjut mode manual.
 - Teks injeksi di data pemasok tidak mengubah alur **[Usulan]**.
 
+**`check_compliance` (T-29):** kasus per aturan ada sebagai berkas JSON (§3) — minimal dua lolos dan dua gagal tiap aturan, termasuk batas tepat: harga = HAP, 15 pemasok vs 14, pangsa 20,00% vs 20,01%, porsi 3.000 vs 3.001, selisih nota 2% (WARN) vs di atasnya (HOLD), realisasi = pagu vs satu rupiah di atasnya. Selain itu:
+
+- R4 dan R10 tetap REJECT walau input membawa pengecualian G2 untuk subjek yang sama persis.
+- R4 menangkap varian nama listing ("MinyaKita 1L", "minyak goreng minyakita", "LPG-3KG").
+- R1 tanpa harga acuan → WARN `NO_REFERENCE_PRICE`, bukan PASS.
+- Pengecualian G2 hanya menandai `excepted`, tidak menghapus hasil, tidak merembet ke subjek tetangga, dan tidak berlaku untuk aturan dengan `exceptionAllowed: false`.
+- Determinisme: input sama dengan urutan baris diacak → array hasil identik, urutan dan isi.
+- Tiap verdict punya test: PASS, PASS_WITH_WARNINGS, NEEDS_EXCEPTION, BLOCKED, NOTHING_TO_CHECK — dan BLOCKED mengalahkan NEEDS_EXCEPTION.
+- Argumen salah → `INVALID_ARGUMENTS` terstruktur dari registry, bukan exception.
+- Parameter aturan diambil dari versi di `ctx`, bukan versi terbaru.
+- Integrasi Postgres: draf PO, `RuleConfig`, `ReferencePrice`, dan Approval G2 yang sungguhan.
+
 **Layanan tiruan (T-28):**
 - Determinisme: input sama → harga dan keputusan RFQ sama persis di dua kali jalan.
 - Lokapasar: bahan terlarang tidak pernah muncul (`unavailableReason: 'PROHIBITED'`); bahan R9 bertanda `PORTAL_WAJIB`; ada minimal satu listing di atas HET.
@@ -67,7 +79,100 @@ pnpm --filter @dapurjaga/api test:int
 
 Isinya hanya yang tidak bisa dibuktikan fake: indeks unik yang menyala di bawah balapan sungguhan, batas hari WIB terhadap kolom `DATE` asli, dan route yang terdaftar atau tidak terdaftar.
 
-## 3. Aturan menulis test
+## 3. Kasus aturan R1–R10 sebagai berkas JSON (T-29, dipakai T-30)
+
+**Menambah kasus uji aturan tidak perlu menyentuh TypeScript sama sekali.** Taruh satu berkas JSON di:
+
+```
+apps/api/src/modules/rules/domain/compliance/__fixtures__/cases/R<n>-<nama-kasus>.json
+```
+
+`apps/api/src/modules/rules/domain/compliance/cases.spec.ts` membaca **seluruh** berkas `.json` di folder itu (urut nama), memvalidasinya dengan Zod, menjalankan `evaluateCompliance`, dan membandingkan hasilnya dengan `expected`. Berkas yang salah bentuk gagal dengan pesan Zod yang menyebut field-nya, bukan dengan assertion yang membingungkan. Folder kosong juga gagal — suite hijau yang tidak menguji apa pun lebih buruk daripada suite merah.
+
+Nama berkas **harus** diawali kode aturannya (`R4-…`), dan itu ikut diuji.
+
+### Bentuk berkas
+
+```json
+{
+  "name": "Harga satuan satu rupiah di atas HAP",
+  "rule": "R1",
+  "description": "Kenapa kasus ini ada, dan batas apa yang dijaga.",
+  "params": { "minSuppliers": 5 },
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": true,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "CABAI-MERAH",
+            "listingName": "Cabai merah keriting",
+            "quantity": "10.000",
+            "unitPriceRupiah": "55001",
+            "channel": "LANGSUNG",
+            "referencePriceRupiah": "55000",
+            "referencePriceKind": "HAP"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [{ "rule": "R1", "outcome": "BLOCK", "code": "PRICE_ABOVE_HAP" }]
+}
+```
+
+**Uang, jumlah, dan porsi selalu string**, tidak pernah angka JSON: `bigint` tidak punya bentuk JSON dan angka JSON kehilangan presisi di atas 2^53 (`BACKEND.md` §2.4). Jumlah maksimal 3 desimal (`"12.345"`), rupiah bilangan bulat (`"55001"`), porsi bilangan bulat (`"3000"`).
+
+### Field dan nilai bawaannya
+
+| Field | Wajib | Bawaan | Catatan |
+|---|---|---|---|
+| `name`, `rule`, `description` | ya | – | `rule` salah satu `R1`…`R10` |
+| `params` | tidak | versi 1 (`INITIAL_RULE_PARAMS`) | hanya yang ditimpa; hasil gabungannya divalidasi `parseRuleParams`, jadi kasus tidak bisa menguji parameter yang sistem sendiri tolak |
+| `input.phase` | ya | – | `SOURCE` (R1–R6, R9, R10) atau `SETTLE` (R7, R8) |
+| `input.poDrafts[].supplierIsLocal` | tidak | `false` | R3 |
+| `input.poDrafts[].totalRupiah` | tidak | jumlah `lineTotalRupiah` | |
+| `lines[].lineTotalRupiah` | tidak | `unitPriceRupiah × quantity` | |
+| `lines[].quantity` | tidak | `"1.000"` | |
+| `lines[].listingName` | tidak | `null` | R4 dan R9 mencocokkan nama ini juga |
+| `lines[].channel` | tidak | `"LANGSUNG"` | `PORTAL_WAJIB`, `LOKAPASAR`, `LANGSUNG` (R9) |
+| `lines[].referencePriceRupiah` / `Kind` | tidak | `null` | `null` = tidak ada HET/HAP → R1 `WARN NO_REFERENCE_PRICE` |
+| `lines[].serviceDate` | tidak | `null` | `YYYY-MM-DD` |
+| `input.serviceDays[].groups[]` | tidak | `[]` | R5: `portionGroup` (`kelompokA`/`kelompokB`), `portions`, `ingredientCosts[]` |
+| `input.serviceDays[].operationalCostRupiah` | tidak | `null` | `null` = belum dicatat → R6 tidak menghasilkan apa-apa |
+| `input.localSuppliersByIngredientCode` | tidak | `{}` | R3: id pemasok lokal per kode bahan |
+| `input.approvedExceptions[]` | tidak | `[]` | `{ rule, subject, approvalId }`; `approvalId` bawaannya `"approval-uji"` |
+| `input.invoices[]` | tidak | `[]` | R7: `invoiceId`, `poDraftId`, `supplierId`, `amountRupiah`, `receivedValueRupiah` |
+| `input.budget` | tidak | tidak ada | R8: `paguRupiah`, `realisasiRupiah`; tanpa ini R8 tidak jalan |
+| `expected[]` | ya, ≥1 | – | `{ rule, outcome, code, excepted?, subject? }` |
+
+Semua objek `strictObject`: field yang salah eja adalah **error**, bukan field yang diam-diam tidak berfungsi.
+
+### Cara `expected` dibandingkan
+
+`expected` adalah daftar **lengkap dan berurut** untuk aturan-aturan yang ia sebut saja. Kasus tentang R4 tidak rusak gara-gara R1 ikut berpendapat tentang baris yang sama, tetapi setiap aturan yang disebut dibandingkan habis — kasus tidak bisa lolos hanya dengan mencocokkan satu dari tiga temuan.
+
+Urutannya adalah urutan `evaluateCompliance`: **kode aturan (angka, jadi R10 sesudah R9), lalu subjek, lalu `code`**. Subjek dibandingkan lewat kunci kanoniknya, dan di kunci itu **field yang kosong berada sesudah field yang terisi** — jadi untuk R2, temuan per pemasok (`subject.supplierId` terisi) muncul **sebelum** temuan tentang keseluruhan draf (subjek kosong).
+
+`excepted` bawaannya `false`. `subject` opsional; isi hanya kalau subjek mana yang kena memang inti kasusnya — `toMatchObject`, jadi cukup field yang penting.
+
+### Yang tidak bisa dinyatakan lewat format ini
+
+`expected` minimal satu entri, jadi "aturan ini **tidak** menghasilkan apa-apa" tidak bisa ditulis sebagai kasus JSON. Hal-hal seperti itu — R6 tanpa biaya operasional, R5 untuk kelompok tanpa porsi, determinisme atas input yang diacak, angka di `facts` — ada di `evaluate.spec.ts`. Kalau sebuah kasus baru butuh salah satunya, tulis di situ, bukan dipaksakan ke JSON.
+
+### Menjalankan satu kasus
+
+```bash
+pnpm --filter @dapurjaga/api test -- cases.spec
+```
+
+Nama berkas muncul sebagai nama test, jadi kasus yang gagal langsung menunjuk berkasnya.
+
+## 4. Aturan menulis test
 
 - Nama: `should <hasil> when <kondisi>`.
 - Data uji dari factory bersama, bukan copy-paste.
@@ -75,7 +180,7 @@ Isinya hanya yang tidak bisa dibuktikan fake: indeks unik yang menyala di bawah 
 - Tidak ada test yang memanggil Gemini asli di CI.
 - Bug yang ditemukan → tulis test yang gagal dulu, baru perbaiki.
 
-## 4. QA demo (T-60)
+## 5. QA demo (T-60)
 
 - Jalankan skenario demo penuh **3 kali berturut-turut** dari URL live setelah `demo:reset`, catat waktu dan hasil.
 - Uji di laptop presentasi + koneksi cadangan (hotspot).

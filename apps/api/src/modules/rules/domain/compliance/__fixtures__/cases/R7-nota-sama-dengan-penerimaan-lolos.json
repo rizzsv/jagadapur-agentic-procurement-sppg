@@ -1,0 +1,24 @@
+{
+  "name": "Nota sama persis dengan nilai yang diterima",
+  "rule": "R7",
+  "description": "Tidak ada selisih, tidak ada temuan selain PASS.",
+  "input": {
+    "phase": "SETTLE",
+    "invoices": [
+      {
+        "invoiceId": "inv-1",
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "amountRupiah": "10000000",
+        "receivedValueRupiah": "10000000"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R7",
+      "outcome": "PASS",
+      "code": "INVOICE_AT_OR_BELOW_RECEIPT"
+    }
+  ]
+}

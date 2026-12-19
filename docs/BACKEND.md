@@ -20,6 +20,7 @@ apps/api/src/
     tools/                 # 17 tool handler + registry + executor
                            #   (T-27: 7 tool baca, domain/ murni, repository baca saja)
                            #   (T-28: request_quotes + ToolRegistryService)
+                           #   (T-29: check_compliance + loader-nya)
     quote/                 # RFQ, Quote, recordQuoteResponse (T-28)
     rules/                 # R1–R10 (domain murni) + RuleConfig berversi (ADR-008)
     allocation/            # solver pemasok (domain murni)
@@ -112,7 +113,33 @@ Urutan wajib setiap tool call:
 
 `request_quotes` (eksternal tidak mengikat) tanpa gerbang, tapi dibatasi 1 RFQ per pemasok per hari — lihat §10.
 
-Registry tunggal yang dibaca orkestrator dan executor adalah `ToolRegistryService` (`modules/tools/tool-registry.service.ts`). Ia menggabungkan dua registry: `ReadToolsService` (tujuh tool baca, tidak ada handler yang menulis) dan `SourcingToolsService` (`request_quotes`, yang menulis Quote dan mengirim RFQ). Pemisahan itu bukan kenyamanan: janji `ReadToolsService` adalah bahwa tidak ada handler di dalamnya yang menulis apa pun, dan menitipkan handler yang menulis ke sana akan membatalkan janji itu diam-diam. `defineTool()` menerima satu objek opsi (`tool`, `toolClass`, `phases`, `handler`) dan `runFromRegistry()` yang mencari tool berdasarkan nama ada di `tool-registry.ts`. Kelas tool yang sudah ada: `read` dan `external_nonbinding`; `internal` dan `external` menyusul di T-38.
+### Modul compliance dan pemetaan outcome ke HTTP (T-29)
+
+| Lapis | Berkas | Isi |
+|---|---|---|
+| Domain murni | `rules/domain/compliance/r1-…`…`r10-…` | satu berkas per aturan, `(input, params) => RuleResult[]`, tanpa I/O |
+| Domain murni | `rules/domain/compliance/evaluate.ts` | `evaluateCompliance` — jalankan aturan fase ini, tandai pengecualian, urutkan stabil |
+| Domain murni | `rules/domain/compliance/verdict.ts` | `summarizeCompliance` — verdict, hitungan, temuan non-PASS |
+| Domain murni | `rules/domain/compliance/matching.ts` | pencocokan label R4/R9 (dua bentuk normal) |
+| Domain murni | `rules/domain/compliance/types.ts` | bentuk input; `ComplianceInput` adalah union berdiskriminan fase |
+| Loader | `tools/compliance.service.ts` | baca DB, selesaikan HET/HAP, tanya portal, panggil domain |
+| Loader | `tools/compliance.repository.ts` | kueri Prisma, baca saja |
+| Kontrak | `packages/shared/src/rules/` | `RuleResult`, `ComplianceSummary`, `ruleSubjectKey` |
+
+Tidak ada `number` untuk uang, jumlah, atau persen di mana pun di jalur ini: rupiah `bigint`, jumlah per-seribu, persen basis poin. Perbandingan batas memakai perkalian silang, bukan pembagian yang membulatkan, supaya pangsa tepat 20,00% lolos dan 20,01% tidak.
+
+**Pemetaan outcome ke HTTP**, untuk endpoint yang nanti menolak aksi karena aturan:
+
+| Verdict | Status | Kode | Catatan |
+|---|---|---|---|
+| `PASS`, `PASS_WITH_WARNINGS` | 200 | – | peringatan ikut di body, tidak menghalangi |
+| `NEEDS_EXCEPTION` | **422** | `RULE_VIOLATION` | body memuat `findings`, semuanya `exceptionAllowed: true`; jalan keluarnya G2 |
+| `BLOCKED` | **422** | `RULE_VIOLATION` | body memuat `findings`; tidak ada jalan keluar lewat approval |
+| `NOTHING_TO_CHECK` | 200 | – | bukan 404: tidak ada subjek bukan sumber daya yang hilang |
+
+422 untuk keduanya, bukan 409: permintaannya sah dan dimengerti, isinya yang melanggar aturan. Yang membedakan keduanya di body adalah `verdict` dan `exceptionAllowed` tiap temuan, bukan status — klien yang membedakan dua pelanggaran lewat status akan salah membacanya begitu satu aturan berubah sifat.
+
+Registry tunggal yang dibaca orkestrator dan executor adalah `ToolRegistryService` (`modules/tools/tool-registry.service.ts`). Ia menggabungkan dua registry: `ReadToolsService` (tujuh tool baca, tidak ada handler yang menulis) dan `SourcingToolsService` (`request_quotes`, yang menulis Quote dan mengirim RFQ). Pemisahan itu bukan kenyamanan: janji `ReadToolsService` adalah bahwa tidak ada handler di dalamnya yang menulis apa pun, dan menitipkan handler yang menulis ke sana akan membatalkan janji itu diam-diam. `defineTool()` menerima satu objek opsi (`tool`, `toolClass`, `phases`, `handler`) dan `runFromRegistry()` yang mencari tool berdasarkan nama ada di `tool-registry.ts`. Kelas tool yang sudah ada: `read` dan `external_nonbinding`; `internal` dan `external` menyusul di T-38. `check_compliance` (T-29) membawa entry registry-nya sendiri di `ComplianceService` dan bukan di `ReadToolsService`: handler-nya butuh loader compliance, dan kolaborator keempat di konstruktor `ReadToolsService` hanya akan menjadi konstruktor yang tidak terbaca. Kelasnya tetap `read`.
 
 ## 6. Approval
 

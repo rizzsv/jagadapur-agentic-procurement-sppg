@@ -1,0 +1,42 @@
+{
+  "name": "Bawang merah bukan bahan wajib portal",
+  "rule": "R9",
+  "description": "Bahan di luar daftar RuleConfig tidak menghasilkan temuan R9 sama sekali; yang dinilai hanya baris beras di PO yang sama.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "32000",
+            "channel": "LOKAPASAR",
+            "listingName": "Bawang merah lokal"
+          },
+          {
+            "lineId": "line-2",
+            "ingredientCode": "BERAS-PREMIUM",
+            "unitPriceRupiah": "14000",
+            "channel": "PORTAL_WAJIB",
+            "listingName": "Beras premium"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R9",
+      "outcome": "PASS",
+      "code": "PORTAL_CHANNEL_USED",
+      "subject": {
+        "lineId": "line-2",
+        "ingredientCode": "BERAS-PREMIUM"
+      }
+    }
+  ]
+}

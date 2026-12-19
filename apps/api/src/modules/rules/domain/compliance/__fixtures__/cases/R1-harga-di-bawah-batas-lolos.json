@@ -1,0 +1,39 @@
+{
+  "name": "Harga satuan di bawah HET beras",
+  "rule": "R1",
+  "description": "Harga di bawah plafon lolos, dan facts menyebut jenis plafon yang dipakai.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BERAS-PREMIUM",
+            "unitPriceRupiah": "13900",
+            "quantity": "1.000",
+            "channel": "PORTAL_WAJIB",
+            "listingName": "Beras premium 5 kg",
+            "referencePriceRupiah": "14500",
+            "referencePriceKind": "HET"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R1",
+      "outcome": "PASS",
+      "code": "PRICE_WITHIN_REFERENCE",
+      "subject": {
+        "poDraftId": "po-1",
+        "lineId": "line-1",
+        "ingredientCode": "BERAS-PREMIUM"
+      }
+    }
+  ]
+}

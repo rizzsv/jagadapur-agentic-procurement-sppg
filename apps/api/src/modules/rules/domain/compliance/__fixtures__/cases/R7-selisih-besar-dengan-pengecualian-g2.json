@@ -1,0 +1,36 @@
+{
+  "name": "Selisih besar yang sudah dikecualikan di G2",
+  "rule": "R7",
+  "description": "Pengecualian G2 menandai excepted: true dan hasilnya tetap dilaporkan — kartu approval dan jejak audit harus bisa menunjukkan apa yang dikecualikan.",
+  "input": {
+    "phase": "SETTLE",
+    "invoices": [
+      {
+        "invoiceId": "inv-1",
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "amountRupiah": "11000000",
+        "receivedValueRupiah": "10000000"
+      }
+    ],
+    "approvedExceptions": [
+      {
+        "rule": "R7",
+        "subject": {
+          "invoiceId": "inv-1",
+          "poDraftId": "po-1",
+          "supplierId": "sup-01"
+        },
+        "approvalId": "approval-g2-01"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R7",
+      "outcome": "HOLD",
+      "code": "INVOICE_ABOVE_RECEIPT",
+      "excepted": true
+    }
+  ]
+}

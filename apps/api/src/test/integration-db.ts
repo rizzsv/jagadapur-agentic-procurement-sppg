@@ -15,6 +15,12 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 
 import { PrismaClient } from '../generated/prisma/client.js';
+import {
+  INITIAL_RULE_CONFIG_EFFECTIVE_FROM,
+  INITIAL_RULE_CONFIG_NOTE,
+  INITIAL_RULE_CONFIG_VERSION,
+  INITIAL_RULE_PARAMS,
+} from '../modules/rules/domain/initial-rule-config.js';
 
 /** The connection, or a loud failure naming what to set. */
 export function requireDatabaseUrl(): string {
@@ -39,11 +45,41 @@ export function createTestPrisma(): PrismaClient {
  * `TRUNCATE ... CASCADE` rather than a delete per table: the order of deletes
  * is a foreign-key puzzle that breaks every time a relation is added, and this
  * is a throwaway database.
+ *
+ * `RuleConfig` is not listed and must not be: it is append-only (ADR-008), and
+ * `ensureInitialRuleConfig` below is how a test gets a parameter row.
  */
 export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "RfqDispatch", "Quote", "ReferencePrice", "MenuPlan", "Period", "Supplier", "Ingredient", "Sppg" RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE "Payment", "Invoice", "GoodsReceipt", "PurchaseOrder", "Approval", "AgentStep", "AgentRun", "User", "RfqDispatch", "Quote", "ReferencePrice", "MenuPlan", "Period", "Supplier", "Ingredient", "Sppg" RESTART IDENTITY CASCADE',
   );
+}
+
+/**
+ * Version 1 of the rule parameters, inserted only if it is not already there.
+ *
+ * `resetDatabase` deliberately leaves `RuleConfig` alone, because the table is
+ * append-only (ADR-008). In CI the seed has already written version 1; on a
+ * developer's machine it may not have. Creating it when it is missing is not a
+ * hole in append-only — nothing is updated or deleted — and it is what lets the
+ * compliance integration test read a real parameter row rather than a fake.
+ */
+export async function ensureInitialRuleConfig(prisma: PrismaClient): Promise<void> {
+  const existing = await prisma.ruleConfig.findUnique({
+    where: { version: INITIAL_RULE_CONFIG_VERSION },
+    select: { version: true },
+  });
+  if (existing !== null) {
+    return;
+  }
+  await prisma.ruleConfig.create({
+    data: {
+      version: INITIAL_RULE_CONFIG_VERSION,
+      effectiveFrom: INITIAL_RULE_CONFIG_EFFECTIVE_FROM,
+      params: INITIAL_RULE_PARAMS,
+      note: INITIAL_RULE_CONFIG_NOTE,
+    },
+  });
 }
 
 export interface IntegrationFixture {

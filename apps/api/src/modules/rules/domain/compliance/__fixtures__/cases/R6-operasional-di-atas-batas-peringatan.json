@@ -1,0 +1,23 @@
+{
+  "name": "Operasional satu rupiah di atas batas",
+  "rule": "R6",
+  "description": "Batas tepat dari sisi gagal. R6 hanya WARN — dipakai laporan, tidak menghentikan apa pun dan tidak bisa dikecualikan.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2026-12-16",
+        "portions": "1000",
+        "groups": [],
+        "operationalCostRupiah": "3000001"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R6",
+      "outcome": "WARN",
+      "code": "OPERATIONAL_ABOVE_CAP"
+    }
+  ]
+}

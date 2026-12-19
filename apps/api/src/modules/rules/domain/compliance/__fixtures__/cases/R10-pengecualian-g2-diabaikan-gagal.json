@@ -1,0 +1,32 @@
+{
+  "name": "Pengecualian G2 untuk R10 diabaikan",
+  "rule": "R10",
+  "description": "Seperti R4: approval G2 untuk subjek yang sama tidak menandai excepted dan tidak menurunkan REJECT.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2026-12-16",
+        "portions": "3500",
+        "groups": []
+      }
+    ],
+    "approvedExceptions": [
+      {
+        "rule": "R10",
+        "subject": {
+          "serviceDate": "2026-12-16"
+        },
+        "approvalId": "approval-g2-palsu"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R10",
+      "outcome": "REJECT",
+      "code": "PORTIONS_ABOVE_CAP",
+      "excepted": false
+    }
+  ]
+}

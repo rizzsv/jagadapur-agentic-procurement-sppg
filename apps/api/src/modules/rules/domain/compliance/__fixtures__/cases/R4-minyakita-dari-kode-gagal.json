@@ -1,0 +1,32 @@
+{
+  "name": "Minyakita dikenali dari kode bahan",
+  "rule": "R4",
+  "description": "Kode MINYAKITA-1L cocok dengan label 'Minyakita' setelah normalisasi tanda baca. REJECT tanpa pengecualian.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "MINYAKITA-1L",
+            "unitPriceRupiah": "15700",
+            "quantity": "1.000",
+            "channel": "LANGSUNG",
+            "listingName": "MinyaKita 1L"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R4",
+      "outcome": "REJECT",
+      "code": "FORBIDDEN_ITEM"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "Operasional tepat Rp3.000 per porsi",
+  "rule": "R6",
+  "description": "Batas tepat: Rp3.000 per porsi lolos. 1.000 porsi x Rp3.000 = Rp3.000.000.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2026-12-16",
+        "portions": "1000",
+        "groups": [],
+        "operationalCostRupiah": "3000000"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R6",
+      "outcome": "PASS",
+      "code": "OPERATIONAL_WITHIN_CAP"
+    }
+  ]
+}

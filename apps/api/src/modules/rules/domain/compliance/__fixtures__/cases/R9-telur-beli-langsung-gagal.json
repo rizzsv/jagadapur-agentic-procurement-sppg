@@ -1,0 +1,31 @@
+{
+  "name": "Telur dibeli langsung ke pemasok",
+  "rule": "R9",
+  "description": "Pencocokan lewat nama listing juga: 'Telur ayam negeri' cocok dengan label 'telur' di RuleConfig walau kodenya lain.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "TELUR-NEGERI-KG",
+            "unitPriceRupiah": "28000",
+            "channel": "LANGSUNG",
+            "listingName": "Telur ayam negeri"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R9",
+      "outcome": "BLOCK",
+      "code": "PORTAL_CHANNEL_REQUIRED"
+    }
+  ]
+}

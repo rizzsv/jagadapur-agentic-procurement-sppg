@@ -1,0 +1,32 @@
+{
+  "name": "LPG 3 kg dieja tanpa spasi",
+  "rule": "R4",
+  "description": "Bentuk rapat ('lpg3kg') dibandingkan juga, sebab 'LPG 3 kg' tidak akan ditemukan di dalam 'LPG-3KG' lewat bentuk berspasi saja.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "LPG-3KG",
+            "unitPriceRupiah": "22000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG",
+            "listingName": "Tabung LPG-3KG subsidi"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R4",
+      "outcome": "REJECT",
+      "code": "FORBIDDEN_ITEM"
+    }
+  ]
+}

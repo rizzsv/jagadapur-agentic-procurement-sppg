@@ -1,0 +1,19 @@
+{
+  "name": "Overspend besar",
+  "rule": "R8",
+  "description": "Sisa dana dilaporkan nol, bukan negatif: utang bukan jumlah yang bisa dibawa ke periode berikut.",
+  "input": {
+    "phase": "SETTLE",
+    "budget": {
+      "paguRupiah": "300000000",
+      "realisasiRupiah": "318750000"
+    }
+  },
+  "expected": [
+    {
+      "rule": "R8",
+      "outcome": "BLOCK",
+      "code": "OVERSPEND"
+    }
+  ]
+}

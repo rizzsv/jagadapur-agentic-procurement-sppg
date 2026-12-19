@@ -1,5 +1,5 @@
 /**
- * The read tools of T-27 (AI_AGENT.md §3, tools 1-6 and 8).
+ * The read tools of T-27 and T-29 (AI_AGENT.md §3, tools 1-6, 8 and 10).
  *
  * Schemas and descriptions live here, in shared, so the API and any later
  * client derive the same contract. Phases and handlers live in
@@ -7,6 +7,7 @@
  * when it may run and what it does.
  */
 
+export * from './check-compliance.js';
 export * from './collect-quotes.js';
 export * from './common.js';
 export * from './compute-requirements.js';
@@ -18,6 +19,7 @@ export * from './request-quotes.js';
 export * from './search-catalog.js';
 export * from './tool-declaration.js';
 
+import { checkComplianceTool } from './check-compliance.js';
 import { collectQuotesTool } from './collect-quotes.js';
 import { computeRequirementsTool } from './compute-requirements.js';
 import { getInventoryTool } from './get-inventory.js';
@@ -31,6 +33,9 @@ import type { ToolSchemaDefinition } from './tool-declaration.js';
 /**
  * Every read tool, in the order of AI_AGENT.md §3. A list rather than a map:
  * the order is what the model sees, and it reads as a workflow.
+ *
+ * `check_compliance` (T-29) is a read tool: it evaluates rules over data it
+ * reads and writes nothing, so it opens no gate.
  */
 export const READ_TOOL_SCHEMAS: readonly ToolSchemaDefinition[] = [
   getMenuPlanTool,
@@ -40,6 +45,7 @@ export const READ_TOOL_SCHEMAS: readonly ToolSchemaDefinition[] = [
   getReferencePriceTool,
   listSuppliersTool,
   collectQuotesTool,
+  checkComplianceTool,
 ];
 
 /**
@@ -56,4 +62,5 @@ export const TOOL_SCHEMAS: readonly ToolSchemaDefinition[] = [
   listSuppliersTool,
   requestQuotesTool,
   collectQuotesTool,
+  checkComplianceTool,
 ];

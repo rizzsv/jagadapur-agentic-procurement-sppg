@@ -1,0 +1,22 @@
+{
+  "name": "Tepat 3.000 porsi",
+  "rule": "R10",
+  "description": "Batas tepat: 3.000 porsi adalah batas atas yang masih boleh.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2026-12-16",
+        "portions": "3000",
+        "groups": []
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R10",
+      "outcome": "PASS",
+      "code": "PORTIONS_WITHIN_CAP"
+    }
+  ]
+}
