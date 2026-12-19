@@ -14,6 +14,7 @@ export * from './get-inventory.js';
 export * from './get-menu-plan.js';
 export * from './get-reference-price.js';
 export * from './list-suppliers.js';
+export * from './request-quotes.js';
 export * from './search-catalog.js';
 export * from './tool-declaration.js';
 
@@ -23,6 +24,7 @@ import { getInventoryTool } from './get-inventory.js';
 import { getMenuPlanTool } from './get-menu-plan.js';
 import { getReferencePriceTool } from './get-reference-price.js';
 import { listSuppliersTool } from './list-suppliers.js';
+import { requestQuotesTool } from './request-quotes.js';
 import { searchCatalogTool } from './search-catalog.js';
 import type { ToolSchemaDefinition } from './tool-declaration.js';
 
@@ -37,5 +39,21 @@ export const READ_TOOL_SCHEMAS: readonly ToolSchemaDefinition[] = [
   searchCatalogTool,
   getReferencePriceTool,
   listSuppliersTool,
+  collectQuotesTool,
+];
+
+/**
+ * Every tool declared so far, read tools plus `request_quotes` (T-28), in the
+ * order of AI_AGENT.md §3. `request_quotes` is not a read tool — it sends an
+ * RFQ — so it is listed here rather than folded into `READ_TOOL_SCHEMAS`.
+ */
+export const TOOL_SCHEMAS: readonly ToolSchemaDefinition[] = [
+  getMenuPlanTool,
+  computeRequirementsTool,
+  getInventoryTool,
+  searchCatalogTool,
+  getReferencePriceTool,
+  listSuppliersTool,
+  requestQuotesTool,
   collectQuotesTool,
 ];

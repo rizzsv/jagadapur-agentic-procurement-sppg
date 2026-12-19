@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
-import { buildFunctionDeclaration, buildFunctionDeclarations, READ_TOOL_SCHEMAS } from './index.js';
+import {
+  buildFunctionDeclaration,
+  buildFunctionDeclarations,
+  READ_TOOL_SCHEMAS,
+  requestQuotesTool,
+  TOOL_SCHEMAS,
+} from './index.js';
 
 /**
  * AI_AGENT.md §4: every tool is declared from its Zod schema, so what the model
@@ -9,7 +15,7 @@ import { buildFunctionDeclaration, buildFunctionDeclarations, READ_TOOL_SCHEMAS 
  */
 
 describe('buildFunctionDeclaration', () => {
-  it.each(READ_TOOL_SCHEMAS.map((definition) => [definition.name, definition] as const))(
+  it.each(TOOL_SCHEMAS.map((definition) => [definition.name, definition] as const))(
     'should declare %s with an object parameters schema',
     (name, definition) => {
       const declaration = buildFunctionDeclaration(definition);
@@ -25,7 +31,7 @@ describe('buildFunctionDeclaration', () => {
   );
 
   it('should drop the $schema dialect key Gemini does not accept', () => {
-    for (const definition of READ_TOOL_SCHEMAS) {
+    for (const definition of TOOL_SCHEMAS) {
       expect(buildFunctionDeclaration(definition).parameters).not.toHaveProperty('$schema');
     }
   });
@@ -42,14 +48,27 @@ describe('buildFunctionDeclaration', () => {
     ]);
   });
 
+  it('should declare request_quotes between list_suppliers and collect_quotes', () => {
+    expect(buildFunctionDeclarations(TOOL_SCHEMAS).map((entry) => entry.name)).toStrictEqual([
+      'get_menu_plan',
+      'compute_requirements',
+      'get_inventory',
+      'search_catalog',
+      'get_reference_price',
+      'list_suppliers',
+      'request_quotes',
+      'collect_quotes',
+    ]);
+  });
+
   it('should say when a tool must not be used, not only when it must', () => {
-    for (const definition of READ_TOOL_SCHEMAS) {
+    for (const definition of TOOL_SCHEMAS) {
       expect(definition.description.toLowerCase()).toMatch(/jangan|tidak pernah|belum memuat/);
     }
   });
 
   it('should never ask the model for money, a price figure or the run context', () => {
-    for (const definition of READ_TOOL_SCHEMAS) {
+    for (const definition of TOOL_SCHEMAS) {
       const properties = Object.keys(
         z.toJSONSchema(definition.argsSchema, { io: 'input' }).properties ?? {},
       );
@@ -59,6 +78,30 @@ describe('buildFunctionDeclaration', () => {
         expect(property).not.toMatch(/^(sppgId|periodId|asOf|ruleConfigVersion)$/);
       }
     }
+  });
+});
+
+describe('request_quotes arguments', () => {
+  it('should require at least one commodity and cap the list at twenty', () => {
+    const schema = requestQuotesTool.argsSchema;
+    const codes = (length: number) =>
+      Array.from({ length }, (_unused, index) => `BAHAN-${String(index)}`);
+
+    expect(schema.safeParse({ ingredientCodes: [] }).success).toBe(false);
+    expect(schema.safeParse({ ingredientCodes: codes(21) }).success).toBe(false);
+    expect(schema.safeParse({ ingredientCodes: codes(20) }).success).toBe(true);
+  });
+
+  it('should accept an explicit supplier list but never require one', () => {
+    const schema = requestQuotesTool.argsSchema;
+
+    expect(schema.safeParse({ ingredientCodes: ['BERAS-PREMIUM'] }).success).toBe(true);
+    expect(
+      schema.safeParse({ ingredientCodes: ['BERAS-PREMIUM'], supplierIds: ['supplier-1'] }).success,
+    ).toBe(true);
+    expect(schema.safeParse({ ingredientCodes: ['BERAS-PREMIUM'], supplierIds: [] }).success).toBe(
+      false,
+    );
   });
 });
 
