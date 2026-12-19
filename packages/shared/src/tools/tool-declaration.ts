@@ -21,6 +21,7 @@ export type ToolName =
   | 'get_reference_price'
   | 'list_suppliers'
   | 'request_quotes'
+  | 'allocate_suppliers'
   | 'check_compliance'
   | 'collect_quotes';
 
