@@ -30,6 +30,37 @@
 
 T-20 di sheet masih menulis 17 model → OutboxMessage ditambah di T-20, `RuleConfig` di T-26. Jumlah sekarang **19**.
 
+### Format `MenuPlan.items` (dipakai T-23 dan T-27)
+
+Gramasi menu dibaca oleh `compute_requirements` (T-27). Skemanya ada di
+`apps/api/src/modules/tools/domain/menu-item.ts` dan **divalidasi setiap kali dibaca**: item menu yang tidak lengkap menghentikan perhitungan, bukan ditebak.
+
+```jsonc
+[
+  {
+    "ingredientId": "cuid bahan",        // wajib
+    "dish": "nasi ayam kecap",           // opsional, untuk UI
+    "portionGroupRupiah": "10000",       // opsional, kelompok anggaran per porsi (R5), string bigint
+    "gramsPerPortion": "75",             // gram per porsi — hanya untuk bahan bersatuan KG
+    "unitsPerPortion": "1"               // jumlah per porsi dalam satuan bahan itu sendiri
+  }
+]
+```
+
+Aturannya (lihat PR T-27 bagian "Asumsi"):
+
+| Satuan bahan | Field yang dipakai | Contoh |
+|---|---|---|
+| `KG` | `gramsPerPortion` (gram) | beras `"75"` → 75 g/porsi |
+| `LITER` | `unitsPerPortion` (liter) | minyak `"0.01"` → 0,01 liter/porsi |
+| `BUTIR` | `unitsPerPortion` (butir) | telur `"1"` → 1 butir/porsi |
+| `PCS` | `unitsPerPortion` (pcs) | `"2"` → 2 pcs/porsi |
+
+- Jumlah selalu **string desimal maksimal 3 angka**, tidak pernah angka JSON (DATA.md §1).
+- `unitsPerPortion` menang bila keduanya diisi: satuannya sudah satuan bahan itu sendiri, jadi tidak perlu konversi.
+- `gramsPerPortion` pada bahan **non-KG ditolak** dengan `MENU_ITEM_CONVERSION_MISSING` — tidak ada densitas yang ditebak; satu liter minyak yang salah adalah satu PO yang salah.
+- Item tanpa `gramsPerPortion` maupun `unitsPerPortion` ditolak (`MENU_ITEM_INVALID`).
+
 ```mermaid
 erDiagram
   Sppg ||--o{ User : has
@@ -102,7 +133,7 @@ HET/HAP **tetap di `ReferencePrice`** (per komoditas, zona, berlaku sejak), tida
 | Harga pemasok | Harga nasional 3 Des 2026 ± variasi acak ~15% **[Asumsi]** | skrip, seed acak tetap |
 | Pemasok | 20 fiktif, 12 lokal | Faker locale `id_ID`, seed tetap |
 | Menu | 10 hari, 2 kelompok porsi (40% Rp8.000, 60% Rp10.000) **[Asumsi]** | tulis tangan, tanpa klaim gizi |
-| Gramasi | beras 75 g, ayam 70 g, bawang merah 5 g, bawang putih 3 g, cabai 2 g **[Asumsi]** | parameter |
+| Gramasi | beras 75 g, ayam 70 g, bawang merah 5 g, bawang putih 3 g, cabai 2 g **[Asumsi]**; bahan non-KG pakai `unitsPerPortion` (lihat §2 Format `MenuPlan.items`) | parameter |
 
 **Skenario gangguan wajib ada di seed:**
 1. Cabai di atas HAP (memicu R1 → jalan keluar → G2).

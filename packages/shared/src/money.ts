@@ -113,6 +113,39 @@ export function multiplyRupiahByQuantity(unitPriceRupiah: bigint, quantityMilli:
   return divideRoundHalfUp(unitPriceRupiah * quantityMilli, QUANTITY_SCALE);
 }
 
+/** Grams in one kilogram, for menu grammage that is stored in grams. */
+const GRAMS_PER_KILOGRAM = 1000n;
+
+/**
+ * Share of a quantity in basis points, rounded half up. The quantity twin of
+ * `basisPointsOfRupiah`, used for shrinkage: 250 bp of 75.000 kg is 1.875 kg
+ * (F1, `Ingredient.shrinkageBasisPoints`).
+ */
+export function basisPointsOfQuantity(quantityMilli: bigint, basisPoints: bigint): bigint {
+  return divideRoundHalfUp(quantityMilli * basisPoints, 10_000n);
+}
+
+/**
+ * Converts a quantity expressed in grams to one expressed in kilograms, both in
+ * thousandths. Rounds half up, so 1 g of a 0.0005 kg remainder lands on a whole
+ * gram instead of disappearing.
+ *
+ * Multiply by the number of portions *before* converting: one rounding at the
+ * end of the sum is exact where a rounding per portion is not.
+ */
+export function convertGramsToKilograms(gramsMilli: bigint): bigint {
+  return divideRoundHalfUp(gramsMilli, GRAMS_PER_KILOGRAM);
+}
+
+/**
+ * `minuend - subtrahend`, never below zero. A requirement already covered by
+ * stock is a shortfall of nothing, not a negative order (F1).
+ */
+export function subtractQuantityFloorZero(minuend: bigint, subtrahend: bigint): bigint {
+  const difference = minuend - subtrahend;
+  return difference < 0n ? 0n : difference;
+}
+
 /** Share of an amount in basis points: 2000 bp = 20% (R2 supplier share cap). */
 export function basisPointsOfRupiah(amount: bigint, basisPoints: bigint): bigint {
   return divideRoundHalfUp(amount * basisPoints, 10_000n);
