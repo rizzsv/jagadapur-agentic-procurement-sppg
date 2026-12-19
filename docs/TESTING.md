@@ -46,6 +46,8 @@
 - Parameter aturan diambil dari versi di `ctx`, bukan versi terbaru.
 - Integrasi Postgres: draf PO, `RuleConfig`, `ReferencePrice`, dan Approval G2 yang sungguhan.
 
+**Seed sintetis (T-23, T-46):** `src/test/seed.int-spec.ts` menjalankan seed dua kali dan membandingkan jumlah baris **tiap tabel**, lalu memastikan `RuleConfig` versi 1 tidak berubah. Di atas data itu: `compute_requirements` menghasilkan kebutuhan > 0 tanpa error satuan, `get_reference_price` menjawab Rp55.000 untuk cabai merah keriting Zona 1 dan "tidak ada harga acuan" untuk ikan, `list_suppliers` tidak pernah mengembalikan field rekening (diuji pada payload terserialisasi, supaya field yang ditambahkan nanti ikut tertangkap), dan `check_compliance` memblokir draf cabai (R1) serta menolak draf Minyakita (R4). Tiga skenario seed juga ada sebagai fixture JSON (§3): `R1-seed-cabai-sup-mahal-gagal.json`, `R4-seed-minyakita-nama-listing-gagal.json`, dan `R7-seed-ayam-kurang-delapan-kg-gagal.json` — angkanya persis angka seed, jadi fixture dan database menceritakan hal yang sama.
+
 **Layanan tiruan (T-28):**
 - Determinisme: input sama → harga dan keputusan RFQ sama persis di dua kali jalan.
 - Lokapasar: bahan terlarang tidak pernah muncul (`unavailableReason: 'PROHIBITED'`); bahan R9 bertanda `PORTAL_WAJIB`; ada minimal satu listing di atas HET.
