@@ -1,0 +1,42 @@
+{
+  "name": "Bayam bukan ayam",
+  "rule": "R9",
+  "description": "Pencocokan label memakai kata utuh, bukan substring: 'bayam' mengandung huruf 'ayam' tetapi bukan ayam, jadi bayam yang dibeli langsung ke petani tidak menghasilkan temuan R9 sama sekali. Yang dinilai hanya baris ayam di PO yang sama.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": true,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAYAM",
+            "unitPriceRupiah": "12000",
+            "channel": "LANGSUNG",
+            "listingName": "Bayam hijau segar"
+          },
+          {
+            "lineId": "line-2",
+            "ingredientCode": "AYAM-KARKAS",
+            "unitPriceRupiah": "38000",
+            "channel": "PORTAL_WAJIB",
+            "listingName": "Ayam karkas segar"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R9",
+      "outcome": "PASS",
+      "code": "PORTAL_CHANNEL_USED",
+      "subject": {
+        "lineId": "line-2",
+        "ingredientCode": "AYAM-KARKAS"
+      }
+    }
+  ]
+}

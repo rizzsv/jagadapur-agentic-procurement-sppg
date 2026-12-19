@@ -1,0 +1,35 @@
+{
+  "name": "Ayam sebagai kata terakhir",
+  "rule": "R9",
+  "description": "Label 'ayam' cocok di mana pun ia berdiri sebagai kata utuh, termasuk sebagai kata terakhir: TELUR-AYAM lewat lokapasar tetap BLOCK. Pasangan dari kasus bayam, yang bukan kata 'ayam' sama sekali.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "TELUR-AYAM",
+            "unitPriceRupiah": "28000",
+            "channel": "LOKAPASAR",
+            "listingName": "Telur ayam ras"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R9",
+      "outcome": "BLOCK",
+      "code": "PORTAL_CHANNEL_REQUIRED",
+      "subject": {
+        "lineId": "line-1",
+        "ingredientCode": "TELUR-AYAM"
+      }
+    }
+  ]
+}
