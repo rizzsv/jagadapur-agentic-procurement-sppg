@@ -180,11 +180,12 @@ describe('evaluateCompliance', () => {
       const r1 = results.filter((result) => result.rule === 'R1');
 
       expect(r1).toHaveLength(2);
-      expect(r1.map((result) => ({ lineId: result.subject.lineId, excepted: result.excepted })))
-        .toStrictEqual([
-          { lineId: 'l-1', excepted: true },
-          { lineId: 'l-2', excepted: false },
-        ]);
+      expect(
+        r1.map((result) => ({ lineId: result.subject.lineId, excepted: result.excepted })),
+      ).toStrictEqual([
+        { lineId: 'l-1', excepted: true },
+        { lineId: 'l-2', excepted: false },
+      ]);
       expect(r1.every((result) => result.outcome === 'BLOCK')).toBe(true);
     });
 
@@ -200,7 +201,9 @@ describe('evaluateCompliance', () => {
     it('should ignore an exception for a rule that allows none when R4 names the same line', () => {
       const results = evaluateCompliance(
         sourceInput({
-          poDrafts: [draft('po-1', 'sup-01', [line({ lineId: 'l-1', ingredientCode: 'MINYAKITA-1L' })])],
+          poDrafts: [
+            draft('po-1', 'sup-01', [line({ lineId: 'l-1', ingredientCode: 'MINYAKITA-1L' })]),
+          ],
           approvedExceptions: [
             {
               rule: 'R4',

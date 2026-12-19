@@ -32,9 +32,9 @@ describe('ruleSubjectKey', () => {
   });
 
   it('should treat a subject with an extra field as a different subject', () => {
-    expect(
-      isSameRuleSubject({ poDraftId: 'po-1' }, { poDraftId: 'po-1', lineId: 'l-1' }),
-    ).toBe(false);
+    expect(isSameRuleSubject({ poDraftId: 'po-1' }, { poDraftId: 'po-1', lineId: 'l-1' })).toBe(
+      false,
+    );
   });
 
   it('should treat the empty subject as equal to itself', () => {

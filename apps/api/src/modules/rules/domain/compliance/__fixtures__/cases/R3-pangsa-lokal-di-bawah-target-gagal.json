@@ -37,10 +37,7 @@
       }
     ],
     "localSuppliersByIngredientCode": {
-      "BAWANG-MERAH": [
-        "sup-07",
-        "sup-03"
-      ]
+      "BAWANG-MERAH": ["sup-07", "sup-03"]
     }
   },
   "expected": [

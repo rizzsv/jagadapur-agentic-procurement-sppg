@@ -53,10 +53,7 @@ export function normalizeLabel(value: string): NormalizedLabel {
  * prohibit every commodity. (`RuleParamsSchema` already refuses blanks; this
  * keeps the function honest on its own.)
  */
-export function labelMatchesAny(
-  label: string,
-  candidates: readonly (string | null)[],
-): boolean {
+export function labelMatchesAny(label: string, candidates: readonly (string | null)[]): boolean {
   const needle = normalizeLabel(label);
   if (needle.spaced === '') {
     return false;

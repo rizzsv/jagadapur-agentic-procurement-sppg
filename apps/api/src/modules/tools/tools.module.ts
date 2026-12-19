@@ -31,6 +31,6 @@ import { ToolsRepository } from './tools.repository.js';
     SourcingToolsService,
     ToolRegistryService,
   ],
-  exports: [ReadToolsService, ToolRegistryService],
+  exports: [ReadToolsService, ComplianceService, ToolRegistryService],
 })
 export class ToolsModule {}

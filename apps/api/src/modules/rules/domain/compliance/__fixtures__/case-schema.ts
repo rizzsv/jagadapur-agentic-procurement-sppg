@@ -33,11 +33,7 @@ import { z } from 'zod';
 
 import { INITIAL_RULE_PARAMS } from '../../initial-rule-config.js';
 import { parseRuleParams, type RuleParams } from '../../rule-params.js';
-import type {
-  ComplianceInput,
-  CompliancePurchaseOrderLine,
-  PortionGroup,
-} from '../types.js';
+import type { ComplianceInput, CompliancePurchaseOrderLine } from '../types.js';
 
 /** Rupiah: digits, optionally negative (a variance can be negative). */
 const RupiahStringSchema = z.string().regex(/^-?\d+$/, 'Nominal rupiah harus string angka bulat');
@@ -267,7 +263,7 @@ export function toComplianceInput(parsed: ComplianceCase): ComplianceInput {
       serviceDate: day.serviceDate,
       portions: BigInt(day.portions),
       groups: day.groups.map((group) => ({
-        portionGroup: group.portionGroup as PortionGroup,
+        portionGroup: group.portionGroup,
         portions: BigInt(group.portions),
         ingredientCosts: group.ingredientCosts.map((cost) => ({
           ingredientCode: cost.ingredientCode,

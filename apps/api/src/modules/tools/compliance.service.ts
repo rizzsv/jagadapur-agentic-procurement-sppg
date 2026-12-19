@@ -1,7 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import {
+  buildFunctionDeclaration,
+  checkComplianceTool,
   parseQuantity,
   multiplyRupiahByQuantity,
+  type AgentPhase,
+  type ToolFunctionDeclaration,
   type CheckComplianceArgs,
   type ComplianceSummary,
   type GoodsReceiptLine,
@@ -24,6 +28,12 @@ import type { RuleParams } from '../rules/domain/rule-params.js';
 import { RulesService } from '../rules/rules.service.js';
 
 import { ComplianceRepository } from './compliance.repository.js';
+import {
+  defineTool,
+  runFromRegistry,
+  type ToolOutcome,
+  type ToolRegistryEntry,
+} from './tool-registry.js';
 import type { ToolContext } from './domain/context.js';
 import { ToolError } from './domain/errors.js';
 import { MenuItemsSchema, type MenuItem } from './domain/menu-item.js';
@@ -52,6 +62,47 @@ export class ComplianceService {
     private readonly rules: RulesService,
     private readonly market: SourcingDataService,
   ) {}
+
+  /**
+   * `check_compliance` as a registry entry (AI_AGENT.md §3, tool 10).
+   *
+   * It lives here rather than in `ReadToolsService` because the handler needs
+   * this loader, and `ToolRegistryService` composes the registries anyway. The
+   * class is still `read`: it evaluates rules over data it reads, writes
+   * nothing, and so opens no gate.
+   *
+   * Built on each call rather than cached in the constructor: there is one
+   * entry and no cost to it, and a field would be a second place to look.
+   */
+  public getRegistry(): readonly ToolRegistryEntry[] {
+    return [
+      defineTool({
+        tool: checkComplianceTool,
+        toolClass: 'read',
+        // Both phases that have rules to run (AI_AGENT.md §3).
+        phases: ['SOURCE', 'SETTLE'],
+        handler: (args, ctx) => this.check(args, ctx),
+      }),
+    ];
+  }
+
+  /** Declarations for one phase, or for the tool itself when none is given. */
+  public getDeclarations(phase?: AgentPhase): ToolFunctionDeclaration[] {
+    return this.getRegistry()
+      .filter((entry) => phase === undefined || entry.phases.includes(phase))
+      .map((entry) =>
+        buildFunctionDeclaration({
+          name: entry.name,
+          description: entry.description,
+          argsSchema: entry.argsSchema,
+        }),
+      );
+  }
+
+  /** Runs `check_compliance`. Model mistakes come back as results, not throws. */
+  public async runTool(name: string, rawArgs: unknown, ctx: ToolContext): Promise<ToolOutcome> {
+    return runFromRegistry(this.getRegistry(), name, { rawArgs, ctx });
+  }
 
   /** Evaluates the rules for one phase and summarises them for the agent. */
   public async check(args: CheckComplianceArgs, ctx: ToolContext): Promise<ComplianceSummary> {
@@ -85,37 +136,40 @@ export class ComplianceService {
     const codeById = await this.repository.findIngredientCodes([
       ...new Set([
         ...orders.flatMap((order) => order.lines.map((line) => line.ingredientId)),
-        ...menuDays.flatMap((day) => this.readMenuItems(day.items).map((item) => item.ingredientId)),
+        ...menuDays.flatMap((day) =>
+          this.readMenuItems(day.items).map((item) => item.ingredientId),
+        ),
       ]),
     ]);
 
     const poDrafts = await Promise.all(
-      orders.map(async (order) => this.toDraft(order, codeById, ctx, priceZone)),
+      orders.map(async (order) => this.toDraft({ order, codeById, ctx, priceZone })),
     );
 
     return {
       phase: 'SOURCE',
       poDrafts,
-      serviceDays: this.toServiceDays(menuDays, poDrafts, codeById, params),
+      serviceDays: this.toServiceDays({ menuDays, poDrafts, codeById, params }),
       localSuppliersByIngredientCode: await this.resolveLocalSuppliers(ctx, poDrafts),
       approvedExceptions,
     };
   }
 
-  private async toDraft(
+  private async toDraft(request: {
     order: {
       id: string;
       supplierId: string;
       supplierIsLocal: boolean;
       totalRupiah: bigint;
       lines: PurchaseOrderLine[];
-    },
-    codeById: Map<string, string>,
-    ctx: ToolContext,
-    priceZone: number,
-  ): Promise<CompliancePurchaseOrder> {
+    };
+    codeById: Map<string, string>;
+    ctx: ToolContext;
+    priceZone: number;
+  }): Promise<CompliancePurchaseOrder> {
+    const { order, codeById, ctx, priceZone } = request;
     const lines = await Promise.all(
-      order.lines.map(async (line) => this.toLine(line, codeById, ctx, priceZone)),
+      order.lines.map(async (line) => this.toLine({ line, codeById, ctx, priceZone })),
     );
     return {
       poDraftId: order.id,
@@ -134,12 +188,13 @@ export class ComplianceService {
    * ceiling is missing would stop the whole check over one unpriced commodity
    * (DATA.md §3).
    */
-  private async toLine(
-    line: PurchaseOrderLine,
-    codeById: Map<string, string>,
-    ctx: ToolContext,
-    priceZone: number,
-  ): Promise<CompliancePurchaseOrderLine> {
+  private async toLine(request: {
+    line: PurchaseOrderLine;
+    codeById: Map<string, string>;
+    ctx: ToolContext;
+    priceZone: number;
+  }): Promise<CompliancePurchaseOrderLine> {
+    const { line, codeById, ctx, priceZone } = request;
     const ingredientCode = codeById.get(line.ingredientId) ?? line.ingredientId;
     const at = line.serviceDate === null ? ctx.asOf : new Date(`${line.serviceDate}T00:00:00.000Z`);
 
@@ -212,12 +267,13 @@ export class ComplianceService {
    * for it. Reporting "within budget" for a cost nobody has attributed would be
    * a rule reporting what it has not measured.
    */
-  private toServiceDays(
-    menuDays: readonly { serviceDate: Date; portions: number; items: unknown }[],
-    poDrafts: readonly CompliancePurchaseOrder[],
-    codeById: Map<string, string>,
-    params: RuleParams,
-  ): ComplianceServiceDay[] {
+  private toServiceDays(request: {
+    menuDays: readonly { serviceDate: Date; portions: number; items: unknown }[];
+    poDrafts: readonly CompliancePurchaseOrder[];
+    codeById: Map<string, string>;
+    params: RuleParams;
+  }): ComplianceServiceDay[] {
+    const { menuDays, poDrafts, codeById, params } = request;
     const costByDateAndCode = new Map<string, Map<string, bigint>>();
     for (const draft of poDrafts) {
       for (const line of draft.lines) {
@@ -242,19 +298,23 @@ export class ComplianceService {
       return {
         serviceDate,
         portions,
-        groups: byCode === undefined ? [] : this.toGroups(items, portions, byCode, codeById, params),
+        groups:
+          byCode === undefined
+            ? []
+            : this.toGroups({ items, portions, costByCode: byCode, codeById, params }),
         operationalCostRupiah: null,
       };
     });
   }
 
-  private toGroups(
-    items: readonly MenuItem[],
-    portions: bigint,
-    costByCode: Map<string, bigint>,
-    codeById: Map<string, string>,
-    params: RuleParams,
-  ): CompliancePortionGroup[] {
+  private toGroups(request: {
+    items: readonly MenuItem[];
+    portions: bigint;
+    costByCode: Map<string, bigint>;
+    codeById: Map<string, string>;
+    params: RuleParams;
+  }): CompliancePortionGroup[] {
+    const { items, portions, costByCode, codeById, params } = request;
     const codesByGroup = new Map<PortionGroup, Set<string>>();
     for (const item of items) {
       const group = this.toPortionGroup(item, params);
@@ -279,11 +339,11 @@ export class ComplianceService {
     return groups.map((group, index) => ({
       portionGroup: group,
       portions: share + (index === 0 ? remainder : 0n),
-      ingredientCosts: this.toIngredientCosts(
-        codesByGroup.get(group) ?? new Set<string>(),
+      ingredientCosts: this.toIngredientCosts({
+        codes: codesByGroup.get(group) ?? new Set<string>(),
         costByCode,
         codesByGroup,
-      ),
+      }),
     }));
   }
 
@@ -291,11 +351,12 @@ export class ComplianceService {
    * A commodity's cost for one group: its whole cost when only that group uses
    * it, an even split when several do.
    */
-  private toIngredientCosts(
-    codes: ReadonlySet<string>,
-    costByCode: ReadonlyMap<string, bigint>,
-    codesByGroup: ReadonlyMap<PortionGroup, Set<string>>,
-  ): ComplianceIngredientCost[] {
+  private toIngredientCosts(request: {
+    codes: ReadonlySet<string>;
+    costByCode: ReadonlyMap<string, bigint>;
+    codesByGroup: ReadonlyMap<PortionGroup, Set<string>>;
+  }): ComplianceIngredientCost[] {
+    const { codes, costByCode, codesByGroup } = request;
     return [...codes]
       .sort()
       .map((ingredientCode) => {
@@ -395,10 +456,7 @@ export class ComplianceService {
       if (unitPriceRupiah === undefined) {
         continue;
       }
-      total += multiplyRupiahByQuantity(
-        unitPriceRupiah,
-        parseQuantity(received.receivedQuantity),
-      );
+      total += multiplyRupiahByQuantity(unitPriceRupiah, parseQuantity(received.receivedQuantity));
     }
     return total;
   }

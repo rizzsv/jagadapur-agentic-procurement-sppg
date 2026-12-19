@@ -91,7 +91,9 @@ function evaluateGroup(
     facts: {
       ...facts,
       excessRupiah: serializeRupiah(excessRupiah),
-      excessPerPortionRupiah: serializeRupiah(divideRupiahRoundHalfUp(excessRupiah, group.portions)),
+      excessPerPortionRupiah: serializeRupiah(
+        divideRupiahRoundHalfUp(excessRupiah, group.portions),
+      ),
       ...(largest === null
         ? {}
         : {

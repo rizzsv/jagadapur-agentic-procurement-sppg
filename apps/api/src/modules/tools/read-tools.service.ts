@@ -1,7 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
   buildFunctionDeclaration,
-  checkComplianceTool,
   collectQuotesTool,
   computeRequirementsTool,
   getInventoryTool,
@@ -14,7 +13,6 @@ import {
   TOOL_ROW_LIMIT,
   MENU_DAY_LIMIT,
   type AgentPhase,
-  type CheckComplianceArgs,
   type CollectQuotesArgs,
   type ComputeRequirementsArgs,
   type GetInventoryArgs,
@@ -28,7 +26,6 @@ import {
 import { RuleConfigError } from '../rules/domain/errors.js';
 import { RulesService } from '../rules/rules.service.js';
 
-import { ComplianceService } from './compliance.service.js';
 import type { ToolContext } from './domain/context.js';
 import { ToolError } from './domain/errors.js';
 import { summarizeQuotes } from './domain/quotes.js';
@@ -44,7 +41,12 @@ import {
 import { ToolsRepository, type SupplierRow } from './tools.repository.js';
 
 /**
- * The read tools of T-27 and T-29 (AI_AGENT.md §3, tools 1-6, 8 and 10).
+ * The seven read tools of T-27 (AI_AGENT.md §3, tools 1-6 and 8).
+ *
+ * `check_compliance` (T-29) is a read tool too, but it carries its own registry
+ * entry in `ComplianceService`: it needs the compliance loader, and a fourth
+ * collaborator here would be a constructor nobody can read. `ToolRegistryService`
+ * composes the two, which is already how `request_quotes` joins the list.
  *
  * Every handler reads, none writes and none calls anything outside the process.
  * The kitchen, period and clock come from the run context, never from the
@@ -63,7 +65,6 @@ export class ReadToolsService {
     private readonly repository: ToolsRepository,
     private readonly rules: RulesService,
     private readonly market: SourcingDataService,
-    private readonly compliance: ComplianceService,
   ) {
     this.registry = this.buildRegistry();
   }
@@ -142,26 +143,7 @@ export class ReadToolsService {
         phases: ['SOURCE'],
         handler: (args, ctx) => this.collectQuotes(args, ctx),
       }),
-      defineTool({
-        tool: checkComplianceTool,
-        toolClass: 'read',
-        // Declared in both phases that have rules to run (AI_AGENT.md §3).
-        phases: ['SOURCE', 'SETTLE'],
-        handler: (args, ctx) => this.checkCompliance(args, ctx),
-      }),
     ];
-  }
-
-  /**
-   * R1-R10 over this run's drafts or invoices (T-29).
-   *
-   * A read tool: it evaluates rules over data it reads and writes nothing, so
-   * it opens no gate. The loader lives in `ComplianceService` and the rules
-   * themselves in `rules/domain/compliance`, which is why this handler is one
-   * line — the tool's job is to be callable, not to know the rules.
-   */
-  private async checkCompliance(args: CheckComplianceArgs, ctx: ToolContext): Promise<unknown> {
-    return this.compliance.check(args, ctx);
   }
 
   /**

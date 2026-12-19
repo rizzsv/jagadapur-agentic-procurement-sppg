@@ -16,9 +16,12 @@ describe('normalizeLabel', () => {
     ['LPG-3KG', 'lpg 3kg', 'lpg3kg'],
     ['  beras   SPHP  ', 'beras sphp', 'berassphp'],
     ['Minyak_goreng/2L', 'minyak goreng 2l', 'minyakgoreng2l'],
-  ])('should normalise %s to both forms when the text carries punctuation', (input, spaced, compact) => {
-    expect(normalizeLabel(input)).toStrictEqual({ spaced, compact });
-  });
+  ])(
+    'should normalise %s to both forms when the text carries punctuation',
+    (input, spaced, compact) => {
+      expect(normalizeLabel(input)).toStrictEqual({ spaced, compact });
+    },
+  );
 });
 
 describe('labelMatchesAny', () => {

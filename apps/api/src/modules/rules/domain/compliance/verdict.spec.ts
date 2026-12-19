@@ -13,12 +13,7 @@ import type { RuleCode, RuleOutcome, RuleResult } from '@dapurjaga/shared';
 import { RULE_EXCEPTION_ALLOWED } from './result-builder.js';
 import { summarizeCompliance } from './verdict.js';
 
-function finding(
-  rule: RuleCode,
-  outcome: RuleOutcome,
-  code: string,
-  excepted = false,
-): RuleResult {
+function finding(rule: RuleCode, outcome: RuleOutcome, code: string, excepted = false): RuleResult {
   return {
     rule,
     outcome,

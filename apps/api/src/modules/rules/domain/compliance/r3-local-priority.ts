@@ -73,7 +73,13 @@ export function evaluateR3(
 
   if (!belowTarget) {
     return [
-      ruleResult({ rule: 'R3', outcome: 'PASS', code: 'LOCAL_SHARE_AT_TARGET', subject: {}, facts }),
+      ruleResult({
+        rule: 'R3',
+        outcome: 'PASS',
+        code: 'LOCAL_SHARE_AT_TARGET',
+        subject: {},
+        facts,
+      }),
     ];
   }
 
