@@ -1,0 +1,34 @@
+{
+  "name": "Harga satuan tepat sama dengan HAP",
+  "rule": "R1",
+  "description": "Batas tepat: plafon adalah harga tertinggi yang boleh, bukan harga terlarang pertama. Harga = HAP lolos.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "32000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG",
+            "listingName": "Bawang merah lokal",
+            "referencePriceRupiah": "32000",
+            "referencePriceKind": "HAP"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R1",
+      "outcome": "PASS",
+      "code": "PRICE_WITHIN_REFERENCE"
+    }
+  ]
+}

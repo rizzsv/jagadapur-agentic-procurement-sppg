@@ -1,0 +1,32 @@
+{
+  "name": "LPG 12 kg bukan LPG 3 kg",
+  "rule": "R4",
+  "description": "Hanya tabung 3 kg yang dilarang; tabung non-subsidi lolos walau namanya mirip.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "LPG-12KG",
+            "unitPriceRupiah": "215000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG",
+            "listingName": "Tabung LPG 12 kg"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R4",
+      "outcome": "PASS",
+      "code": "ITEM_ALLOWED"
+    }
+  ]
+}

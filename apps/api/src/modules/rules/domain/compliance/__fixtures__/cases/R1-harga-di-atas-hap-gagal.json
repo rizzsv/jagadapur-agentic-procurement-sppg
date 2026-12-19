@@ -1,0 +1,34 @@
+{
+  "name": "Harga satuan satu rupiah di atas HAP",
+  "rule": "R1",
+  "description": "Batas tepat dari sisi gagal: satu rupiah di atas plafon sudah BLOCK, bisa lewat G2.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "CABAI-MERAH",
+            "unitPriceRupiah": "55001",
+            "quantity": "1.000",
+            "channel": "LANGSUNG",
+            "listingName": "Cabai merah keriting",
+            "referencePriceRupiah": "55000",
+            "referencePriceKind": "HAP"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R1",
+      "outcome": "BLOCK",
+      "code": "PRICE_ABOVE_HAP"
+    }
+  ]
+}

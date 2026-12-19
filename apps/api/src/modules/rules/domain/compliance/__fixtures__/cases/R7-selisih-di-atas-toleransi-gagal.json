@@ -1,0 +1,24 @@
+{
+  "name": "Selisih nota satu rupiah di atas toleransi",
+  "rule": "R7",
+  "description": "Batas tepat dari sisi gagal: Rp200.001 atas Rp10.000.000 melewati 200 bp, pembayaran HOLD sampai dijelaskan (bisa lewat G2 dengan alasan tertulis).",
+  "input": {
+    "phase": "SETTLE",
+    "invoices": [
+      {
+        "invoiceId": "inv-1",
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "amountRupiah": "10200001",
+        "receivedValueRupiah": "10000000"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R7",
+      "outcome": "HOLD",
+      "code": "INVOICE_ABOVE_RECEIPT"
+    }
+  ]
+}

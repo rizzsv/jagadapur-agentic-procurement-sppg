@@ -1,0 +1,31 @@
+{
+  "name": "Beras dibeli lewat lokapasar",
+  "rule": "R9",
+  "description": "Bahan wajib portal lewat kanal lain adalah BLOCK tanpa pengecualian: kanal diganti, bukan dimintakan approval.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BERAS-PREMIUM",
+            "unitPriceRupiah": "14000",
+            "channel": "LOKAPASAR",
+            "listingName": "Beras premium"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R9",
+      "outcome": "BLOCK",
+      "code": "PORTAL_CHANNEL_REQUIRED"
+    }
+  ]
+}

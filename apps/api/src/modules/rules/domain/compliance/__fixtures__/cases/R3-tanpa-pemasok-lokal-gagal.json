@@ -1,0 +1,37 @@
+{
+  "name": "Tidak ada pemasok lokal sama sekali",
+  "rule": "R3",
+  "description": "Pangsa lokal nol memberi WARN, bukan diam: laporan periode harus menyebutkan target yang tidak tercapai.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-02",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "1000000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG"
+          }
+        ],
+        "totalRupiah": "1000000"
+      }
+    ],
+    "localSuppliersByIngredientCode": {
+      "BAWANG-MERAH": [
+        "sup-03"
+      ]
+    }
+  },
+  "expected": [
+    {
+      "rule": "R3",
+      "outcome": "WARN",
+      "code": "LOCAL_SHARE_BELOW_TARGET"
+    }
+  ]
+}

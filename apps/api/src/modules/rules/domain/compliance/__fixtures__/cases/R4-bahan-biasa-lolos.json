@@ -1,0 +1,32 @@
+{
+  "name": "Minyak goreng kemasan biasa",
+  "rule": "R4",
+  "description": "Minyak goreng yang bukan Minyakita lolos: pencocokan longgar tidak boleh menolak seluruh kategori.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "MINYAK-GORENG-2L",
+            "unitPriceRupiah": "38000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG",
+            "listingName": "Minyak goreng sawit 2 liter"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R4",
+      "outcome": "PASS",
+      "code": "ITEM_ALLOWED"
+    }
+  ]
+}

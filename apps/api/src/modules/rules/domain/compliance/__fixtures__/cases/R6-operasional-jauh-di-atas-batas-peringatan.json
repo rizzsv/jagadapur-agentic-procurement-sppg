@@ -1,0 +1,37 @@
+{
+  "name": "Operasional jauh di atas batas pada dua hari",
+  "rule": "R6",
+  "description": "Dua tanggal layanan menghasilkan dua temuan terpisah, berurut menurut tanggal.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2026-12-18",
+        "portions": "1000",
+        "groups": [],
+        "operationalCostRupiah": "5000000"
+      },
+      {
+        "serviceDate": "2026-12-16",
+        "portions": "1000",
+        "groups": [],
+        "operationalCostRupiah": "4500000"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R6",
+      "outcome": "WARN",
+      "code": "OPERATIONAL_ABOVE_CAP",
+      "subject": {
+        "serviceDate": "2026-12-16"
+      }
+    },
+    {
+      "rule": "R6",
+      "outcome": "WARN",
+      "code": "OPERATIONAL_ABOVE_CAP"
+    }
+  ]
+}

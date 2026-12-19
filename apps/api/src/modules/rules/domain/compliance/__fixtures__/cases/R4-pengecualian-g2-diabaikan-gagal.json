@@ -1,0 +1,45 @@
+{
+  "name": "Pengecualian G2 untuk R4 diabaikan",
+  "rule": "R4",
+  "description": "Approval G2 yang menyebut R4 dan subjek yang sama persis tidak mengubah apa pun: excepted tetap false dan outcome tetap REJECT.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "MINYAKITA-1L",
+            "unitPriceRupiah": "15700",
+            "quantity": "1.000",
+            "channel": "LANGSUNG",
+            "listingName": "MinyaKita 1L"
+          }
+        ]
+      }
+    ],
+    "approvedExceptions": [
+      {
+        "rule": "R4",
+        "subject": {
+          "poDraftId": "po-1",
+          "lineId": "line-1",
+          "supplierId": "sup-01",
+          "ingredientCode": "MINYAKITA-1L"
+        },
+        "approvalId": "approval-g2-palsu"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R4",
+      "outcome": "REJECT",
+      "code": "FORBIDDEN_ITEM",
+      "excepted": false
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "name": "Operasional di bawah batas",
+  "rule": "R6",
+  "description": "Biaya operasional yang wajar lolos dan tetap dilaporkan dengan angka per porsi yang sudah dibulatkan.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2026-12-16",
+        "portions": "1200",
+        "groups": [],
+        "operationalCostRupiah": "2400000"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R6",
+      "outcome": "PASS",
+      "code": "OPERATIONAL_WITHIN_CAP"
+    }
+  ]
+}

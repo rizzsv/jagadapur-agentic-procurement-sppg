@@ -1,0 +1,19 @@
+{
+  "name": "Realisasi tepat sama dengan pagu",
+  "rule": "R8",
+  "description": "Batas tepat: habis persis bukan overspend. Sisa nol, bukan temuan.",
+  "input": {
+    "phase": "SETTLE",
+    "budget": {
+      "paguRupiah": "300000000",
+      "realisasiRupiah": "300000000"
+    }
+  },
+  "expected": [
+    {
+      "rule": "R8",
+      "outcome": "PASS",
+      "code": "CARRYOVER_OK"
+    }
+  ]
+}

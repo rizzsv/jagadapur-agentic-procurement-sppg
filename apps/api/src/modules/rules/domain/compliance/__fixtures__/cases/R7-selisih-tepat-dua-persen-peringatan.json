@@ -1,0 +1,24 @@
+{
+  "name": "Selisih nota tepat 2%",
+  "rule": "R7",
+  "description": "Batas tepat: selisih persis sebesar toleransi memberi WARN, bukan PASS diam-diam. Selisih tetap selisih; toleransi hanya menentukan apakah pembayaran ditahan.",
+  "input": {
+    "phase": "SETTLE",
+    "invoices": [
+      {
+        "invoiceId": "inv-1",
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "amountRupiah": "10200000",
+        "receivedValueRupiah": "10000000"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R7",
+      "outcome": "WARN",
+      "code": "INVOICE_ABOVE_RECEIPT_WITHIN_TOLERANCE"
+    }
+  ]
+}

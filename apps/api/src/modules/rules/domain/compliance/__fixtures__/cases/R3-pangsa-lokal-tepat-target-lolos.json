@@ -1,0 +1,47 @@
+{
+  "name": "Pangsa pemasok lokal tepat 50%",
+  "rule": "R3",
+  "description": "Batas tepat: pangsa lokal persis sama dengan target lolos, bukan peringatan.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": true,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "500000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG"
+          }
+        ],
+        "totalRupiah": "500000"
+      },
+      {
+        "poDraftId": "po-2",
+        "supplierId": "sup-02",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "500000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG"
+          }
+        ],
+        "totalRupiah": "500000"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R3",
+      "outcome": "PASS",
+      "code": "LOCAL_SHARE_AT_TARGET"
+    }
+  ]
+}

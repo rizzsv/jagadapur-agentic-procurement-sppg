@@ -1,0 +1,22 @@
+{
+  "name": "3.001 porsi",
+  "rule": "R10",
+  "description": "Batas tepat dari sisi gagal: satu porsi di atas batas sudah REJECT.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2026-12-16",
+        "portions": "3001",
+        "groups": []
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R10",
+      "outcome": "REJECT",
+      "code": "PORTIONS_ABOVE_CAP"
+    }
+  ]
+}

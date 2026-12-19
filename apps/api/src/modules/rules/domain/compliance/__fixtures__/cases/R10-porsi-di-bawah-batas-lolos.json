@@ -1,0 +1,32 @@
+{
+  "name": "Porsi di bawah batas pada dua hari",
+  "rule": "R10",
+  "description": "Hari-hari normal lolos; batas dibaca dari RuleConfig, bukan dari kolom Sppg.maxPortionsDaily.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2026-12-16",
+        "portions": "2400",
+        "groups": []
+      },
+      {
+        "serviceDate": "2026-12-17",
+        "portions": "2800",
+        "groups": []
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R10",
+      "outcome": "PASS",
+      "code": "PORTIONS_WITHIN_CAP"
+    },
+    {
+      "rule": "R10",
+      "outcome": "PASS",
+      "code": "PORTIONS_WITHIN_CAP"
+    }
+  ]
+}

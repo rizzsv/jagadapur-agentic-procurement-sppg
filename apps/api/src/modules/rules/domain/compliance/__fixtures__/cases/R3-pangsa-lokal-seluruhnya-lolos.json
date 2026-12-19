@@ -1,0 +1,47 @@
+{
+  "name": "Semua pemasok lokal",
+  "rule": "R3",
+  "description": "Pangsa lokal 100% jelas lolos; dipakai untuk memastikan arah perbandingan tidak terbalik.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": true,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "700000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG"
+          }
+        ],
+        "totalRupiah": "700000"
+      },
+      {
+        "poDraftId": "po-2",
+        "supplierId": "sup-02",
+        "supplierIsLocal": true,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "300000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG"
+          }
+        ],
+        "totalRupiah": "300000"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R3",
+      "outcome": "PASS",
+      "code": "LOCAL_SHARE_AT_TARGET"
+    }
+  ]
+}

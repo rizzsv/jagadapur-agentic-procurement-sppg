@@ -1,0 +1,19 @@
+{
+  "name": "Sisa dana dibawa ke periode berikut",
+  "rule": "R8",
+  "description": "Realisasi di bawah pagu menyisakan dana yang dibawa ke periode berikutnya.",
+  "input": {
+    "phase": "SETTLE",
+    "budget": {
+      "paguRupiah": "300000000",
+      "realisasiRupiah": "271500000"
+    }
+  },
+  "expected": [
+    {
+      "rule": "R8",
+      "outcome": "PASS",
+      "code": "CARRYOVER_OK"
+    }
+  ]
+}

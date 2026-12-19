@@ -1,0 +1,19 @@
+{
+  "name": "Realisasi satu rupiah di atas pagu",
+  "rule": "R8",
+  "description": "Batas tepat dari sisi gagal: satu rupiah lebih sudah OVERSPEND, dan tidak ada pengecualian — approval tidak menciptakan uang.",
+  "input": {
+    "phase": "SETTLE",
+    "budget": {
+      "paguRupiah": "300000000",
+      "realisasiRupiah": "300000001"
+    }
+  },
+  "expected": [
+    {
+      "rule": "R8",
+      "outcome": "BLOCK",
+      "code": "OVERSPEND"
+    }
+  ]
+}

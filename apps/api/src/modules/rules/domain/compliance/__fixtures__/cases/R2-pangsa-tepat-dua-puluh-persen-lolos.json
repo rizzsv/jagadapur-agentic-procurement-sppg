@@ -1,0 +1,120 @@
+{
+  "name": "Pangsa satu pemasok tepat 20,00%",
+  "rule": "R2",
+  "description": "Batas tepat: pangsa persis sama dengan plafon lolos. Dibandingkan dengan perkalian silang, bukan pembagian yang membulatkan. Urutan hasil: temuan per pemasok dulu, lalu temuan tentang keseluruhan draf (subjek kosong) — kunci subjek kanonik menaruh field yang kosong sesudah yang terisi.",
+  "params": {
+    "minSuppliers": 5
+  },
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-01",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "200000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG"
+          }
+        ],
+        "totalRupiah": "200000"
+      },
+      {
+        "poDraftId": "po-02",
+        "supplierId": "sup-02",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "200000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG"
+          }
+        ],
+        "totalRupiah": "200000"
+      },
+      {
+        "poDraftId": "po-03",
+        "supplierId": "sup-03",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "200000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG"
+          }
+        ],
+        "totalRupiah": "200000"
+      },
+      {
+        "poDraftId": "po-04",
+        "supplierId": "sup-04",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "200000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG"
+          }
+        ],
+        "totalRupiah": "200000"
+      },
+      {
+        "poDraftId": "po-05",
+        "supplierId": "sup-05",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "BAWANG-MERAH",
+            "unitPriceRupiah": "200000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG"
+          }
+        ],
+        "totalRupiah": "200000"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R2",
+      "outcome": "PASS",
+      "code": "SUPPLIER_SHARE_OK"
+    },
+    {
+      "rule": "R2",
+      "outcome": "PASS",
+      "code": "SUPPLIER_SHARE_OK"
+    },
+    {
+      "rule": "R2",
+      "outcome": "PASS",
+      "code": "SUPPLIER_SHARE_OK"
+    },
+    {
+      "rule": "R2",
+      "outcome": "PASS",
+      "code": "SUPPLIER_SHARE_OK"
+    },
+    {
+      "rule": "R2",
+      "outcome": "PASS",
+      "code": "SUPPLIER_SHARE_OK"
+    },
+    {
+      "rule": "R2",
+      "outcome": "PASS",
+      "code": "SUPPLIER_COUNT_OK"
+    }
+  ]
+}

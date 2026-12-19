@@ -1,0 +1,32 @@
+{
+  "name": "Tidak ada harga acuan terdaftar",
+  "rule": "R1",
+  "description": "Tanpa HET/HAP, R1 memberi WARN NO_REFERENCE_PRICE — bukan PASS diam-diam yang membuat bahan tanpa plafon jadi jalan pintas.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "TEMPE-BLOK",
+            "unitPriceRupiah": "12000",
+            "quantity": "1.000",
+            "channel": "LANGSUNG",
+            "listingName": "Tempe blok 500 g"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R1",
+      "outcome": "WARN",
+      "code": "NO_REFERENCE_PRICE"
+    }
+  ]
+}

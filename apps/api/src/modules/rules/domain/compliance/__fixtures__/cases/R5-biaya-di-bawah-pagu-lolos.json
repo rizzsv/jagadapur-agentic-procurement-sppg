@@ -1,0 +1,52 @@
+{
+  "name": "Dua kelompok porsi, keduanya di bawah pagu",
+  "rule": "R5",
+  "description": "Pagu dinilai per kelompok per tanggal: kelompok A Rp8.000 dan kelompok B Rp10.000 dihitung terpisah, bukan dirata-rata.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2026-12-16",
+        "portions": "1000",
+        "groups": [
+          {
+            "portionGroup": "kelompokA",
+            "portions": "400",
+            "ingredientCosts": [
+              {
+                "ingredientCode": "BERAS-PREMIUM",
+                "costRupiah": "2000000"
+              }
+            ]
+          },
+          {
+            "portionGroup": "kelompokB",
+            "portions": "600",
+            "ingredientCosts": [
+              {
+                "ingredientCode": "BERAS-PREMIUM",
+                "costRupiah": "3000000"
+              },
+              {
+                "ingredientCode": "IKAN-KEMBUNG",
+                "costRupiah": "2500000"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R5",
+      "outcome": "PASS",
+      "code": "INGREDIENT_COST_WITHIN_BUDGET"
+    },
+    {
+      "rule": "R5",
+      "outcome": "PASS",
+      "code": "INGREDIENT_COST_WITHIN_BUDGET"
+    }
+  ]
+}
