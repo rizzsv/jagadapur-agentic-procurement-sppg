@@ -1,0 +1,100 @@
+import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
+import { buildFunctionDeclaration, buildFunctionDeclarations, READ_TOOL_SCHEMAS } from './index.js';
+
+/**
+ * AI_AGENT.md §4: every tool is declared from its Zod schema, so what the model
+ * is told it may send and what the handler accepts cannot drift apart.
+ */
+
+describe('buildFunctionDeclaration', () => {
+  it.each(READ_TOOL_SCHEMAS.map((definition) => [definition.name, definition] as const))(
+    'should declare %s with an object parameters schema',
+    (name, definition) => {
+      const declaration = buildFunctionDeclaration(definition);
+
+      expect(declaration.name).toBe(name);
+      expect(declaration.description.length).toBeGreaterThan(20);
+      expect(declaration.parameters.type).toBe('object');
+      expect(declaration.parameters).toHaveProperty('properties');
+      // Unknown arguments are refused rather than ignored: a hallucinated
+      // argument should fail loudly, not silently do something else.
+      expect(declaration.parameters.additionalProperties).toBe(false);
+    },
+  );
+
+  it('should drop the $schema dialect key Gemini does not accept', () => {
+    for (const definition of READ_TOOL_SCHEMAS) {
+      expect(buildFunctionDeclaration(definition).parameters).not.toHaveProperty('$schema');
+    }
+  });
+
+  it('should declare all seven read tools in the order of AI_AGENT.md §3', () => {
+    expect(buildFunctionDeclarations(READ_TOOL_SCHEMAS).map((entry) => entry.name)).toStrictEqual([
+      'get_menu_plan',
+      'compute_requirements',
+      'get_inventory',
+      'search_catalog',
+      'get_reference_price',
+      'list_suppliers',
+      'collect_quotes',
+    ]);
+  });
+
+  it('should say when a tool must not be used, not only when it must', () => {
+    for (const definition of READ_TOOL_SCHEMAS) {
+      expect(definition.description.toLowerCase()).toMatch(/jangan|tidak pernah|belum memuat/);
+    }
+  });
+
+  it('should never ask the model for money, a price figure or the run context', () => {
+    for (const definition of READ_TOOL_SCHEMAS) {
+      const properties = Object.keys(
+        z.toJSONSchema(definition.argsSchema, { io: 'input' }).properties ?? {},
+      );
+
+      for (const property of properties) {
+        expect(property).not.toMatch(/rupiah|price|harga|amount|total/i);
+        expect(property).not.toMatch(/^(sppgId|periodId|asOf|ruleConfigVersion)$/);
+      }
+    }
+  });
+});
+
+describe('read tool argument schemas', () => {
+  it('should reject an unknown argument', () => {
+    const schema = READ_TOOL_SCHEMAS[0]?.argsSchema;
+
+    expect(schema?.safeParse({ startDate: '2026-12-01', sppgId: 'c1' }).success).toBe(false);
+  });
+
+  it('should reject a date that is not YYYY-MM-DD', () => {
+    const schema = READ_TOOL_SCHEMAS[0]?.argsSchema;
+
+    expect(schema?.safeParse({ startDate: '01/12/2026' }).success).toBe(false);
+    expect(schema?.safeParse({ startDate: '2026-13-01' }).success).toBe(false);
+    expect(schema?.safeParse({ startDate: '2026-12-01' }).success).toBe(true);
+  });
+
+  it('should accept empty arguments where every field is optional', () => {
+    expect(READ_TOOL_SCHEMAS[0]?.argsSchema.safeParse({}).success).toBe(true);
+    expect(READ_TOOL_SCHEMAS[6]?.argsSchema.safeParse({}).success).toBe(true);
+  });
+
+  it('should require the arguments that carry no sensible default', () => {
+    // search_catalog without a query, get_reference_price without a commodity.
+    expect(READ_TOOL_SCHEMAS[3]?.argsSchema.safeParse({}).success).toBe(false);
+    expect(READ_TOOL_SCHEMAS[4]?.argsSchema.safeParse({ kind: 'HET' }).success).toBe(false);
+  });
+
+  it('should cap how many rows and days the model may ask for', () => {
+    const codes = Array.from({ length: 51 }, (_unused, index) => `BAHAN-${String(index)}`);
+    const dates = Array.from({ length: 11 }, () => '2026-12-01');
+
+    expect(READ_TOOL_SCHEMAS[2]?.argsSchema.safeParse({ ingredientCodes: codes }).success).toBe(
+      false,
+    );
+    expect(READ_TOOL_SCHEMAS[1]?.argsSchema.safeParse({ serviceDates: dates }).success).toBe(false);
+  });
+});
