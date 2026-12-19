@@ -143,7 +143,8 @@ describe('AgentEventBus', () => {
     const bus = buildBus();
     // Validated on the way out because the only consumer is somebody else's
     // code: a field renamed here should fail a test here, not a panel in a demo.
-    expect(() => { bus.emit({ event: 'step.completed', runId: RUN, at: 'bukan waktu' } as unknown as AgentEvent); },
-    ).toThrow();
+    expect(() => {
+      bus.emit({ event: 'step.completed', runId: RUN, at: 'bukan waktu' } as unknown as AgentEvent);
+    }).toThrow();
   });
 });

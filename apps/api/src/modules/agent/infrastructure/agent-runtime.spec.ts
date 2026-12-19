@@ -30,14 +30,20 @@ describe('AgentRuntime', () => {
   });
 
   it('mengizinkan mode live', () => {
-    expect(() => { runtimeWith({ AGENT_MODE: 'live' }).assertModeSupported(); }).not.toThrow();
+    expect(() => {
+      runtimeWith({ AGENT_MODE: 'live' }).assertModeSupported();
+    }).not.toThrow();
   });
 
   it.each(['replay', 'manual'] as const)('menolak mode %s dengan sebutan tugasnya', (mode) => {
     // A named refusal, not a silent fall through to `live`: that would call a
     // paid API because an environment variable was misspelled.
     const runtime = runtimeWith({ AGENT_MODE: mode });
-    expect(() => { runtime.assertModeSupported(); }).toThrow(LlmError);
-    expect(() => { runtime.assertModeSupported(); }).toThrow(/T-54/u);
+    expect(() => {
+      runtime.assertModeSupported();
+    }).toThrow(LlmError);
+    expect(() => {
+      runtime.assertModeSupported();
+    }).toThrow(/T-54/u);
   });
 });
