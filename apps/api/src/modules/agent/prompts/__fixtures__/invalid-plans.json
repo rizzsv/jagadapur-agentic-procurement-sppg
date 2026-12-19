@@ -1,0 +1,46 @@
+{
+  "description": "Rencana yang harus DITOLAK AgentPlanSchema. Satu berkas, karena yang diuji satu hal: rencana divalidasi, bukan dipercaya.",
+  "cases": [
+    {
+      "name": "tool yang tidak ada di registry",
+      "plan": {
+        "steps": [{ "id": "s1", "tujuan": "Kirim PO ke pemasok", "tool": "send_purchase_orders" }]
+      },
+      "why": "Model mengarang nama tool yang belum ada (T-39). Rencana yang menyebutnya akan gagal di langkah itu, jadi lebih baik gagal sekarang."
+    },
+    {
+      "name": "tanpa langkah sama sekali",
+      "plan": { "steps": [] },
+      "why": "Rencana kosong bukan rencana; tidak ada yang bisa ditampilkan ke pengguna sebelum tool jalan."
+    },
+    {
+      "name": "id langkah dengan spasi",
+      "plan": { "steps": [{ "id": "langkah 1", "tujuan": "Lihat menu", "tool": "get_menu_plan" }] },
+      "why": "id dipakai sebagai acuan di event SSE dan AgentStep; bentuknya dibatasi supaya stabil."
+    },
+    {
+      "name": "tujuan kosong",
+      "plan": { "steps": [{ "id": "s1", "tujuan": "", "tool": "get_menu_plan" }] },
+      "why": "Langkah tanpa tujuan tidak menjelaskan apa pun ke pengguna, yang justru alasan rencana ini ada."
+    },
+    {
+      "name": "field tambahan yang tidak dikenal",
+      "plan": {
+        "steps": [
+          {
+            "id": "s1",
+            "tujuan": "Beli beras 2400 kg",
+            "tool": "allocate_suppliers",
+            "jumlah": "2400"
+          }
+        ]
+      },
+      "why": "Skema strict. Angka di dalam rencana adalah persis yang tidak boleh ditulis model (AI_AGENT.md §7)."
+    },
+    {
+      "name": "tool bukan string",
+      "plan": { "steps": [{ "id": "s1", "tujuan": "Lihat menu", "tool": 7 }] },
+      "why": "Bentuk yang salah, bukan nama yang salah."
+    }
+  ]
+}

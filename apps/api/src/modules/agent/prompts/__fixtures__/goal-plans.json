@@ -1,0 +1,125 @@
+{
+  "description": "Lima pasangan goal → rencana yang harus lolos AgentPlanSchema (T-33). Dipakai test sebagai contoh yang dianggap benar, dan sebagai contoh few-shot kalau prompt perlu diperketat nanti.",
+  "cases": [
+    {
+      "name": "belanja satu periode penuh",
+      "goal": "Siapkan belanja bahan untuk periode aktif.",
+      "serviceDates": [],
+      "plan": {
+        "steps": [
+          { "id": "s1", "tujuan": "Lihat menu dan porsi seluruh periode", "tool": "get_menu_plan" },
+          {
+            "id": "s2",
+            "tujuan": "Hitung kebutuhan bahan dari menu",
+            "tool": "compute_requirements"
+          },
+          { "id": "s3", "tujuan": "Kurangi dengan stok yang masih ada", "tool": "get_inventory" },
+          { "id": "s4", "tujuan": "Kirim RFQ untuk bahan yang kurang", "tool": "request_quotes" },
+          { "id": "s5", "tujuan": "Baca penawaran yang masuk", "tool": "collect_quotes" },
+          { "id": "s6", "tujuan": "Bagi kebutuhan ke pemasok", "tool": "allocate_suppliers" },
+          { "id": "s7", "tujuan": "Periksa aturan R1-R10 atas draf", "tool": "check_compliance" }
+        ]
+      }
+    },
+    {
+      "name": "siapkan belanja untuk besok, satu tanggal",
+      "goal": "Siapkan belanja untuk besok.",
+      "serviceDates": ["2027-01-04"],
+      "plan": {
+        "steps": [
+          { "id": "s1", "tujuan": "Lihat menu 4 Januari 2027", "tool": "get_menu_plan" },
+          {
+            "id": "s2",
+            "tujuan": "Hitung kebutuhan bahan hari itu",
+            "tool": "compute_requirements"
+          },
+          {
+            "id": "s3",
+            "tujuan": "Minta penawaran untuk bahan yang kurang",
+            "tool": "request_quotes"
+          },
+          { "id": "s4", "tujuan": "Baca penawaran yang sudah masuk", "tool": "collect_quotes" },
+          { "id": "s5", "tujuan": "Alokasikan ke pemasok", "tool": "allocate_suppliers" },
+          { "id": "s6", "tujuan": "Periksa kepatuhan draf PO", "tool": "check_compliance" }
+        ]
+      }
+    },
+    {
+      "name": "goal ambigu, langkah pertama memastikan dulu",
+      "goal": "Tolong urus belanjaan dapur.",
+      "serviceDates": [],
+      "plan": {
+        "steps": [
+          {
+            "id": "s1",
+            "tujuan": "Lihat hari layanan mana saja yang ada di periode ini",
+            "tool": "get_menu_plan"
+          },
+          {
+            "id": "s2",
+            "tujuan": "Simpulkan hari mana yang belum punya draf belanja",
+            "tool": null
+          },
+          {
+            "id": "s3",
+            "tujuan": "Hitung kebutuhan untuk hari itu",
+            "tool": "compute_requirements"
+          },
+          { "id": "s4", "tujuan": "Minta penawaran", "tool": "request_quotes" },
+          { "id": "s5", "tujuan": "Baca penawaran", "tool": "collect_quotes" },
+          { "id": "s6", "tujuan": "Alokasikan ke pemasok", "tool": "allocate_suppliers" },
+          { "id": "s7", "tujuan": "Periksa aturan", "tool": "check_compliance" }
+        ]
+      }
+    },
+    {
+      "name": "hanya memeriksa harga acuan satu bahan",
+      "goal": "Cek harga acuan cabai merah keriting dan bandingkan dengan penawaran yang ada.",
+      "serviceDates": [],
+      "plan": {
+        "steps": [
+          {
+            "id": "s1",
+            "tujuan": "Cari kode bahan cabai merah keriting",
+            "tool": "search_catalog"
+          },
+          {
+            "id": "s2",
+            "tujuan": "Ambil HET/HAP bahan itu untuk zona dapur",
+            "tool": "get_reference_price"
+          },
+          {
+            "id": "s3",
+            "tujuan": "Baca penawaran yang sudah masuk untuk bahan itu",
+            "tool": "collect_quotes"
+          },
+          {
+            "id": "s4",
+            "tujuan": "Simpulkan penawaran mana yang di atas harga acuan",
+            "tool": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "periksa ulang draf yang sudah ada",
+      "goal": "Periksa lagi draf PO yang sudah dibuat, apakah sudah memenuhi aturan.",
+      "serviceDates": [],
+      "plan": {
+        "steps": [
+          {
+            "id": "s1",
+            "tujuan": "Periksa R1-R10 atas draf PO periode ini",
+            "tool": "check_compliance"
+          },
+          {
+            "id": "s2",
+            "tujuan": "Lihat daftar pemasok yang dipakai draf itu",
+            "tool": "list_suppliers"
+          },
+          { "id": "s3", "tujuan": "Simpulkan apa yang masih menghalangi persetujuan", "tool": null }
+        ]
+      }
+    }
+  ]
+}
