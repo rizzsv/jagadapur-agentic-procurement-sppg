@@ -34,6 +34,18 @@
 - Gemini error → retry 2x, lalu FAILED + bisa lanjut mode manual.
 - Teks injeksi di data pemasok tidak mengubah alur **[Usulan]**.
 
+**Agen (T-32, sudah berjalan):**
+
+| Apa | Di mana | Caranya |
+|---|---|---|
+| Mesin status dan dua batas run | `modules/agent/domain/*.spec.ts` | Jam dan waktu berjalan disuntik, bukan `Date.now()`: test "lima menit" selesai dalam mikrodetik |
+| Loop plan → act → observe | `modules/agent/application/orchestrator.spec.ts` | `ScriptedLlm` — jawaban model ditulis tangan, tanpa jaringan dan tanpa kunci. Yang diuji: rencana keluar sebelum tool pertama, rencana tidak sah diulang lalu `FAILED`, argumen salah kembali sebagai observation lalu benar, tool di luar fase tidak dideklarasikan dan ditolak kalau tetap dipanggil, `content` model dikirim balik persis (`toStrictEqual`), dan kedua batas berakhir `STOPPED` |
+| Tangga coba-ulang 429/5xx | `modules/agent/infrastructure/gemini-llm.adapter.spec.ts` | Panggilan SDK-nya satu metode `send()` yang di-override subclass test: dua 429 lalu sukses, 429 terus → model cadangan → gagal dengan alasan yang menyebut model mana |
+| Urutan event SSE | `modules/agent/infrastructure/agent-event.bus.spec.ts` | Termasuk pelanggan yang telat — rencana sudah lewat sebelum panel membuka stream, dan tetap harus terlihat lebih dulu |
+| Contoh rencana dan prompt | `modules/agent/prompts/system.spec.ts` | Lima pasangan goal → rencana di `__fixtures__/goal-plans.json` harus lolos skema, enam rencana rusak harus ditolak; prompt diperiksa tidak memuat angka berjumlah tiga digit, persen, atau kata rupiah |
+| Golden run di Postgres | `src/test/agent-run.int-spec.ts` | Model bernaskah meniru urutan tool di prompt untuk satu tanggal layanan; mencetak dua angka demo ke log CI di antara penanda `AGENT_GOLDEN_RUN_METRICS…_END` |
+| Satu run live | `pnpm --filter @dapurjaga/api agent:smoke` | **Tidak di CI.** Memanggil Gemini sungguhan terhadap Postgres lokal yang sudah di-seed; tanpa `GEMINI_API_KEY` atau `DATABASE_URL` ia melewati dirinya sendiri dengan pesan yang menjelaskan sebabnya |
+
 **`check_compliance` (T-29):** kasus per aturan ada sebagai berkas JSON (§3) — minimal dua lolos dan dua gagal tiap aturan, termasuk batas tepat: harga = HAP, 15 pemasok vs 14, pangsa 20,00% vs 20,01%, porsi 3.000 vs 3.001, selisih nota 2% (WARN) vs di atasnya (HOLD), realisasi = pagu vs satu rupiah di atasnya. Selain itu:
 
 - R4 dan R10 tetap REJECT walau input membawa pengecualian G2 untuk subjek yang sama persis.
@@ -196,7 +208,7 @@ Nama berkas muncul sebagai nama test, jadi kasus yang gagal langsung menunjuk be
 - Nama: `should <hasil> when <kondisi>`.
 - Data uji dari factory bersama, bukan copy-paste.
 - Waktu di-inject (fake clock), acak dengan seed tetap.
-- Tidak ada test yang memanggil Gemini asli di CI.
+- Tidak ada test yang memanggil Gemini asli di CI. Model di balik `LlmPort`, test memakai `ScriptedLlm`; run live hanya lewat `agent:smoke` yang dijalankan manual.
 - Bug yang ditemukan → tulis test yang gagal dulu, baru perbaiki.
 
 ## 5. QA demo (T-60)

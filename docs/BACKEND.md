@@ -17,6 +17,8 @@ apps/api/src/
     supplier/  quote/  purchase-order/  receipt/  invoice/  payment/
     approval/              # hash, maker-checker, expiry, decision
     agent/                 # orchestrator, prompts, run/step repo, SSE
+                           #   (T-32/T-33: domain/ murni, LlmPort + adapter Gemini,
+                           #    ScriptedLlm untuk test, bus event per run)
     tools/                 # 17 tool handler + registry + executor
                            #   (T-27: 7 tool baca, domain/ murni, repository baca saja)
                            #   (T-28: request_quotes + ToolRegistryService)
@@ -79,8 +81,8 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | POST | `/auth/demo-login` | publik | `{ role }` → JWT 12 jam |
 | GET | `/me` | semua | profil + peran |
 | GET | `/periods/:id/dashboard` | semua | porsi, pagu, sisa dana, status run |
-| POST | `/agent-runs` | PENGAWAS_KEUANGAN | `{ periodId, goal }` → `runId` |
-| GET | `/agent-runs/:id` | semua | run + steps |
+| POST | `/agent-runs` | PENGAWAS_KEUANGAN | `{ goal, serviceDates? }` → `{ runId, status }`; run jalan di latar belakang (T-32) |
+| GET | `/agent-runs/:id` | semua | run + langkah ringkas, tanpa `content` Gemini mentah (T-32) |
 | GET | `/agent-runs/:id/stream` | semua | SSE: plan, step, approval, selesai; melanjutkan run `RESUMABLE` |
 | GET | `/rules/active` | semua | parameter aturan versi aktif (baca saja, T-26) |
 | GET | `/approvals?status=PENDING` | penyetuju | antrean |
@@ -95,6 +97,16 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | POST | `/demo/judge-test/unauthorized-po` | demo | uji juri: kirim PO tanpa/dengan hash salah → harus ditolak |
 | GET | `/health` | publik | status + ping DB |
 | * | `/mock/supplier-portal/*`, `/mock/marketplace/*`, `/mock/payments/*` | internal | layanan tiruan |
+
+### Modul agent (T-32, T-33)
+
+`POST /agent-runs` menjawab begitu barisnya ada dan membiarkan loop jalan di latar belakang. Itu bukan optimasi: satu run makan menit, dan permintaan HTTP yang menunggunya akan putus di load balancer jauh sebelum agennya selesai — tanpa cara memberi tahu apa yang sudah terjadi. Yang mengikutinya adalah `GET /agent-runs/:id/stream`, dan `GET /agent-runs/:id` yang membacanya setelahnya.
+
+Stream memutar ulang event yang sudah lewat sebelum mengikuti yang baru, karena urutan nyatanya memang begitu: panel membuka stream sesaat *setelah* `POST` dijawab, jadi tanpa pemutaran ulang `plan.created` akan selalu terlewat justru pada satu-satunya situasi yang terjadi di praktik. Skema event ada di `packages/shared/src/agent/events.ts`; daftarnya di AI_AGENT.md §2.
+
+Dua hal yang tidak pernah keluar lewat API ini: `AgentStep.modelContent` (giliran Gemini mentah — ia ada untuk replay audit dan untuk melanjutkan percakapan, bukan untuk klien) dan kunci API, yang tidak pernah masuk log.
+
+**Belum ada autentikasi**, jadi run menyasar satu-satunya periode `ACTIVE` yang belum dikunci di data set, dan peminta­nya Pengawas Keuangan dapur itu (`AgentRunRepository.findActiveTarget()`). Dibuat sebagai kueri tersendiri supaya ketika `POST /agent-runs` dapat JWT, hanya metode itu yang berubah. Tidak ada guard yang menerima semua orang: guard yang mengizinkan siapa saja lebih buruk daripada guard yang belum ada, karena ia terbaca sebagai kontrol yang sudah berjalan.
 
 Kontrak final diturunkan ke OpenAPI (`@nestjs/swagger` atau `zod-openapi`) di `/api/docs` **[Usulan]**.
 

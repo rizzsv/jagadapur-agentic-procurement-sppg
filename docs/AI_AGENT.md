@@ -27,6 +27,44 @@ terima goal
 
 **Batas** [Asumsi, diuji]: ≤40 tool call/tugas, ≤5 menit/tugas, retry jaringan ≤2 dengan backoff, re-plan setelah penolakan ≤2.
 
+### Orkestrator (T-32, T-33)
+
+Loop di atas hidup di `apps/api/src/modules/agent/`:
+
+| Berkas | Isi |
+|---|---|
+| `domain/run-state.ts` | mesin status `AgentRun` (ARCHITECTURE.md §4): transisi sah, status terminal, `transition()` yang melempar |
+| `domain/limits.ts` | `findLimitBreach()` atas progres yang dikirim pemanggil — batas panggilan tool dan batas waktu, dari konfigurasi |
+| `domain/llm-port.ts` | `LlmPort`: satu giliran model, tanpa satu pun tipe SDK. `parts` sengaja `unknown[]` supaya giliran model tidak bisa disusun ulang |
+| `domain/observation.ts` | tiga bentuk observation: hasil tool, error terstruktur, penolakan (`TOOL_NOT_ALLOWED`, `TOOL_RETRY_EXHAUSTED`) |
+| `domain/run-summary.ts` | status alokasi dan verdict terakhir dibaca dari hasil tool, bukan dari ingatan model |
+| `application/orchestrator.ts` | loop PLAN → ACT/OBSERVE, deklarasi per fase, batas, ringkasan penutup, event |
+| `application/agent-run.service.ts` | memulai run di latar belakang, membaca run, menyalurkan stream |
+| `infrastructure/gemini-llm.adapter.ts` | `LlmPort` di atas `@google/genai`; suhu 0,2, `automaticFunctionCalling` dimatikan, tangga coba-ulang lalu model cadangan |
+| `infrastructure/scripted-llm.ts` | model bernaskah untuk test: tanpa jaringan, tanpa kunci, tanpa biaya |
+| `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis |
+| `infrastructure/agent-event.bus.ts` | satu `ReplaySubject` per run, supaya panel yang telat tetap melihat `plan.created` lebih dulu |
+| `prompts/system.ts` | prompt sistem v1 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
+
+**Rencana keluar sebelum tool pertama.** Rencana disimpan di `AgentRun.plan` dan dikirim sebagai `plan.created` sebelum satu pun tool dijalankan; rencana yang tidak bisa dibaca diminta ulang maksimal dua kali, lalu run `FAILED` dengan alasannya.
+
+**Fase.** Run mulai di `PLAN` dan pindah ke `SOURCE` setelah rencana sah. Hanya tool fase itu yang dideklarasikan; tool di luarnya yang tetap dipanggil dijawab observation `TOOL_NOT_ALLOWED` tanpa pernah mencapai handler.
+
+**Penutup run di checkpoint ini.** `request_approval` (T-38) belum ada, jadi run berakhir `COMPLETED` setelah model berhenti memanggil tool, dengan ringkasan yang memuat status alokasi dan verdict `check_compliance` terakhir. Kalau verdict-nya `NEEDS_EXCEPTION` atau `BLOCKED`, ringkasan menyebut bahwa belanja itu belum bisa dikirim dan gerbang persetujuannya menyusul di T-38.
+
+**Yang ditunda, dan ke mana.** `AuditEvent` berantai dan endpoint riwayat penuh: T-34 (titik pasangnya `recordStep`). Gerbang persetujuan: T-38. Outbox dan pengiriman PO: T-39. Mode `replay` dan `manual`: T-54 — keduanya ditolak dengan pesan yang menyebut tugasnya, bukan diam-diam jatuh ke `live`.
+
+**Event SSE** (skemanya di `packages/shared/src/agent/events.ts`, dipakai panel T-35):
+
+| Event | Kapan | Isi penting |
+|---|---|---|
+| `plan.created` | setelah rencana sah, sebelum tool pertama | `plan`, `promptVersion` |
+| `step.started` | sebelum satu tool dijalankan | `sequence`, `toolName`, `planStepId` |
+| `step.completed` | setelah tool menjawab atau ditolak | `ok`, `summary`, `errorCode`, `durationMs` |
+| `run.completed` | model berhenti memanggil tool | `status`, `phase`, `toolCallCount`, `summary` |
+| `run.failed` | model atau run gagal | `errorCode`, `errorMessage` |
+| `run.stopped` | batas tercapai | `reason`, `toolCallCount` |
+
 ## 3. Tools dan fase
 
 | # | Tool | Kelas | Gerbang | Fase |
@@ -150,6 +188,8 @@ Prompt disimpan di `apps/api/src/modules/agent/prompts/*.ts`, diberi versi (`PRO
 - Suhu ±0,2 **[Asumsi]**; seed tetap bila didukung.
 - Tangani `429`/`5xx`: backoff eksponensial, lalu model cadangan via env, lalu mode manual.
 
+Ketiganya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteruskan apa adanya ke `AgentStep` dan ke giliran berikutnya, suhu dipatok 0,2, dan tangga coba-ulangnya dua percobaan per model (backoff 500 ms lalu 1 s) sebelum pindah ke `GEMINI_FALLBACK_MODEL` dan baru kemudian menggagalkan run dengan alasan yang menyebut model mana yang menyerah. Panggilan ke SDK sengaja satu metode `send()` tersendiri supaya test bisa membuatnya gagal tanpa jaringan dan tanpa kunci.
+
 ## 7. Guardrail
 
 | Ancaman | Kontrol |
@@ -164,7 +204,7 @@ Prompt disimpan di `apps/api/src/modules/agent/prompts/*.ts`, diberi versi (`PRO
 
 - **Mode rekaman:** simpan respons model per langkah dari run sukses; tombol "Putar ulang run" memakai respons rekaman, tool tetap jalan sungguhan.
 - **Mode manual:** formulir + rule engine + approval tetap jalan tanpa LLM.
-- Diaktifkan lewat env `AGENT_MODE=live|replay|manual`.
+- Diaktifkan lewat env `AGENT_MODE=live|replay|manual`. Per T-32 baru `live` yang jalan; `replay` dan `manual` ditolak `AgentRuntime.assertModeSupported()` dengan pesan yang menyebut T-54. Penolakan bernama, bukan jatuh diam-diam ke `live`: itu akan memanggil API berbayar karena satu variabel lingkungan salah ketik.
 
 ## 9. Evaluasi agen (T-30, T-45, T-61)
 
