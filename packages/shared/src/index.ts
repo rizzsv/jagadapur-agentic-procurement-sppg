@@ -5,4 +5,5 @@ export * from './format.js';
 export * from './health.js';
 export * from './mock/index.js';
 export * from './money.js';
+export * from './rules/index.js';
 export * from './tools/index.js';

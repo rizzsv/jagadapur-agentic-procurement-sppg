@@ -113,6 +113,19 @@ export function multiplyRupiahByQuantity(unitPriceRupiah: bigint, quantityMilli:
   return divideRoundHalfUp(unitPriceRupiah * quantityMilli, QUANTITY_SCALE);
 }
 
+/**
+ * Rupiah per unit, rounded half away from zero: `amount / divisor`.
+ *
+ * Exported so R5 and R6 can report a cost per portion without a second
+ * rounding helper of their own. Their *decisions* never divide — they compare
+ * `cost` against `budget x portions`, which is exact — but the figure on the
+ * approval card has to be a whole rupiah, and it has to round the way every
+ * other rupiah in the system rounds.
+ */
+export function divideRupiahRoundHalfUp(amountRupiah: bigint, divisor: bigint): bigint {
+  return divideRoundHalfUp(amountRupiah, divisor);
+}
+
 /** Grams in one kilogram, for menu grammage that is stored in grams. */
 const GRAMS_PER_KILOGRAM = 1000n;
 
