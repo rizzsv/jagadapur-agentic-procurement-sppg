@@ -1,15 +1,15 @@
 /**
- * Seed skeleton.
+ * Seed entry point.
  *
- * The synthetic data set itself is T-23, not phase 1: 1 fictional SPPG, 3 demo
- * users, ~40 ingredients, 20 suppliers, a 10-day menu, and the five disruption
- * scenarios (DATA.md §4). This file exists so the entry point, the connection
- * handling and the deterministic-ordering rule are settled before that work
- * starts.
+ * The data set itself lives in `prisma/seed/` (T-23, T-46), one file per group,
+ * and is reachable from code as `seedAll(prisma)` so `/demo/reset` (T-56) can
+ * call the same thing the CLI does. This file owns only the connection and the
+ * append-only rule-parameter row.
  *
- * Two rules apply when it is filled in (DATA.md §5):
+ * Two rules hold throughout (DATA.md §5):
  *  - every value is synthetic; no real person, kitchen or beneficiary
- *  - the random seed is fixed, so a demo and a test can be repeated exactly
+ *  - nothing is random: the data is written out, so a demo and a test can be
+ *    repeated exactly
  */
 
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -22,6 +22,7 @@ import {
 } from '../src/modules/rules/domain/initial-rule-config.js';
 import { parseRuleParams } from '../src/modules/rules/domain/rule-params.js';
 import { PrismaClient } from '../src/generated/prisma/client.js';
+import { seedAll } from './seed/index.js';
 
 const databaseUrl = process.env.DIRECT_DATABASE_URL ?? process.env.DATABASE_URL;
 
@@ -68,10 +69,35 @@ async function seedRuleConfig(): Promise<void> {
 }
 
 async function seed(): Promise<void> {
-  // TODO(KAN-23): insert the synthetic data set described in DATA.md §4.
   await seedRuleConfig();
-  const sppgCount = await prisma.sppg.count();
-  process.stdout.write(`Seed skeleton ran. SPPG rows present: ${String(sppgCount)}\n`);
+  const summary = await seedAll(prisma);
+
+  // What a successful run must print, and what the README tells the operator to
+  // look for. Counts rather than ids: a count that moved on a second run is the
+  // symptom of a broken upsert, and that is the thing worth seeing.
+  const [menuDays, quotes, purchaseOrders] = await Promise.all([
+    prisma.menuPlan.count({ where: { periodId: summary.activePeriodId } }),
+    prisma.quote.count({ where: { periodId: summary.activePeriodId } }),
+    prisma.purchaseOrder.count(),
+  ]);
+  process.stdout.write(
+    [
+      'Seed T-23 selesai:',
+      `  SPPG            : ${String(await prisma.sppg.count())}`,
+      `  Pengguna        : ${String(await prisma.user.count())}`,
+      `  Bahan           : ${String(summary.ingredientCount)}`,
+      `  Harga acuan     : ${String(await prisma.referencePrice.count())}`,
+      `  Pemasok         : ${String(summary.supplierCount)} (lokal: ${String(
+        await prisma.supplier.count({ where: { isLocal: true } }),
+      )})`,
+      `  Periode         : ${String(await prisma.period.count())}`,
+      `  Hari menu aktif : ${String(menuDays)}`,
+      `  Stok awal       : ${String(await prisma.stockItem.count())}`,
+      `  Penawaran aktif : ${String(quotes)}`,
+      `  PO skenario     : ${String(purchaseOrders)}`,
+      '',
+    ].join('\n'),
+  );
 }
 
 try {
