@@ -18,7 +18,16 @@ export default {
   transform: {
     '^.+\\.ts$': ['ts-jest', { useESM: true, tsconfig: '<rootDir>/../tsconfig.spec.json' }],
   },
-  collectCoverageFrom: ['**/*.ts', '!**/*.spec.ts', '!main.ts', '!**/*.module.ts'],
+  collectCoverageFrom: [
+    '**/*.ts',
+    '!**/*.spec.ts',
+    // The integration lane and its fixtures have their own config; counting
+    // them here would measure coverage of test code.
+    '!**/*.int-spec.ts',
+    '!test/**',
+    '!main.ts',
+    '!**/*.module.ts',
+  ],
   coverageDirectory: '../coverage',
   // TESTING.md §1: domain logic carries the weight, so it carries the threshold.
   coverageThreshold: {

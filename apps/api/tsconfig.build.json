@@ -9,7 +9,9 @@
     "test",
     "prisma",
     "prisma.config.ts",
+    "src/test",
     "**/*.spec.ts",
+    "**/*.int-spec.ts",
     "**/*.e2e-spec.ts"
   ]
 }
