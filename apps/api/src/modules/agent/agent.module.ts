@@ -3,7 +3,8 @@ import { Module } from '@nestjs/common';
 import { RulesModule } from '../rules/rules.module.js';
 import { ToolsModule } from '../tools/tools.module.js';
 
-import { AgentRunService, AgentRunSupport } from './application/agent-run.service.js';
+import { AgentRunSupport } from './application/agent-run-support.js';
+import { AgentRunService } from './application/agent-run.service.js';
 import { Orchestrator } from './application/orchestrator.js';
 import { AgentEventBus } from './infrastructure/agent-event.bus.js';
 import { AgentRunRepository } from './infrastructure/agent-run.repository.js';

@@ -11,16 +11,14 @@ import {
 } from '@dapurjaga/shared';
 import type { Observable } from 'rxjs';
 
-import { RulesService } from '../../rules/rules.service.js';
-import { AgentEventBus } from '../infrastructure/agent-event.bus.js';
 import {
   AgentRunRepository,
   type AgentRunRow,
   type RunTargetRow,
 } from '../infrastructure/agent-run.repository.js';
-import { AgentRuntime } from '../infrastructure/agent-runtime.js';
 import { PROMPT_VERSION } from '../prompts/system.js';
 
+import { AgentRunSupport } from './agent-run-support.js';
 import { Orchestrator } from './orchestrator.js';
 
 /**
@@ -133,20 +131,6 @@ export class AgentRunService {
     }
     return target;
   }
-}
-
-/**
- * The three collaborators `AgentRunService` needs besides the repository and
- * the loop, bundled so the constructor stays at three parameters and the
- * grouping says something: these are all "where the run gets its context from".
- */
-@Injectable()
-export class AgentRunSupport {
-  public constructor(
-    public readonly rules: RulesService,
-    public readonly runtime: AgentRuntime,
-    public readonly events: AgentEventBus,
-  ) {}
 }
 
 function toDetail(row: AgentRunRow): unknown {
