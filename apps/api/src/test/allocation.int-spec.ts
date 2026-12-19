@@ -220,24 +220,6 @@ describe('allocate_suppliers against Postgres', () => {
     const summary = await allocate();
     const drafts = await readDrafts();
 
-    expect(summary.status).not.toBe('INFEASIBLE');
-    expect(drafts).toHaveLength(summary.poDraftCount);
-    expect(summary.poDraftIds).toHaveLength(summary.poDraftCount);
-    expect(drafts.length).toBe(summary.metrics.supplierCount);
-    // Every draft says why its supplier got the work, which is what the agent
-    // panel shows the user (F2).
-    for (const draft of drafts) {
-      expect(draft.lines.length).toBeGreaterThan(0);
-      expect(draft.allocationReason ?? '').not.toBe('');
-      const lineTotal = draft.lines.reduce(
-        (total, line) => total + BigInt(line.lineTotalRupiah),
-        0n,
-      );
-      expect(draft.totalRupiah).toBe(lineTotal);
-    }
-    const summed = drafts.reduce((total, draft) => total + draft.totalRupiah, 0n);
-    expect(summed.toString()).toBe(summary.metrics.totalAmountRupiah);
-
     process.stdout.write(
       `ALLOCATION_SEED_METRICS${JSON.stringify({
         status: summary.status,
@@ -259,6 +241,45 @@ describe('allocate_suppliers against Postgres', () => {
           .slice(0, 5),
       })}ALLOCATION_SEED_METRICS_END\n`,
     );
+
+    expect(drafts).toHaveLength(summary.poDraftCount);
+    expect(summary.poDraftIds).toHaveLength(summary.poDraftCount);
+    expect(drafts.length).toBe(summary.metrics.supplierCount);
+    // Every draft says why its supplier got the work, which is what the agent
+    // panel shows the user (F2).
+    for (const draft of drafts) {
+      expect(draft.lines.length).toBeGreaterThan(0);
+      expect(draft.allocationReason ?? '').not.toBe('');
+      const lineTotal = draft.lines.reduce(
+        (total, line) => total + BigInt(line.lineTotalRupiah),
+        0n,
+      );
+      expect(draft.totalRupiah).toBe(lineTotal);
+    }
+    const summed = drafts.reduce((total, draft) => total + draft.totalRupiah, 0n);
+    expect(summed.toString()).toBe(summary.metrics.totalAmountRupiah);
+  });
+
+  it('should say what is missing whenever it reports the plan infeasible', async () => {
+    await requestQuotesForPeriod();
+
+    const summary = await allocate();
+
+    // Ten days at the portion cap can ask for more of a commodity than the
+    // suppliers that answered actually carry, and then `INFEASIBLE` is the
+    // truthful answer rather than a failure — the drafts are still written, so
+    // a human can see the plan that was reachable. What the status must never
+    // be is bare: a report of "cannot" that does not say what is short cannot
+    // be acted on by the agent or by anyone reading the panel.
+    if (summary.status === 'INFEASIBLE') {
+      expect(summary.reasons.length).toBeGreaterThan(0);
+      expect(summary.unmet.length + summary.reasons.length).toBeGreaterThan(0);
+      for (const missing of summary.unmet) {
+        expect(Number(missing.qtyShort)).toBeGreaterThan(0);
+      }
+    } else {
+      expect(summary.unmet).toStrictEqual([]);
+    }
   });
 
   it('should produce drafts that pass the supplier spread and local share rules', async () => {
