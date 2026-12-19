@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { AgentMode } from '@dapurjaga/shared';
 
 import { ConfigService } from '../../../config/config.service.js';
@@ -21,7 +21,9 @@ export class AgentRuntime {
   public constructor(
     private readonly config: ConfigService,
     @Inject(LLM_PORT) public readonly llm: LlmPort,
-    public readonly clock: () => Date = () => new Date(),
+    // `@Optional()` for the same reason as in `AgentEventBus`: a default value
+    // does not keep the parameter out of the metadata Nest reads.
+    @Optional() public readonly clock: () => Date = () => new Date(),
   ) {}
 
   public get mode(): AgentMode {

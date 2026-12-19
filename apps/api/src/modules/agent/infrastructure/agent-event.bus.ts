@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ReplaySubject, type Observable } from 'rxjs';
 import { AgentEventSchema, isTerminalAgentEvent, type AgentEvent } from '@dapurjaga/shared';
 
@@ -29,7 +29,10 @@ const RETENTION_MS = 10 * 60 * 1_000;
 export class AgentEventBus {
   private readonly streams = new Map<string, ReplaySubject<AgentEvent>>();
 
-  public constructor(private readonly clearTimer: ClearTimer = defaultClearTimer) {}
+  // `@Optional()`: a constructor parameter with a default value is still in
+  // the decorator's `design:paramtypes`, so without this Nest tries to resolve
+  // a provider of type `Function` and refuses to build the module.
+  public constructor(@Optional() private readonly clearTimer: ClearTimer = defaultClearTimer) {}
 
   /**
    * Publishes one event, validating it first.

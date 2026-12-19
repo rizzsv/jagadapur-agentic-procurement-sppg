@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import {
   ApiError,
   GoogleGenAI,
@@ -61,8 +61,13 @@ export class GeminiLlmAdapter implements LlmPort {
 
   public constructor(
     private readonly config: ConfigService,
-    /** Injected so the retry test does not actually wait two seconds. */
-    private readonly sleep: Sleep = defaultSleep,
+    /**
+     * Injected so the retry test does not actually wait two seconds.
+     *
+     * `@Optional()`: a default value does not keep the parameter out of the
+     * decorator's metadata, and Nest would refuse to resolve a `Function`.
+     */
+    @Optional() private readonly sleep: Sleep = defaultSleep,
   ) {}
 
   public async generate(request: LlmTurnRequest): Promise<LlmTurnResult> {
