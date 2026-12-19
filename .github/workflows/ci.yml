@@ -1,5 +1,5 @@
 # Pull request gate (INFRA.md §4): install frozen -> lint -> typecheck -> test
-# -> prisma validate -> build api + web -> secret scan.
+# -> prisma validate -> migrate + seed -> build api + web -> secret scan.
 #
 # No secret and no cloud credential is needed here: nothing in this workflow
 # touches Neon, GCP or Vercel. Deployment lives in deploy.yml.
@@ -39,6 +39,22 @@ jobs:
           POSTGRES_DB: shadow
         ports:
           - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      # Target of `migrate deploy` and `db seed`. Separate from the shadow
+      # database above, which Prisma wipes while replaying migrations into it.
+      seed-postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: dapurjaga
+        ports:
+          - 5433:5432
         options: >-
           --health-cmd pg_isready
           --health-interval 5s
@@ -102,6 +118,21 @@ jobs:
             --exit-code
         env:
           SHADOW_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/shadow
+
+      # The drift check above proves the migrations describe the schema; this
+      # proves they actually apply, and that the seed runs. The seed runs twice
+      # on purpose: RuleConfig is append only (ADR-008), so a second run must
+      # leave version 1 alone. If it tried to write the row again, the unique
+      # index on `version` would fail the step — which is the assertion.
+      - name: Apply migrations and seed a throwaway Postgres
+        run: |
+          pnpm --filter @dapurjaga/api exec prisma migrate deploy
+          pnpm --filter @dapurjaga/api exec prisma db seed
+          pnpm --filter @dapurjaga/api exec prisma db seed | tee second-seed.log
+          grep -q 'RuleConfig versi 1 sudah ada' second-seed.log
+          rm second-seed.log
+        env:
+          DIRECT_DATABASE_URL: postgresql://postgres:postgres@localhost:5433/dapurjaga
 
       - name: Build
         run: pnpm build

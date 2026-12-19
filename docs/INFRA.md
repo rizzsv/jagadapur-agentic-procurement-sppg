@@ -44,7 +44,7 @@
 
 ## 4. CI/CD (GitHub Actions)
 
-**Setiap PR:** install (frozen) → lint → typecheck → unit test → `prisma validate` → build api + web → (opsional) secret scan.
+**Setiap PR:** install (frozen) → format:check → lint → typecheck → unit test → `prisma validate` → cek drift migrasi → `migrate deploy` + `db seed` (2x, bukti idempoten) ke Postgres sekali pakai → build api + web → secret scan.
 **Merge ke `main`:**
 1. Build image → push Artifact Registry.
 2. `prisma migrate deploy` (direct URL).
