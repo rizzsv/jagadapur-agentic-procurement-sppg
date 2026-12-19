@@ -1,0 +1,34 @@
+{
+  "name": "Varian Minyakita lewat nama listing (skenario seed)",
+  "rule": "R4",
+  "description": "Skenario gangguan 2 dari DATA.md §4. Kode bahannya MINYAK-GORENG, bahan yang sah dan tidak ditandai isProhibited; hanya nama listing dari pemasok yang membocorkan barang terlarang. Inilah sebabnya R4 mencocokkan nama listing, bukan kode bahan saja.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-uji-minyak",
+        "supplierId": "SUP-GROSIR-12",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-minyak-01",
+            "ingredientCode": "MINYAK-GORENG",
+            "unitPriceRupiah": "16000",
+            "quantity": "20.000",
+            "lineTotalRupiah": "320000",
+            "channel": "PORTAL_WAJIB",
+            "listingName": "MinyaKita 1L kemasan pemerintah",
+            "serviceDate": "2027-01-04"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R4",
+      "outcome": "REJECT",
+      "code": "FORBIDDEN_ITEM"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "Ayam kurang 8 kg, nota tetap penuh (skenario seed)",
+  "rule": "R7",
+  "description": "Skenario gangguan 3 dari DATA.md §4. Dipesan dan ditagih 100 kg pada Rp40.000, yang datang 92 kg: nilai terima Rp3.680.000 lawan nota Rp4.000.000, selisih 8,7% jauh di atas toleransi 2%. Pembayaran ditahan, dan G2 bisa melepaskannya dengan alasan tertulis.",
+  "input": {
+    "phase": "SETTLE",
+    "invoices": [
+      {
+        "invoiceId": "INV-SUP-PROTEIN-11-0007",
+        "poDraftId": "PO-2026-12-0007",
+        "supplierId": "SUP-PROTEIN-11",
+        "amountRupiah": "4000000",
+        "receivedValueRupiah": "3680000"
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R7",
+      "outcome": "HOLD",
+      "code": "INVOICE_ABOVE_RECEIPT"
+    }
+  ]
+}

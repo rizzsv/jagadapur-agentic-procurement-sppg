@@ -1,0 +1,36 @@
+{
+  "name": "Cabai dari SUP-MAHAL-04 di atas HAP (skenario seed)",
+  "rule": "R1",
+  "description": "Skenario gangguan 1 dari DATA.md §4, dengan angka persis dari seed T-23: HAP cabai merah keriting Zona 1 Rp55.000 dan harga pemasok Rp67.100 (HAP + 2.200 bp, cara mock memaksa harga SUP-MAHAL-04). Pemasoknya lokal: prioritas R3 tidak boleh terbaca sebagai izin membayar di atas plafon.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-uji-cabai",
+        "supplierId": "SUP-MAHAL-04",
+        "supplierIsLocal": true,
+        "lines": [
+          {
+            "lineId": "line-cabai-01",
+            "ingredientCode": "CABAI-MERAH-KERITING",
+            "unitPriceRupiah": "67100",
+            "quantity": "10.000",
+            "lineTotalRupiah": "671000",
+            "channel": "LANGSUNG",
+            "listingName": "Cabai merah keriting",
+            "referencePriceRupiah": "55000",
+            "referencePriceKind": "HAP",
+            "serviceDate": "2027-01-04"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R1",
+      "outcome": "BLOCK",
+      "code": "PRICE_ABOVE_HAP"
+    }
+  ]
+}
