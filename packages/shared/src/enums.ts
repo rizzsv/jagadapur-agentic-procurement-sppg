@@ -75,6 +75,13 @@ export type QuoteStatus = z.infer<typeof QuoteStatusSchema>;
 export const GoodsReceiptStatusSchema = z.enum(['COMPLETE', 'SHORT', 'DAMAGED', 'REJECTED']);
 export type GoodsReceiptStatus = z.infer<typeof GoodsReceiptStatusSchema>;
 
+/**
+ * Units a commodity is counted in. Quantities carry their unit explicitly
+ * (DATA.md §1): 70 of something is meaningless on its own.
+ */
+export const UnitSchema = z.enum(['KG', 'LITER', 'BUTIR', 'PCS']);
+export type Unit = z.infer<typeof UnitSchema>;
+
 /** Which reference ceiling a commodity is measured against (R1). */
 export const ReferencePriceKindSchema = z.enum(['HET', 'HAP']);
 export type ReferencePriceKind = z.infer<typeof ReferencePriceKindSchema>;
