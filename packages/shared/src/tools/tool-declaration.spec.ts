@@ -36,7 +36,7 @@ describe('buildFunctionDeclaration', () => {
     }
   });
 
-  it('should declare all seven read tools in the order of AI_AGENT.md §3', () => {
+  it('should declare all eight read tools in the order of AI_AGENT.md §3', () => {
     expect(buildFunctionDeclarations(READ_TOOL_SCHEMAS).map((entry) => entry.name)).toStrictEqual([
       'get_menu_plan',
       'compute_requirements',
@@ -45,6 +45,7 @@ describe('buildFunctionDeclaration', () => {
       'get_reference_price',
       'list_suppliers',
       'collect_quotes',
+      'check_compliance',
     ]);
   });
 
@@ -58,6 +59,7 @@ describe('buildFunctionDeclaration', () => {
       'list_suppliers',
       'request_quotes',
       'collect_quotes',
+      'check_compliance',
     ]);
   });
 
