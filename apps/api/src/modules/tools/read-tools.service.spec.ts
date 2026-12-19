@@ -6,6 +6,7 @@ import type { RulesService } from '../rules/rules.service.js';
 
 import type { ToolContext } from './domain/context.js';
 import type { RequirementIngredient, RequirementStock } from './domain/requirements.js';
+import { ComplianceService } from './compliance.service.js';
 import { ReadToolsService } from './read-tools.service.js';
 import type { SourcingDataService } from './sourcing-data.service.js';
 import type {
@@ -173,11 +174,34 @@ function fakeRules(price: ReferencePriceRow | RuleConfigError): RulesService {
 
 const NO_PRICE = new RuleConfigError('REFERENCE_PRICE_NOT_FOUND', 'tidak ada harga acuan');
 
+/**
+ * `check_compliance` has its own loader, with its own tests. Here it only has
+ * to be constructible, so the handler is registered and `runReadTool` can
+ * report an unknown tool against the full list.
+ */
+function fakeCompliance(): ComplianceService {
+  return {
+    check: () =>
+      Promise.resolve({
+        verdict: 'NOTHING_TO_CHECK',
+        counts: { PASS: 0, WARN: 0, HOLD: 0, BLOCK: 0, REJECT: 0 },
+        resultCount: 0,
+        findings: [],
+        truncated: false,
+      }),
+  } as unknown as ComplianceService;
+}
+
 function serviceWith(
   data: FakeData,
   price: ReferencePriceRow | RuleConfigError = NO_PRICE,
 ): ReadToolsService {
-  return new ReadToolsService(fakeRepository(data), fakeRules(price), fakeMarket(data));
+  return new ReadToolsService(
+    fakeRepository(data),
+    fakeRules(price),
+    fakeMarket(data),
+    fakeCompliance(),
+  );
 }
 
 /** Narrows a successful outcome's payload for assertions. */
@@ -232,10 +256,10 @@ describe('runReadTool', () => {
 });
 
 describe('registry', () => {
-  it('should declare seven read tools with their phases', () => {
+  it('should declare eight read tools with their phases', () => {
     const registry = serviceWith(emptyData()).getRegistry();
 
-    expect(registry).toHaveLength(7);
+    expect(registry).toHaveLength(8);
     for (const entry of registry) {
       expect(entry.toolClass).toBe('read');
       expect(entry.phases.length).toBeGreaterThan(0);
@@ -258,7 +282,10 @@ describe('registry', () => {
       'get_inventory',
     ]);
     expect(service.getDeclarations('EXECUTE')).toStrictEqual([]);
-    expect(service.getDeclarations()).toHaveLength(7);
+    expect(service.getDeclarations('SETTLE').map((entry) => entry.name)).toStrictEqual([
+      'check_compliance',
+    ]);
+    expect(service.getDeclarations()).toHaveLength(8);
   });
 
   it('should carry a description and an object parameters schema into each declaration', () => {

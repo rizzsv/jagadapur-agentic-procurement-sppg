@@ -14,23 +14,14 @@
  * Portions are a `bigint` too, so R5 can multiply a budget by them without a
  * cast.
  *
+ * `PurchaseChannel` is re-exported from shared rather than redefined: R9 reads
+ * the same channel `create_po_drafts` writes into `PurchaseOrder.lines`, and
+ * two definitions of three strings is two things to keep in step.
+ *
  * Pure module: no Nest, no Prisma, no clock.
  */
 
-import type { ApprovedException, ReferencePriceKind } from '@dapurjaga/shared';
-
-/**
- * How a PO line is bought (R9).
- *
- * `PORTAL_WAJIB` is the mandated supplier portal. The other two are the open
- * market and a direct order; for a commodity on R9's list neither is allowed.
- *
- * It is a field on the line rather than a column on `PurchaseOrder`: one order
- * can mix a portal commodity with an open-market one, and R9 is a per-line
- * rule. `PurchaseOrder.lines` is validated JSON (DATA.md §2), so adding it
- * needs no migration.
- */
-export type PurchaseChannel = 'PORTAL_WAJIB' | 'LOKAPASAR' | 'LANGSUNG';
+import type { ApprovedException, PurchaseChannel, ReferencePriceKind } from '@dapurjaga/shared';
 
 /** The portion groups R5 budgets separately (DATA.md §3). */
 export type PortionGroup = 'kelompokA' | 'kelompokB';
@@ -157,3 +148,5 @@ export interface ComplianceSettleInput {
  * fields happened to be filled.
  */
 export type ComplianceInput = ComplianceSourceInput | ComplianceSettleInput;
+
+export type { PurchaseChannel };
