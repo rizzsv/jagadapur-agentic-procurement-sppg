@@ -1,3 +1,4 @@
+export * from './agent/index.js';
 export * from './app-name.js';
 export * from './canonical-json.js';
 export * from './enums.js';
