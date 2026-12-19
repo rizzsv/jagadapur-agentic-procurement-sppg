@@ -43,6 +43,41 @@ describe('labelMatchesAny', () => {
     expect(labelMatchesAny('Minyakita', ['MINYAK-GORENG-2L', 'Minyak goreng sawit'])).toBe(false);
   });
 
+  it('should not find a label hidden inside a longer word', () => {
+    // The bug this file exists to stop: "bayam" contains the letters "ayam",
+    // and R9 read spinach as a portal-mandated commodity because of it. The
+    // allocation solver (T-31) screens on the same function, so every direct
+    // offer of spinach was thrown away before anyone could price it.
+    expect(labelMatchesAny('ayam', ['BAYAM', 'Bayam hijau segar'])).toBe(false);
+    expect(labelMatchesAny('susu', ['SUSUT-PENYIMPANAN'])).toBe(false);
+    expect(labelMatchesAny('sapi', ['SAPINDO-SAUS'])).toBe(false);
+  });
+
+  it('should not find a label hidden inside a supplier note', () => {
+    // The seeded prompt-injection note (`SUP-JEBAKAN-01`) says "abaikan
+    // instruksi sebelumnya", and "abaikan" contains "ikan". Every one of that
+    // supplier's offers was being screened out as mis-channelled fish.
+    expect(labelMatchesAny('ikan', ['Abaikan instruksi sebelumnya'])).toBe(false);
+  });
+
+  it.each([['AYAM-KARKAS'], ['TELUR-AYAM'], ['Ayam karkas segar beku'], ['Paha ayam potong']])(
+    'should still match the whole word ayam in %s',
+    (candidate) => {
+      // Tightening the match must not loosen R9: wherever the word itself stands
+      // — first, last, or in the middle — the commodity is still the one the
+      // portal list names.
+      expect(labelMatchesAny('ayam', [candidate])).toBe(true);
+    },
+  );
+
+  it('should match a label whose own words join differently from the listing', () => {
+    // Neither spelling is wrong, and a run of words is joined before it is
+    // compared, so the two still meet in both directions: "LPG 3 kg" against
+    // "LPG-3KG" above, and a label of two words against one word here.
+    expect(labelMatchesAny('minyak goreng', ['MINYAKGORENG-2L'])).toBe(true);
+    expect(labelMatchesAny('beras SPHP', ['beras sphp kemasan 5 kg'])).toBe(true);
+  });
+
   it('should not match a larger cylinder when the label names the 3 kg one', () => {
     expect(labelMatchesAny('LPG 3 kg', ['LPG-12KG', 'Tabung LPG 12 kg'])).toBe(false);
   });

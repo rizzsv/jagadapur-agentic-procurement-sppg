@@ -1,0 +1,35 @@
+{
+  "name": "Ayam tetap wajib lewat portal",
+  "rule": "R9",
+  "description": "Sisi lain dari kasus bayam: kata utuh 'ayam' tetap cocok, jadi memperketat pencocokan tidak melonggarkan R9. Ayam karkas yang dibeli langsung tetap BLOCK.",
+  "input": {
+    "phase": "SOURCE",
+    "poDrafts": [
+      {
+        "poDraftId": "po-1",
+        "supplierId": "sup-01",
+        "supplierIsLocal": false,
+        "lines": [
+          {
+            "lineId": "line-1",
+            "ingredientCode": "AYAM-KARKAS",
+            "unitPriceRupiah": "38000",
+            "channel": "LANGSUNG",
+            "listingName": "Ayam karkas segar"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R9",
+      "outcome": "BLOCK",
+      "code": "PORTAL_CHANNEL_REQUIRED",
+      "subject": {
+        "lineId": "line-1",
+        "ingredientCode": "AYAM-KARKAS"
+      }
+    }
+  ]
+}

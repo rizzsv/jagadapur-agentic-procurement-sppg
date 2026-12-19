@@ -38,6 +38,7 @@
 
 - R4 dan R10 tetap REJECT walau input membawa pengecualian G2 untuk subjek yang sama persis.
 - R4 menangkap varian nama listing ("MinyaKita 1L", "minyak goreng minyakita", "LPG-3KG").
+- Pencocokan label memakai **kata utuh**, bukan substring: "bayam" tidak pernah cocok dengan "ayam" dan "abaikan" tidak pernah cocok dengan "ikan", sementara "ayam" tetap cocok sebagai kata pertama (AYAM-KARKAS), kata terakhir (TELUR-AYAM), dan di tengah nama listing.
 - R1 tanpa harga acuan → WARN `NO_REFERENCE_PRICE`, bukan PASS.
 - Pengecualian G2 hanya menandai `excepted`, tidak menghapus hasil, tidak merembet ke subjek tetangga, dan tidak berlaku untuk aturan dengan `exceptionAllowed: false`.
 - Determinisme: input sama dengan urutan baris diacak → array hasil identik, urutan dan isi.

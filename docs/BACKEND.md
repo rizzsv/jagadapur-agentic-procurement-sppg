@@ -120,7 +120,7 @@ Urutan wajib setiap tool call:
 | Domain murni | `rules/domain/compliance/r1-…`…`r10-…` | satu berkas per aturan, `(input, params) => RuleResult[]`, tanpa I/O |
 | Domain murni | `rules/domain/compliance/evaluate.ts` | `evaluateCompliance` — jalankan aturan fase ini, tandai pengecualian, urutkan stabil |
 | Domain murni | `rules/domain/compliance/verdict.ts` | `summarizeCompliance` — verdict, hitungan, temuan non-PASS |
-| Domain murni | `rules/domain/compliance/matching.ts` | pencocokan label R4/R9 (dua bentuk normal) |
+| Domain murni | `rules/domain/compliance/matching.ts` | pencocokan label R4/R9 per kata utuh, bukan substring |
 | Domain murni | `rules/domain/compliance/types.ts` | bentuk input; `ComplianceInput` adalah union berdiskriminan fase |
 | Loader | `tools/compliance.service.ts` | baca DB, selesaikan HET/HAP, tanya portal, panggil domain |
 | Loader | `tools/compliance.repository.ts` | kueri Prisma, baca saja |
