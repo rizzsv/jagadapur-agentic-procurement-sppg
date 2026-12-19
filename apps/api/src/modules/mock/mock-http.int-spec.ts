@@ -159,7 +159,8 @@ describe('/mock/* routes', () => {
   });
 
   it('should acknowledge a replayed purchase order identically', async () => {
-    app = await startApp('true');
+    const started = await startApp('true');
+    app = started;
 
     const body = JSON.stringify({
       idempotencyKey: 'approval-http-1:send_purchase_orders',
@@ -168,7 +169,7 @@ describe('/mock/* routes', () => {
       lines: [{ ingredientCode: 'BERAS-PREMIUM', quantity: '250.000', unitPriceRupiah: '14500' }],
     });
     const post = (): Promise<{ status: number; body: unknown }> =>
-      call(app as INestApplication, '/api/v1/mock/supplier-portal/purchase-orders', {
+      call(started, '/api/v1/mock/supplier-portal/purchase-orders', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body,

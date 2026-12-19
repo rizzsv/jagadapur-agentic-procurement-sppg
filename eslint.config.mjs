@@ -190,7 +190,12 @@ export default tseslint.config(
 
   // Config files and scripts run outside the type-checked program.
   {
-    files: ['**/*.config.{ts,mts,mjs}', '**/scripts/**/*.{ts,mjs}', 'eslint.config.mjs'],
+    files: [
+      '**/*.config.{ts,mts,mjs}',
+      '**/jest.*.mjs',
+      '**/scripts/**/*.{ts,mjs}',
+      'eslint.config.mjs',
+    ],
     extends: [tseslint.configs.disableTypeChecked],
     rules: {
       'no-console': 'off',
