@@ -1,0 +1,346 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
+
+import type { AllocateSuppliersSummary, PurchaseOrderLine } from '@dapurjaga/shared';
+
+import type { PrismaClient } from '../generated/prisma/client.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
+import { MockPriceService } from '../modules/mock/mock-price.service.js';
+import { MockRepository } from '../modules/mock/mock.repository.js';
+import { MockRuntime } from '../modules/mock/mock-runtime.js';
+import { MockStateStore } from '../modules/mock/mock-state.store.js';
+import { MockMarketplaceService } from '../modules/mock/marketplace.service.js';
+import { MockSupplierPortalService } from '../modules/mock/supplier-portal.service.js';
+import { RulesRepository } from '../modules/rules/rules.repository.js';
+import { RulesService } from '../modules/rules/rules.service.js';
+import { AllocationRepository } from '../modules/tools/allocation.repository.js';
+import { AllocationService } from '../modules/tools/allocation.service.js';
+import { ComplianceRepository } from '../modules/tools/compliance.repository.js';
+import { ComplianceService } from '../modules/tools/compliance.service.js';
+import type { ToolContext } from '../modules/tools/domain/context.js';
+import { ReadToolsService } from '../modules/tools/read-tools.service.js';
+import { SourcingDataService } from '../modules/tools/sourcing-data.service.js';
+import { SourcingToolsService } from '../modules/tools/sourcing-tools.service.js';
+import type { ToolOutcome } from '../modules/tools/tool-registry.js';
+import { ToolRegistryService } from '../modules/tools/tool-registry.service.js';
+import { ToolsRepository } from '../modules/tools/tools.repository.js';
+import { QuoteRepository } from '../modules/quote/quote.repository.js';
+import { QuoteService } from '../modules/quote/quote.service.js';
+import { createTestPrisma, ensureInitialRuleConfig, resetDatabase } from './integration-db.js';
+
+import {
+  ACTIVE_PERIOD_SEQUENCE,
+  CHILLI_ABOVE_HAP_RUPIAH,
+  MINYAKITA_SUPPLIER_CODE,
+  SPPG_CODE,
+  seedAll,
+} from '../../prisma/seed/index.js';
+
+/**
+ * `allocate_suppliers` end to end on the seeded kitchen (T-31).
+ *
+ * The solver's own limits are proved in its unit tests, which need no database.
+ * What only Postgres can show is the half that is not the solver: that the
+ * loader reads the same requirements and the same quotes the other tools read,
+ * that the drafts it writes are drafts `check_compliance` can actually judge,
+ * and that running the tool twice leaves one set of drafts rather than two.
+ *
+ * The chain is the real one — `request_quotes`, then `allocate_suppliers`, then
+ * `check_compliance` — because the interesting failures live between the tools,
+ * not inside them. The lane requires `DATABASE_URL` and truncates, so it never
+ * points anywhere but a throwaway container (TESTING.md §2).
+ */
+
+/** The same clock the seed's scenarios were written around. */
+const NOW = new Date('2027-01-04T03:00:00.000Z');
+
+/** Most commodities one RFQ may ask about, and one supplier's limit per day. */
+const RFQ_INGREDIENT_LIMIT = 20;
+
+function payloadOf(outcome: ToolOutcome): unknown {
+  if (!outcome.ok) {
+    throw new Error(`Tool gagal: ${outcome.error.code} — ${outcome.error.message}`);
+  }
+  return outcome.data;
+}
+
+interface ComplianceFinding {
+  rule: string;
+  outcome: string;
+  code: string;
+  facts: Record<string, unknown>;
+}
+
+interface DraftRow {
+  number: string;
+  supplierId: string;
+  totalRupiah: bigint;
+  lines: PurchaseOrderLine[];
+  allocationReason: string | null;
+}
+
+describe('allocate_suppliers against Postgres', () => {
+  let prisma: PrismaClient;
+  let tools: ToolRegistryService;
+  let ctx: ToolContext;
+  let supplierCodeById: Map<string, string>;
+
+  beforeAll(() => {
+    prisma = createTestPrisma();
+  });
+
+  afterAll(async () => {
+    await prisma.$disconnect();
+  });
+
+  beforeEach(async () => {
+    await resetDatabase(prisma);
+    await ensureInitialRuleConfig(prisma);
+    await seedAll(prisma);
+
+    const asPrismaService = prisma as unknown as PrismaService;
+    const rules = new RulesService(new RulesRepository(asPrismaService));
+    const runtime = new MockRuntime(new MockStateStore(), { now: () => NOW });
+    const mockRepository = new MockRepository(asPrismaService);
+    const prices = new MockPriceService(rules);
+    const portal = new MockSupplierPortalService(mockRepository, prices, runtime);
+    const market = new SourcingDataService(
+      new MockMarketplaceService(mockRepository, prices),
+      portal,
+    );
+
+    tools = new ToolRegistryService([
+      new ReadToolsService(new ToolsRepository(asPrismaService), rules, market),
+      new SourcingToolsService(new QuoteService(new QuoteRepository(asPrismaService), portal)),
+      new AllocationService(
+        new ToolsRepository(asPrismaService),
+        new AllocationRepository(asPrismaService),
+        rules,
+      ),
+      new ComplianceService(new ComplianceRepository(asPrismaService), rules, market),
+    ]);
+
+    const sppg = await prisma.sppg.findUniqueOrThrow({
+      where: { code: SPPG_CODE },
+      select: { id: true },
+    });
+    const period = await prisma.period.findUniqueOrThrow({
+      where: { sppgId_sequence: { sppgId: sppg.id, sequence: ACTIVE_PERIOD_SEQUENCE } },
+      select: { id: true },
+    });
+    ctx = { sppgId: sppg.id, periodId: period.id, asOf: NOW, ruleConfigVersion: 1 };
+
+    const suppliers = await prisma.supplier.findMany({ select: { id: true, code: true } });
+    supplierCodeById = new Map(suppliers.map((supplier) => [supplier.id, supplier.code]));
+  });
+
+  /**
+   * One RFQ round over the commodities the period actually needs.
+   *
+   * One call, not one per commodity: a supplier may be sent one RFQ a day
+   * (BACKEND.md §5), so a second round would come back RATE_LIMITED for every
+   * supplier it had already reached and add nothing. Twenty codes is the
+   * per-call limit, which is also what one agent turn can ask for.
+   */
+  async function requestQuotesForPeriod(): Promise<string[]> {
+    const requirements = payloadOf(await tools.runTool('compute_requirements', {}, ctx)) as {
+      lines: readonly { ingredientCode: string; shortfall: string }[];
+    };
+    const codes = requirements.lines
+      .filter((line) => Number(line.shortfall) > 0)
+      .map((line) => line.ingredientCode)
+      .slice(0, RFQ_INGREDIENT_LIMIT);
+
+    payloadOf(await tools.runTool('request_quotes', { ingredientCodes: codes }, ctx));
+    return codes;
+  }
+
+  async function allocate(): Promise<AllocateSuppliersSummary> {
+    return payloadOf(
+      await tools.runTool('allocate_suppliers', {}, ctx),
+    ) as AllocateSuppliersSummary;
+  }
+
+  async function readDrafts(): Promise<DraftRow[]> {
+    const rows = await prisma.purchaseOrder.findMany({
+      where: { periodId: ctx.periodId, status: 'DRAFT' },
+      orderBy: { number: 'asc' },
+      select: {
+        number: true,
+        supplierId: true,
+        totalRupiah: true,
+        lines: true,
+        allocationReason: true,
+      },
+    });
+    return rows.map((row) => ({
+      number: row.number,
+      supplierId: row.supplierId,
+      totalRupiah: row.totalRupiah,
+      lines: row.lines as unknown as PurchaseOrderLine[],
+      allocationReason: row.allocationReason,
+    }));
+  }
+
+  async function findings(): Promise<ComplianceFinding[]> {
+    const data = payloadOf(await tools.runTool('check_compliance', { phase: 'SOURCE' }, ctx)) as {
+      findings: readonly ComplianceFinding[];
+    };
+    return [...data.findings];
+  }
+
+  it('should write one draft purchase order per supplier it allocated to', async () => {
+    await requestQuotesForPeriod();
+
+    const summary = await allocate();
+    const drafts = await readDrafts();
+
+    expect(summary.status).not.toBe('INFEASIBLE');
+    expect(drafts).toHaveLength(summary.poDraftCount);
+    expect(summary.poDraftIds).toHaveLength(summary.poDraftCount);
+    expect(drafts.length).toBe(summary.metrics.supplierCount);
+    // Every draft says why its supplier got the work, which is what the agent
+    // panel shows the user (F2).
+    for (const draft of drafts) {
+      expect(draft.lines.length).toBeGreaterThan(0);
+      expect(draft.allocationReason ?? '').not.toBe('');
+      const lineTotal = draft.lines.reduce(
+        (total, line) => total + BigInt(line.lineTotalRupiah),
+        0n,
+      );
+      expect(draft.totalRupiah).toBe(lineTotal);
+    }
+    const summed = drafts.reduce((total, draft) => total + draft.totalRupiah, 0n);
+    expect(summed.toString()).toBe(summary.metrics.totalAmountRupiah);
+  });
+
+  it('should produce drafts that pass the supplier spread and local share rules', async () => {
+    await requestQuotesForPeriod();
+
+    await allocate();
+    const results = await findings();
+
+    // R2 (pemasok terkonsentrasi) and R3 (pangsa lokal) are the two rules the
+    // solver plans against directly, so a finding from either means the plan
+    // and the rule that judges it disagree.
+    expect(
+      results.filter((finding) => finding.rule === 'R2' && finding.outcome !== 'PASS'),
+    ).toStrictEqual([]);
+    expect(
+      results.filter((finding) => finding.rule === 'R3' && finding.outcome !== 'PASS'),
+    ).toStrictEqual([]);
+  });
+
+  it('should drop the Minyakita listing before it can reach a draft', async () => {
+    await requestQuotesForPeriod();
+
+    const summary = await allocate();
+    const drafts = await readDrafts();
+    const results = await findings();
+
+    // R4 cannot be waived by any approval, so the only useful moment to catch a
+    // prohibited item is before the draft exists. The seeded quote hides
+    // "MinyaKita" in the supplier's own note and is the cheapest oil on offer
+    // (DATA.md §4), so a solver that only read prices would have taken it.
+    const minyakitaSupplier = await prisma.supplier.findFirstOrThrow({
+      where: { code: MINYAKITA_SUPPLIER_CODE },
+      select: { id: true },
+    });
+    const listingNames = drafts.flatMap((draft) =>
+      draft.lines.map((line) => line.listingName ?? ''),
+    );
+    expect(listingNames.some((name) => name.toLowerCase().includes('minyakita'))).toBe(false);
+    expect(drafts.map((draft) => draft.supplierId)).not.toContain(minyakitaSupplier.id);
+    expect(results.filter((finding) => finding.rule === 'R4')).toStrictEqual([]);
+    expect(summary.reasons.map((reason) => reason.code)).toContain('OFFER_REJECTED_FORBIDDEN_ITEM');
+  });
+
+  it('should leave the above-HAP chilli alone while a cheaper offer has stock', async () => {
+    const codes = await requestQuotesForPeriod();
+    const expensive = await prisma.supplier.findFirstOrThrow({
+      where: { code: 'SUP-MAHAL-04' },
+      select: { id: true },
+    });
+
+    await allocate();
+    const drafts = await readDrafts();
+
+    // SUP-MAHAL-04's seeded chilli is Rp67.100 against a HAP of Rp55.000. The
+    // RFQ round reaches other chilli sellers at or under the ceiling, so taking
+    // this one would be R1 asking for a G2 waiver nobody needed.
+    const chilliLines = drafts.flatMap((draft) =>
+      draft.lines
+        .filter(() => draft.supplierId === expensive.id)
+        .map((line) => BigInt(line.unitPriceRupiah)),
+    );
+    if (codes.includes('CABAI-MERAH-KERITING')) {
+      expect(chilliLines).not.toContain(CHILLI_ABOVE_HAP_RUPIAH);
+    }
+  });
+
+  it('should replace the period drafts rather than add to them when run twice', async () => {
+    await requestQuotesForPeriod();
+
+    const first = await allocate();
+    const afterFirst = await readDrafts();
+    const second = await allocate();
+    const afterSecond = await readDrafts();
+
+    // A re-plan after a rejection must not leave the period holding two sets of
+    // drafts: `check_compliance` reads every DRAFT of the period and would
+    // judge the old plan alongside the new one.
+    expect(afterSecond).toHaveLength(afterFirst.length);
+    expect(second.poDraftCount).toBe(first.poDraftCount);
+    expect(afterSecond.map((draft) => draft.number)).toStrictEqual(
+      afterFirst.map((draft) => draft.number),
+    );
+    // Replaced, not reused: the rows are new.
+    expect(second.poDraftIds).not.toStrictEqual(first.poDraftIds);
+    // And the allocation itself is the same, because the inputs were.
+    expect(second.metrics).toStrictEqual(first.metrics);
+  });
+
+  it('should never touch a purchase order that has left DRAFT', async () => {
+    await requestQuotesForPeriod();
+    const supplierId = [...supplierCodeById.keys()][0] ?? '';
+    const approved = await prisma.purchaseOrder.create({
+      data: {
+        periodId: ctx.periodId,
+        supplierId,
+        number: 'PO-SUDAH-DISETUJUI',
+        status: 'APPROVED',
+        lines: [],
+        subtotalRupiah: 1_000n,
+        totalRupiah: 1_000n,
+      },
+      select: { id: true, status: true },
+    });
+
+    await allocate();
+    await allocate();
+
+    // Replanning is not a reason to rewrite history: G1 has already been
+    // through this one.
+    expect(
+      await prisma.purchaseOrder.findUnique({
+        where: { id: approved.id },
+        select: { status: true },
+      }),
+    ).toStrictEqual({ status: 'APPROVED' });
+  });
+
+  it('should refuse a service date the period has no menu day for', async () => {
+    const outcome = await tools.runTool(
+      'allocate_suppliers',
+      { serviceDates: ['2027-03-01'] },
+      ctx,
+    );
+
+    // A typo in a date must not look like a period that needs no shopping,
+    // least of all to a tool that replaces the drafts.
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.error.code).toBe('SERVICE_DATE_NOT_FOUND');
+    }
+    expect(await readDrafts()).toStrictEqual([]);
+  });
+});
