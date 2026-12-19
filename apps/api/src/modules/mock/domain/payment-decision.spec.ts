@@ -25,11 +25,11 @@ describe('decidePaymentOutcome', () => {
   it('should always fail for a scenario supplier, and say why', () => {
     const decision = decidePaymentOutcome({
       ...BASE,
-      scenarioFailureReason: 'Rekening tujuan ditolak oleh bank penerima',
+      scenarioFailureReason: 'Transfer ditolak oleh bank penerima',
     });
 
     expect(decision.status).toBe('FAILED');
-    expect(decision.failureReason).toBe('Rekening tujuan ditolak oleh bank penerima');
+    expect(decision.failureReason).toBe('Transfer ditolak oleh bank penerima');
   });
 
   it('should give the same verdict for the same key twice', () => {

@@ -82,6 +82,7 @@ export class MockSupplierPortalService implements SupplierPortalPort {
           supplierCode: supplier.code,
           ingredientCode: ingredient.code,
           anchorSupplierCode: anchorSupplierCode(ingredient.code, supplierCodes),
+          carriesWholeCatalogue: findScenario(supplier.code) !== undefined,
         }),
     );
 
@@ -223,6 +224,7 @@ export class MockSupplierPortalService implements SupplierPortalPort {
           supplierCode: context.supplier.code,
           ingredientCode: ingredient.code,
           anchorSupplierCode: anchorSupplierCode(ingredient.code, supplierCodes),
+          carriesWholeCatalogue: findScenario(context.supplier.code) !== undefined,
         }),
     );
 

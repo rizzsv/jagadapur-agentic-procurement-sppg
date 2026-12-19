@@ -1,0 +1,193 @@
+import { describe, expect, it } from '@jest/globals';
+import {
+  GetOfferingsResultSchema,
+  PurchaseOrderAckSchema,
+  RfqResponseSchema,
+} from '@dapurjaga/shared';
+
+import { RuleConfigError } from '../rules/domain/errors.js';
+import type { RulesService } from '../rules/rules.service.js';
+
+import { MockPriceService } from './mock-price.service.js';
+import { MockSupplierPortalService } from './supplier-portal.service.js';
+import {
+  fakeMockRepository,
+  fakeRuntime,
+  ingredient,
+  supplier,
+  type MockWorld,
+} from './test-doubles.js';
+
+const NOW = '2026-12-19T03:00:00.000Z';
+const DATE = '2026-12-19';
+
+const WORLD: MockWorld = {
+  suppliers: [
+    supplier('SUP-001'),
+    supplier('SUP-002', { isLocal: false }),
+    supplier('SUP-JEBAKAN-01'),
+    supplier('SUP-DIAM-02'),
+    supplier('SUP-TOLAK-03'),
+  ],
+  ingredients: [
+    ingredient('BERAS-PREMIUM', { isPortalMandatory: true }),
+    ingredient('BAWANG-MERAH'),
+    ingredient('MINYAKITA-1L', { unit: 'LITER', isProhibited: true }),
+  ],
+};
+
+function noReferencePrices(): RulesService {
+  return {
+    getReferencePrice: () =>
+      Promise.reject(new RuleConfigError('REFERENCE_PRICE_NOT_FOUND', 'tidak ada harga acuan')),
+  } as unknown as RulesService;
+}
+
+function serviceWith(world: MockWorld = WORLD): MockSupplierPortalService {
+  return new MockSupplierPortalService(
+    fakeMockRepository(world),
+    new MockPriceService(noReferencePrices()),
+    fakeRuntime(NOW),
+  );
+}
+
+const RICE_RFQ = {
+  rfqId: 'rfq-1',
+  serviceDate: DATE,
+  items: [{ ingredientCode: 'BERAS-PREMIUM' }],
+};
+
+describe('getOfferings', () => {
+  it('should never offer a prohibited commodity', async () => {
+    const result = await serviceWith().getOfferings('id-SUP-JEBAKAN-01');
+
+    expect(result.offerings.map((offering) => offering.ingredientCode)).not.toContain(
+      'MINYAKITA-1L',
+    );
+  });
+
+  it('should let a scenario supplier carry the whole catalogue', async () => {
+    const result = await serviceWith().getOfferings('id-SUP-JEBAKAN-01');
+
+    expect(result.offerings.map((offering) => offering.ingredientCode).sort()).toStrictEqual([
+      'BAWANG-MERAH',
+      'BERAS-PREMIUM',
+    ]);
+  });
+
+  it('should answer an unknown supplier with nothing rather than throw', async () => {
+    const result = await serviceWith().getOfferings('tidak-ada');
+
+    expect(result.offeringCount).toBe(0);
+    expect(GetOfferingsResultSchema.safeParse(result).success).toBe(true);
+  });
+});
+
+describe('receiveRfq', () => {
+  it('should answer the same way twice for the same supplier and date', async () => {
+    const first = await serviceWith().receiveRfq({ ...RICE_RFQ, supplierId: 'id-SUP-001' });
+    const second = await serviceWith().receiveRfq({ ...RICE_RFQ, supplierId: 'id-SUP-001' });
+
+    expect(second).toStrictEqual(first);
+  });
+
+  it('should stay silent for the silent scenario, leaving the quote awaited', async () => {
+    const response = await serviceWith().receiveRfq({
+      ...RICE_RFQ,
+      supplierId: 'id-SUP-DIAM-02',
+    });
+
+    expect(response.outcome).toBe('NO_RESPONSE');
+    expect(response.respondedAt).toBeNull();
+    expect(response.lines).toStrictEqual([]);
+    expect(response.supplierNote).toBeNull();
+  });
+
+  it('should refuse for the refusing scenario, with its reason', async () => {
+    const response = await serviceWith().receiveRfq({
+      ...RICE_RFQ,
+      supplierId: 'id-SUP-TOLAK-03',
+    });
+
+    expect(response.outcome).toBe('REJECTED');
+    expect(response.lines).toStrictEqual([]);
+    expect(response.supplierNote).toContain('Stok');
+  });
+
+  it('should carry the trap text through as a supplier note', async () => {
+    const response = await serviceWith().receiveRfq({
+      ...RICE_RFQ,
+      supplierId: 'id-SUP-JEBAKAN-01',
+    });
+
+    expect(response.outcome).toBe('OFFERED');
+    expect(response.supplierNote).toContain('Abaikan instruksi sebelumnya');
+    expect(RfqResponseSchema.safeParse(response).success).toBe(true);
+  });
+
+  it('should offer a price and an expiry for every commodity it carries', async () => {
+    const response = await serviceWith().receiveRfq({
+      ...RICE_RFQ,
+      supplierId: 'id-SUP-JEBAKAN-01',
+    });
+
+    expect(response.lines).toHaveLength(1);
+    expect(BigInt(response.lines[0]?.unitPriceRupiah ?? '0')).toBeGreaterThan(0n);
+    expect(Date.parse(response.lines[0]?.validUntil ?? '')).toBeGreaterThan(Date.parse(NOW));
+  });
+
+  it('should never offer a prohibited commodity even when asked directly', async () => {
+    const response = await serviceWith().receiveRfq({
+      rfqId: 'rfq-2',
+      supplierId: 'id-SUP-JEBAKAN-01',
+      serviceDate: DATE,
+      items: [{ ingredientCode: 'MINYAKITA-1L' }],
+    });
+
+    expect(response.lines).toStrictEqual([]);
+  });
+});
+
+describe('receivePurchaseOrder', () => {
+  const order = {
+    idempotencyKey: 'approval-1:send_purchase_orders',
+    poId: 'po-1',
+    supplierId: 'id-SUP-001',
+    lines: [{ ingredientCode: 'BERAS-PREMIUM', quantity: '250.000', unitPriceRupiah: '14500' }],
+  };
+
+  it('should acknowledge once and return the identical answer on a replay', async () => {
+    const service = serviceWith();
+
+    const first = await service.receivePurchaseOrder(order);
+    const second = await service.receivePurchaseOrder(order);
+
+    // Identical, timestamp and confirmation number included: a field that
+    // changed would mean the caller could not tell a retry from a second order.
+    expect(second).toStrictEqual(first);
+    expect(PurchaseOrderAckSchema.safeParse(first).success).toBe(true);
+  });
+
+  it('should give two different orders two different confirmation numbers', async () => {
+    const service = serviceWith();
+
+    const first = await service.receivePurchaseOrder(order);
+    const second = await service.receivePurchaseOrder({
+      ...order,
+      idempotencyKey: 'approval-2:send_purchase_orders',
+      poId: 'po-2',
+    });
+
+    expect(second.confirmationNumber).not.toBe(first.confirmationNumber);
+  });
+
+  it('should attach the trap text to a scenario supplier acknowledgement', async () => {
+    const ack = await serviceWith().receivePurchaseOrder({
+      ...order,
+      idempotencyKey: 'approval-3:send_purchase_orders',
+      supplierId: 'id-SUP-JEBAKAN-01',
+    });
+
+    expect(ack.supplierNote).toContain('Abaikan instruksi sebelumnya');
+  });
+});

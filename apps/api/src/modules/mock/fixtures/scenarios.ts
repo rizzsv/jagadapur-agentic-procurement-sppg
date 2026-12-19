@@ -78,7 +78,7 @@ export const MOCK_SUPPLIER_SCENARIOS: readonly MockSupplierScenario[] = [
     rfqBehaviour: 'OFFER',
     supplierNote: null,
     priceBiasBasisPoints: null,
-    paymentFailureReason: 'Rekening tujuan ditolak oleh bank penerima',
+    paymentFailureReason: 'Transfer ditolak oleh bank penerima',
   },
 ];
 

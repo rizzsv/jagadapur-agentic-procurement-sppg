@@ -13,6 +13,7 @@ import {
 import { deriveQuantityMilli } from './domain/pricing.js';
 import { anchorSupplierCode, sellsIngredient } from './domain/offerings.js';
 import type { MarketplacePort } from './domain/ports.js';
+import { findScenario } from './fixtures/scenarios.js';
 import { MockPriceService } from './mock-price.service.js';
 import { MockRepository, type MockIngredientRow, type MockSupplierRow } from './mock.repository.js';
 
@@ -85,6 +86,7 @@ export class MockMarketplaceService implements MarketplacePort {
         supplierCode: supplier.code,
         ingredientCode,
         anchorSupplierCode: anchor,
+        carriesWholeCatalogue: findScenario(supplier.code) !== undefined,
       }),
     );
   }

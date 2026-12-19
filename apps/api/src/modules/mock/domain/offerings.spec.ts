@@ -35,6 +35,7 @@ describe('sellsIngredient', () => {
         supplierCode: anchor ?? '',
         ingredientCode: 'CABAI-MERAH',
         anchorSupplierCode: anchor,
+        carriesWholeCatalogue: false,
       }),
     ).toBe(true);
   });
@@ -45,7 +46,12 @@ describe('sellsIngredient', () => {
     for (const ingredientCode of codes) {
       const anchor = anchorSupplierCode(ingredientCode, SUPPLIERS);
       const carriers = SUPPLIERS.filter((supplierCode) =>
-        sellsIngredient({ supplierCode, ingredientCode, anchorSupplierCode: anchor }),
+        sellsIngredient({
+          supplierCode,
+          ingredientCode,
+          anchorSupplierCode: anchor,
+          carriesWholeCatalogue: false,
+        }),
       );
 
       expect(carriers.length).toBeGreaterThan(0);
@@ -57,8 +63,20 @@ describe('sellsIngredient', () => {
       supplierCode: 'SUP-003',
       ingredientCode: 'BERAS-PREMIUM',
       anchorSupplierCode: 'SUP-009',
+      carriesWholeCatalogue: false,
     };
 
     expect(sellsIngredient(question)).toBe(sellsIngredient(question));
+  });
+
+  it('should let a scenario supplier carry anything', () => {
+    expect(
+      sellsIngredient({
+        supplierCode: 'SUP-JEBAKAN-01',
+        ingredientCode: 'BAHAN-YANG-TIDAK-DIBAWA',
+        anchorSupplierCode: 'SUP-009',
+        carriesWholeCatalogue: true,
+      }),
+    ).toBe(true);
   });
 });

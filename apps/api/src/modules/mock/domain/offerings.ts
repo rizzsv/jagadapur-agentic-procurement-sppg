@@ -5,10 +5,11 @@
  * seed puts in `Supplier` and `Ingredient` instead of needing a table of their
  * own. Each supplier carries roughly 40% of the catalogue.
  *
- * One commodity is pinned to one supplier on purpose. Without that anchor a
- * commodity can, by chance, be carried by nobody — unlikely with twenty
+ * Two exceptions. One commodity is pinned to one supplier, because without that
+ * anchor a commodity can by chance be carried by nobody — unlikely with twenty
  * suppliers, certain with two in a test — and "no supplier sells rice" is a
- * confusing way for a demo to fail.
+ * confusing way for a demo to fail. And a scenario supplier carries everything,
+ * so the demo it exists for always has something to point at.
  *
  * Pure module (ARCHITECTURE.md §3).
  */
@@ -38,11 +39,18 @@ export interface OfferingQuestion {
   ingredientCode: string;
   /** The result of `anchorSupplierCode` for this commodity. */
   anchorSupplierCode: string | null;
+  /**
+   * True for a scenario supplier (DATA.md §4). They carry the whole catalogue
+   * so a demo can be pointed at any commodity: a trap-text supplier that
+   * happens not to stock the commodity the demo asks about is a scenario that
+   * silently does not happen.
+   */
+  carriesWholeCatalogue: boolean;
 }
 
 /** Whether this supplier carries this commodity. */
 export function sellsIngredient(question: OfferingQuestion): boolean {
-  if (question.supplierCode === question.anchorSupplierCode) {
+  if (question.carriesWholeCatalogue || question.supplierCode === question.anchorSupplierCode) {
     return true;
   }
   return (
