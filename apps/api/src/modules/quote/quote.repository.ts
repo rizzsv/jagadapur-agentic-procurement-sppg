@@ -1,5 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import { PrismaClientKnownRequestError } from '@prisma/client-runtime-utils';
 import { serializeQuantity, type Unit } from '@dapurjaga/shared';
 
 import { PrismaService } from '../../prisma/prisma.service.js';
@@ -220,6 +219,21 @@ export class QuoteRepository {
   }
 }
 
+/**
+ * Whether Postgres refused the write because the row was already claimed.
+ *
+ * Checked by shape rather than with `instanceof`. The generated client bundles
+ * its own copy of Prisma's runtime, so the error it throws is not an instance
+ * of the `PrismaClientKnownRequestError` imported from the published package:
+ * the check compiled, passed every test with a fake, and then matched nothing
+ * against a real database — which is the whole limit silently not working.
+ * The error code is the contract Prisma documents, so that is what is read.
+ */
 function isUniqueViolation(error: unknown): boolean {
-  return error instanceof PrismaClientKnownRequestError && error.code === UNIQUE_VIOLATION;
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === UNIQUE_VIOLATION
+  );
 }
