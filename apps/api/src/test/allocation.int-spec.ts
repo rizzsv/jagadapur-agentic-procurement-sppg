@@ -220,6 +220,10 @@ describe('allocate_suppliers against Postgres', () => {
     const summary = await allocate();
     const drafts = await readDrafts();
 
+    // Printed on purpose, into the CI log. What the solver actually does on the
+    // seed is the figure a reviewer and a demo both ask for first, and a line in
+    // the integration log is the cheapest honest place to keep it: it comes from
+    // the run that proved it, not from a number somebody typed into a PR.
     process.stdout.write(
       `ALLOCATION_SEED_METRICS${JSON.stringify({
         status: summary.status,
