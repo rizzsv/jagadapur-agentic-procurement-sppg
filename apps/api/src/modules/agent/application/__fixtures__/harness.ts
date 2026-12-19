@@ -1,0 +1,247 @@
+import { jest } from '@jest/globals';
+import type { AgentEvent, ToolName } from '@dapurjaga/shared';
+
+import { ToolError } from '../../../tools/domain/errors.js';
+import { toolFailure, type ToolOutcome } from '../../../tools/tool-registry.js';
+import { ToolRegistryService } from '../../../tools/tool-registry.service.js';
+import type { ToolContext } from '../../../tools/domain/context.js';
+import type { LlmContent, LlmFunctionCall, LlmTurnResult } from '../../domain/llm-port.js';
+import { AgentRunRepository } from '../../infrastructure/agent-run.repository.js';
+import { AgentRuntime } from '../../infrastructure/agent-runtime.js';
+import { ScriptedLlm, type ScriptedTurn } from '../../infrastructure/scripted-llm.js';
+import { Orchestrator, type RunInput } from '../orchestrator.js';
+
+/**
+ * The orchestrator under test, with everything around it faked.
+ *
+ * The database is a recorder, the clock is a counter, and the model answers
+ * from a script. What is left is the loop itself, which is the only part these
+ * tests are about.
+ */
+
+export const RUN_ID = 'run-test-1';
+
+export const CTX: ToolContext = {
+  sppgId: 'sppg-1',
+  periodId: 'period-1',
+  asOf: new Date('2027-01-03T03:00:00.000Z'),
+  ruleConfigVersion: 1,
+};
+
+/** A model turn that calls one tool and says nothing. */
+export function callTurn(name: ToolName, args: unknown = {}): ScriptedTurn {
+  const call: LlmFunctionCall = { name, args, planStepId: null };
+  return {
+    kind: 'result',
+    result: {
+      // A real Gemini part carries a thought signature next to the call. Kept
+      // here so the "sent back verbatim" test has something to lose.
+      content: {
+        role: 'model',
+        parts: [{ functionCall: { name, args }, thoughtSignature: `sig-${name}` }],
+      },
+      text: null,
+      functionCalls: [call],
+      model: 'gemini-3.8-flash',
+      usage: null,
+    },
+  };
+}
+
+/** A model turn that is plain text: a plan, or the closing summary. */
+export function textTurn(text: string, model = 'gemini-3.8-flash'): ScriptedTurn {
+  return {
+    kind: 'result',
+    result: {
+      content: { role: 'model', parts: [{ text }, { thoughtSignature: 'sig-text' }] },
+      text,
+      functionCalls: [],
+      model,
+      usage: null,
+    },
+  };
+}
+
+export const VALID_PLAN = JSON.stringify({
+  steps: [
+    { id: 's1', tujuan: 'Lihat menu hari itu', tool: 'get_menu_plan' },
+    { id: 's2', tujuan: 'Periksa aturan atas draf', tool: 'check_compliance' },
+  ],
+});
+
+/** Every step the fake repository was asked to write. */
+export interface RecordedStep {
+  sequence: number;
+  type: string;
+  toolName: string | null;
+  result: unknown;
+  modelContent: unknown;
+  isError: boolean;
+  errorCode: string | null;
+}
+
+export interface Harness {
+  orchestrator: Orchestrator;
+  llm: ScriptedLlm;
+  events: AgentEvent[];
+  steps: RecordedStep[];
+  toolCalls: { name: string; args: unknown }[];
+  finished: {
+    status: string;
+    stoppedReason: string | null;
+    errorCode: string | null;
+    errorMessage: string | null;
+  } | null;
+  savedPlan: unknown;
+  input: RunInput;
+  /** Milliseconds the fake clock advances per reading. */
+  tickMs: number;
+}
+
+export interface HarnessOptions {
+  turns: readonly ScriptedTurn[];
+  /** Answers per tool name; a missing tool behaves as unknown. */
+  tools?: Partial<Record<ToolName, () => ToolOutcome>>;
+  /** Tools declared in each phase. Defaults to the two the plan uses. */
+  declared?: readonly ToolName[];
+  limits?: { maxToolCalls: number; maxRunMs: number };
+  tickMs?: number;
+  /** Raised instead of running, for the unsupported-mode test. */
+  modeError?: Error;
+}
+
+/**
+ * Builds the harness.
+ *
+ * The clock advances a fixed amount on every reading rather than following real
+ * time, so a test about the five-minute limit finishes immediately and a test
+ * about anything else is not affected by how slow the machine is.
+ */
+export function buildHarness(options: HarnessOptions): Harness {
+  const events: AgentEvent[] = [];
+  const steps: RecordedStep[] = [];
+  const toolCalls: { name: string; args: unknown }[] = [];
+  const declared = options.declared ?? (['get_menu_plan', 'check_compliance'] as const);
+
+  const harness: Harness = {
+    orchestrator: undefined as unknown as Orchestrator,
+    llm: new ScriptedLlm(options.turns),
+    events,
+    steps,
+    toolCalls,
+    finished: null,
+    savedPlan: null,
+    tickMs: options.tickMs ?? 0,
+    input: {
+      runId: RUN_ID,
+      goal: 'Siapkan belanja untuk 4 Januari 2027.',
+      serviceDates: ['2027-01-04'],
+      sppgName: 'SPPG Melati',
+      ctx: CTX,
+    },
+  };
+
+  let now = CTX.asOf.getTime();
+  const clock = (): Date => {
+    const current = new Date(now);
+    now += harness.tickMs;
+    return current;
+  };
+
+  const runs = {
+    savePlan: jest.fn(async (_runId: string, plan: unknown) => {
+      harness.savedPlan = plan;
+      return Promise.resolve();
+    }),
+    setStatus: jest.fn(async () => Promise.resolve()),
+    setModel: jest.fn(async () => Promise.resolve()),
+    finishRun: jest.fn(async (input: Record<string, unknown>) => {
+      harness.finished = {
+        status: String(input.status),
+        stoppedReason: (input.stoppedReason as string | null) ?? null,
+        errorCode: (input.errorCode as string | null) ?? null,
+        errorMessage: (input.errorMessage as string | null) ?? null,
+      };
+      return Promise.resolve();
+    }),
+    recordStep: jest.fn(async (input: Record<string, unknown>) => {
+      steps.push({
+        sequence: Number(input.sequence),
+        type: String(input.type),
+        toolName: (input.toolName as string | null) ?? null,
+        result: input.result,
+        modelContent: input.modelContent,
+        isError: Boolean(input.isError),
+        errorCode: (input.errorCode as string | null) ?? null,
+      });
+      return Promise.resolve();
+    }),
+  } as unknown as AgentRunRepository;
+
+  const registry = {
+    getDeclarations: () =>
+      declared.map((name) => ({
+        name,
+        description: `tool ${name}`,
+        parameters: { type: 'object', properties: {} },
+      })),
+    runTool: async (name: string, rawArgs: unknown): Promise<ToolOutcome> => {
+      toolCalls.push({ name, args: rawArgs });
+      const answer = options.tools?.[name as ToolName];
+      if (answer === undefined) {
+        return Promise.resolve(
+          toolFailure(name, new ToolError('TOOL_NOT_FOUND', `Tool ${name} tidak ada.`)),
+        );
+      }
+      return Promise.resolve(answer());
+    },
+  } as unknown as ToolRegistryService;
+
+  const runtime = {
+    llm: harness.llm,
+    clock,
+    mode: 'live',
+    model: 'gemini-3.8-flash',
+    limits: options.limits ?? { maxToolCalls: 40, maxRunMs: 300_000 },
+    assertModeSupported: () => {
+      if (options.modeError !== undefined) {
+        throw options.modeError;
+      }
+    },
+  } as unknown as AgentRuntime;
+
+  harness.orchestrator = new Orchestrator(runs, registry, runtime);
+  return harness;
+}
+
+/** A tool answer that succeeded, with whatever summary the test needs. */
+export function ok(data: unknown): () => ToolOutcome {
+  return () => ({ ok: true, tool: 'get_menu_plan', data });
+}
+
+/** A tool answer that refused its arguments, as the registry would. */
+export function invalidArgs(message = 'serviceDate wajib diisi.'): () => ToolOutcome {
+  return () => toolFailure('get_menu_plan', new ToolError('INVALID_ARGUMENTS', message));
+}
+
+/** The model turns the harness collected, for the verbatim-history tests. */
+export function historyOf(harness: Harness, turnIndex: number): readonly LlmContent[] {
+  return harness.llm.requests[turnIndex]?.contents ?? [];
+}
+
+export function resultOf(turn: ScriptedTurn): LlmTurnResult {
+  if (turn.kind !== 'result') {
+    throw new Error('Giliran ini bukan hasil.');
+  }
+  return turn.result;
+}
+
+export function eventNames(harness: Harness): string[] {
+  return harness.events.map((event) => event.event);
+}
+
+export function emitTo(harness: Harness): (event: AgentEvent) => void {
+  return (event) => {
+    harness.events.push(event);
+  };
+}

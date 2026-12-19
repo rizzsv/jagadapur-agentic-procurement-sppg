@@ -4,6 +4,8 @@ import {
   GoogleGenAI,
   type Content,
   type FunctionCall,
+  type GenerateContentParameters,
+  type GenerateContentResponse,
   type GenerateContentResponseUsageMetadata,
 } from '@google/genai';
 import { ToolNameSchema, type ToolFunctionDeclaration } from '@dapurjaga/shared';
@@ -111,8 +113,20 @@ export class GeminiLlmAdapter implements LlmPort {
     );
   }
 
+  /**
+   * The one call to the SDK, on its own so a test can replace it.
+   *
+   * `protected` rather than a fourth constructor parameter: the retry ladder
+   * and the fallback are the parts of this class worth testing, and they are
+   * only reachable by making the network fail on demand. A subclass in the
+   * spec overrides this; nothing in production does.
+   */
+  protected async send(params: GenerateContentParameters): Promise<GenerateContentResponse> {
+    return this.ensureClient().models.generateContent(params);
+  }
+
   private async callOnce(model: string, request: LlmTurnRequest): Promise<LlmTurnResult> {
-    const response = await this.ensureClient().models.generateContent({
+    const response = await this.send({
       model,
       contents: request.contents as unknown as Content[],
       config: {

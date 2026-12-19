@@ -31,7 +31,10 @@ export class ScriptedLlm implements LlmPort {
   }
 
   public generate(request: LlmTurnRequest): Promise<LlmTurnResult> {
-    this.requests.push(request);
+    // The history is copied, not referenced: the orchestrator keeps appending
+    // to the same array, so a stored reference would show every assertion the
+    // *final* conversation rather than the one this turn was sent.
+    this.requests.push({ ...request, contents: [...request.contents] });
     const turn = this.turns[this.index];
     this.index += 1;
 
