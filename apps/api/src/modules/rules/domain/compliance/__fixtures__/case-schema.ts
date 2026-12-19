@@ -15,7 +15,7 @@
  * The format is forgiving where a default is unambiguous and strict everywhere
  * else: `strictObject` throughout, so a misspelled key is an error instead of a
  * field that quietly does nothing. The conveniences are documented in
- * `TESTING.md` §5.
+ * `TESTING.md` §3.
  *
  * Pure module: schemas and conversion only.
  */

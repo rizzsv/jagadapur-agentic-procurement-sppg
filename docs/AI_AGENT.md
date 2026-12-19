@@ -71,12 +71,32 @@ Handler dan registry ada di `apps/api/src/modules/tools/`:
 | `sourcing-tools.service.ts` | `request_quotes` — menulis Quote dan mengirim RFQ, jadi terpisah dari yang di atas |
 | `tool-registry.service.ts` | registry tunggal: `getRegistry()`, `getDeclarations(phase?)`, `runTool(name, rawArgs, ctx)` |
 | `sourcing-data.service.ts` | dua pertanyaan yang tool baca ajukan ke mock: harga lokapasar termurah, dan apakah pemasok menjual bahan ini |
+| `compliance.service.ts` | `check_compliance` — loader + registry-nya sendiri (T-29) |
+| `compliance.repository.ts` | kueri Prisma untuk `check_compliance` (baca saja) |
 | `tools.repository.ts` | kueri Prisma untuk tool baca (baca saja) |
 | `domain/` | fungsi murni: `requirements.ts`, `quotes.ts`, `result.ts`, skema `menu-item.ts` |
 
 `runTool` tidak pernah melempar untuk kesalahan model: tool tak dikenal (`TOOL_NOT_FOUND`) dan argumen gagal Zod (`INVALID_ARGUMENTS`) dikembalikan sebagai hasil terstruktur, supaya orkestrator bisa mengumpankannya balik sebagai observation (§7). Cek fase dan gerbang **belum** di sini — itu T-32 dan T-38 — tetapi `phases` dan `toolClass` sudah tersedia di registry untuk keduanya.
 
 **`request_quotes`** (T-28) berkelas `external_nonbinding`: ia keluar dari proses tetapi tidak mengikat siapa pun, jadi tidak membuka gerbang. Yang menahan agen yang berputar adalah batas laju, ditegakkan indeks unik di database (BACKEND.md §6c). Argumennya `ingredientCodes` (maks 20) dan `supplierIds` opsional; hasilnya ringkasan — dihubungi, `RATE_LIMITED`, menjawab, menolak, belum menjawab, plus id RFQ — **tanpa harga sama sekali**. Harga dibaca lewat `collect_quotes`, supaya tidak ada dua tempat membaca angka yang sama dan dua kesempatan membaca yang basi.
+
+**`check_compliance`** (T-29) berkelas `read`: ia menilai aturan atas data yang ia baca dan tidak menulis apa pun, jadi tidak membuka gerbang. Aturan R1–R10 ada sebagai domain murni di `apps/api/src/modules/rules/domain/compliance/` (satu berkas per aturan, `(input, params) => RuleResult[]`, tanpa I/O dan tanpa jam); `ComplianceService` yang membaca database, menyelesaikan HET/HAP per tanggal layanan, dan menanyakan pemasok lokal ke portal. Parameter aturan diambil dari `ctx.ruleConfigVersion`, **bukan** versi terbaru.
+
+Argumennya `phase` (`SOURCE` atau `SETTLE`) plus `poDraftIds`/`invoiceIds` opsional. Hasilnya ringkas: `verdict`, hitungan per outcome, dan daftar temuan non-PASS maksimal 50 dengan `truncated`.
+
+### Arti verdict untuk agen
+
+| Verdict | Artinya | Langkah berikutnya |
+|---|---|---|
+| `NOTHING_TO_CHECK` | Tidak ada subjek yang bisa dinilai — biasanya belum ada draf PO | **Bukan** lolos. Buat draf dulu (`create_po_drafts`), baru periksa lagi |
+| `PASS` | Semua aturan lolos | Lanjut ke `request_approval` G1 |
+| `PASS_WITH_WARNINGS` | Hanya peringatan (R3, R6), atau temuan yang pengecualian G2-nya sudah ada | Lanjut ke G1; peringatan tetap dibawa ke kartu |
+| `NEEDS_EXCEPTION` | Semua yang masih gagal **bisa** lewat G2 (R1, R5, R7) | Baru di sini `request_approval` G2 boleh dipanggil, dengan alasan tertulis |
+| `BLOCKED` | Ada temuan yang **tidak bisa** dikecualikan (R2, R4, R9, R10, R8 overspend) | **Jangan minta approval.** Alokasi ulang (R2), ganti kanal (R9), atau ganti bahan (R4). Lalu periksa lagi |
+
+`BLOCKED` mengalahkan `NEEDS_EXCEPTION`: satu temuan yang tidak bisa dikecualikan membuat seluruh pemeriksaan `BLOCKED`, supaya agen tidak pernah mengirim kartu approval untuk keputusan yang tetap tidak bisa dijalankan.
+
+Pengecualian G2 **menandai, bukan menghapus**: hasil yang dicakup approval tetap muncul dengan `excepted: true`, supaya kartu dan jejak audit bisa menunjukkan apa yang dikecualikan (NFR-5). Untuk R4 dan R10 pengecualian diabaikan sepenuhnya.
 
 **`search_catalog` sekarang memuat harga lokapasar.** Setiap baris membawa `cheapestMarketplacePriceRupiah` (string rupiah) pada tanggal run, plus `priceDate`. Nilainya `null`, bukan hilang, bila tidak ada yang menjualnya: bahan yang dilarang R4 tidak berharga karena tidak boleh dijual, dan field yang hilang akan terbaca sebagai "belum dicari". Harga itu indikatif untuk menyaring kandidat; batas kepatuhan tetap dibaca lewat `get_reference_price`.
 
