@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import {
   MoneyError,
   addRupiah,
+  basisPointsOfQuantity,
   basisPointsOfRupiah,
+  convertGramsToKilograms,
   exceedsShareCap,
   isWithinRupiahTolerance,
   multiplyRupiahByQuantity,
@@ -12,6 +14,7 @@ import {
   serializeQuantity,
   serializeRupiah,
   shareInBasisPoints,
+  subtractQuantityFloorZero,
   subtractRupiah,
   sumRupiah,
 } from './money.js';
@@ -241,5 +244,51 @@ describe('isWithinRupiahTolerance', () => {
   it('should treat the difference symmetrically', () => {
     expect(isWithinRupiahTolerance(1_000_000n, 981_000n, 200n)).toBe(true);
     expect(isWithinRupiahTolerance(1_000_000n, 979_000n, 200n)).toBe(false);
+  });
+});
+
+describe('basisPointsOfQuantity', () => {
+  it('should return the shrinkage share of a quantity', () => {
+    // 250 bp of 75.000 kg = 1.875 kg
+    expect(basisPointsOfQuantity(75_000n, 250n)).toBe(1875n);
+  });
+
+  it('should round half up rather than truncate a gram away', () => {
+    // 1 bp of 5.000 kg = 0.0005 kg, which rounds to one gram.
+    expect(basisPointsOfQuantity(5000n, 1n)).toBe(1n);
+  });
+
+  it('should return nothing when there is no shrinkage', () => {
+    expect(basisPointsOfQuantity(75_000n, 0n)).toBe(0n);
+  });
+});
+
+describe('convertGramsToKilograms', () => {
+  it('should convert grams to kilograms in thousandths', () => {
+    // 75 g x 3000 portions = 225000 g = 225.000 kg
+    expect(convertGramsToKilograms(225_000_000n)).toBe(225_000n);
+  });
+
+  it('should round half up so a half gram is not lost', () => {
+    expect(convertGramsToKilograms(500n)).toBe(1n);
+    expect(convertGramsToKilograms(499n)).toBe(0n);
+  });
+
+  it('should keep full precision past Number.MAX_SAFE_INTEGER', () => {
+    expect(convertGramsToKilograms(9_007_199_254_740_993_000n)).toBe(9_007_199_254_740_993n);
+  });
+});
+
+describe('subtractQuantityFloorZero', () => {
+  it('should subtract stock from a requirement', () => {
+    expect(subtractQuantityFloorZero(225_000n, 25_000n)).toBe(200_000n);
+  });
+
+  it('should return zero when stock already covers the requirement', () => {
+    expect(subtractQuantityFloorZero(25_000n, 225_000n)).toBe(0n);
+  });
+
+  it('should return zero rather than a negative order', () => {
+    expect(subtractQuantityFloorZero(0n, 1n)).toBe(0n);
   });
 });

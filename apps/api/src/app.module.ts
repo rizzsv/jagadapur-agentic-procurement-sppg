@@ -6,6 +6,7 @@ import { ConfigModule } from './config/config.module.js';
 import type { Env } from './config/env.schema.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { RulesModule } from './modules/rules/rules.module.js';
+import { ToolsModule } from './modules/tools/tools.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
 
 /**
@@ -27,6 +28,7 @@ export class AppModule {
         PrismaModule,
         HealthModule,
         RulesModule,
+        ToolsModule,
       ],
     };
   }

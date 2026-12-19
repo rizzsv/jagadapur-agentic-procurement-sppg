@@ -18,6 +18,7 @@ apps/api/src/
     approval/              # hash, maker-checker, expiry, decision
     agent/                 # orchestrator, prompts, run/step repo, SSE
     tools/                 # 17 tool handler + registry + executor
+                           #   (T-27: 7 tool baca, domain/ murni, repository baca saja)
     rules/                 # R1–R10 (domain murni) + RuleConfig berversi (ADR-008)
     allocation/            # solver pemasok (domain murni)
     report/                # draft_period_report, G5
@@ -97,8 +98,8 @@ Kontrak final diturunkan ke OpenAPI (`@nestjs/swagger` atau `zod-openapi`) di `/
 
 Urutan wajib setiap tool call:
 
-1. Tool ada di registry **dan** diizinkan di fase run saat ini → kalau tidak: `TOOL_NOT_ALLOWED`.
-2. Argumen lolos Zod → kalau tidak: kembalikan error terstruktur ke LLM (bukan crash).
+1. Tool ada di registry **dan** diizinkan di fase run saat ini → kalau tidak: `TOOL_NOT_ALLOWED`. Registry ada di `modules/tools/read-tool-registry.ts`; tool yang tidak ada di registry sama sekali → `TOOL_NOT_FOUND` (T-27).
+2. Argumen lolos Zod → kalau tidak: kembalikan error terstruktur ke LLM (bukan crash). Untuk tool baca ini sudah berjalan: `defineReadTool()` memvalidasi sebelum handler dipanggil, jadi tidak ada pemanggil yang bisa melewatinya.
 3. Tool kelas **eksternal** (`send_purchase_orders`, `propose_return`, `schedule_payment`):
    - `approvalId` ada, status `APPROVED`, belum `CONSUMED`, belum kedaluwarsa.
    - `sha256(canonicalJson(payload saat ini)) === approval.payloadHash`.
