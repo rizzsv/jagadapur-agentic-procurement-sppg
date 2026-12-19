@@ -210,12 +210,14 @@ describe('GeminiLlmAdapter', () => {
   });
 
   it('mematikan function calling otomatis dan memakai suhu rendah', async () => {
-    let captured: GenerateContentParameters | null = null;
+    // An array rather than a nullable variable: TypeScript narrows a variable
+    // only assigned inside a method to `never` at the assertion below.
+    const captured: GenerateContentParameters[] = [];
     class Capturing extends FakeGemini {
       protected override async send(
         params: GenerateContentParameters,
       ): Promise<GenerateContentResponse> {
-        captured = params;
+        captured.push(params);
         return super.send(params);
       }
     }
@@ -225,9 +227,9 @@ describe('GeminiLlmAdapter', () => {
 
     // The SDK running a tool for us would route around the registry, the one
     // place arguments are validated and the phase is checked.
-    expect(captured?.config?.automaticFunctionCalling?.disable).toBe(true);
-    expect(captured?.config?.temperature).toBe(0.2);
-    expect(captured?.config?.systemInstruction).toBe(REQUEST.systemInstruction);
+    expect(captured[0]?.config?.automaticFunctionCalling?.disable).toBe(true);
+    expect(captured[0]?.config?.temperature).toBe(0.2);
+    expect(captured[0]?.config?.systemInstruction).toBe(REQUEST.systemInstruction);
   });
 
   it('melaporkan error LlmError, bukan error SDK', async () => {

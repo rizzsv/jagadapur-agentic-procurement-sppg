@@ -132,8 +132,8 @@ describe('AgentEventBus', () => {
     const other = firstValueFrom(bus.stream('run-2').pipe(toArray()));
 
     bus.emit(planCreated(RUN));
-    bus.emit({ ...planCreated('run-2'), promptVersion: 'v1' });
-    bus.emit({ ...runCompleted(), runId: 'run-2' } as AgentEvent);
+    bus.emit(planCreated('run-2'));
+    bus.emit({ ...runCompleted(), runId: 'run-2' });
 
     const events = await other;
     expect(events.every((event) => event.runId === 'run-2')).toBe(true);
@@ -143,8 +143,7 @@ describe('AgentEventBus', () => {
     const bus = buildBus();
     // Validated on the way out because the only consumer is somebody else's
     // code: a field renamed here should fail a test here, not a panel in a demo.
-    expect(() =>
-      bus.emit({ event: 'step.completed', runId: RUN, at: 'bukan waktu' } as unknown as AgentEvent),
+    expect(() => { bus.emit({ event: 'step.completed', runId: RUN, at: 'bukan waktu' } as unknown as AgentEvent); },
     ).toThrow();
   });
 });

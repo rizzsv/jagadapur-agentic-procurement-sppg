@@ -3,11 +3,11 @@ import type { AgentEvent, ToolName } from '@dapurjaga/shared';
 
 import { ToolError } from '../../../tools/domain/errors.js';
 import { toolFailure, type ToolOutcome } from '../../../tools/tool-registry.js';
-import { ToolRegistryService } from '../../../tools/tool-registry.service.js';
+import type { ToolRegistryService } from '../../../tools/tool-registry.service.js';
 import type { ToolContext } from '../../../tools/domain/context.js';
 import type { LlmContent, LlmFunctionCall, LlmTurnResult } from '../../domain/llm-port.js';
-import { AgentRunRepository } from '../../infrastructure/agent-run.repository.js';
-import { AgentRuntime } from '../../infrastructure/agent-runtime.js';
+import type { AgentRunRepository } from '../../infrastructure/agent-run.repository.js';
+import type { AgentRuntime } from '../../infrastructure/agent-runtime.js';
 import { ScriptedLlm, type ScriptedTurn } from '../../infrastructure/scripted-llm.js';
 import { Orchestrator, type RunInput } from '../orchestrator.js';
 

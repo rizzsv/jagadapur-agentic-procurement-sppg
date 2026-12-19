@@ -27,13 +27,13 @@ interface InvalidPlanCase {
   why: string;
 }
 
-function loadFixture<T>(file: string): { cases: T[] } {
+function loadFixture(file: string): { cases: unknown[] } {
   const url = new URL(`./__fixtures__/${file}`, import.meta.url);
-  return JSON.parse(readFileSync(url, 'utf8')) as { cases: T[] };
+  return JSON.parse(readFileSync(url, 'utf8')) as { cases: unknown[] };
 }
 
-const valid = loadFixture<GoalPlanCase>('goal-plans.json');
-const invalid = loadFixture<InvalidPlanCase>('invalid-plans.json');
+const valid = loadFixture('goal-plans.json') as { cases: GoalPlanCase[] };
+const invalid = loadFixture('invalid-plans.json') as { cases: InvalidPlanCase[] };
 
 describe('contoh rencana', () => {
   it('punya lima pasangan goal → rencana', () => {
@@ -161,7 +161,7 @@ describe('prompt sistem v1', () => {
   });
 
   it('memuat bentuk rencana yang sama dengan yang diterima skema', () => {
-    const shape = prompt.match(/\{"steps":\[[^\n]*\]\}/u)?.[0];
+    const shape = /\{"steps":\[[^\n]*\]\}/u.exec(prompt)?.[0];
     expect(shape).toBeDefined();
     expect(parseAgentPlan(shape ?? '').ok).toBe(true);
   });

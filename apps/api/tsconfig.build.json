@@ -9,6 +9,7 @@
     "test",
     "prisma",
     "prisma.config.ts",
+    "scripts",
     "src/test",
     "**/*.spec.ts",
     "**/*.int-spec.ts",
