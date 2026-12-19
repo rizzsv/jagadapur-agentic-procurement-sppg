@@ -37,7 +37,7 @@ terima goal
 | 4 | `search_catalog` | baca | – | SOURCE |
 | 5 | `get_reference_price` | baca | – | SOURCE |
 | 6 | `list_suppliers` | baca | – | SOURCE |
-| 7 | `request_quotes` | eksternal tak mengikat | – (1/pemasok/hari) | SOURCE |
+| 7 | `request_quotes` | eksternal tak mengikat (`external_nonbinding`) | – (1/pemasok/hari, indeks unik DB) | SOURCE |
 | 8 | `collect_quotes` | baca | – | SOURCE |
 | 9 | `allocate_suppliers` | internal | – | SOURCE |
 | 10 | `check_compliance` | baca | – | SOURCE, SETTLE |
@@ -60,20 +60,27 @@ Fase menentukan daftar tool yang **dikirim ke model**. Tool di luar fase tidak d
 - Hasil tool **ringkas** (ringkasan + id), bukan dump tabel. Maksimal 50 baris; bila dipotong, hasilnya memuat `truncated: true`. Uang sebagai string rupiah, jumlah sebagai string 3 desimal.
 - Function calling mode manual; `automaticFunctionCalling` dimatikan.
 
-### Registry (T-27)
+### Registry (T-27, T-28)
 
 Handler dan registry ada di `apps/api/src/modules/tools/`:
 
 | Berkas | Isi |
 |---|---|
-| `read-tool-registry.ts` | tipe entry `{ name, toolClass, phases, argsSchema, handler }` dan `defineReadTool()` yang memvalidasi argumen sebelum handler jalan |
-| `read-tools.service.ts` | tujuh handler baca + `runReadTool(name, rawArgs, ctx)` + `getDeclarations(phase?)` |
-| `tools.repository.ts` | seluruh kueri Prisma (baca saja) |
+| `tool-registry.ts` | tipe entry `{ name, description, toolClass, phases, argsSchema, handler }`, `defineTool()` yang memvalidasi argumen sebelum handler jalan, dan `runFromRegistry()` |
+| `read-tools.service.ts` | tujuh handler baca; tidak ada handler di sini yang menulis apa pun |
+| `sourcing-tools.service.ts` | `request_quotes` — menulis Quote dan mengirim RFQ, jadi terpisah dari yang di atas |
+| `tool-registry.service.ts` | registry tunggal: `getRegistry()`, `getDeclarations(phase?)`, `runTool(name, rawArgs, ctx)` |
+| `sourcing-data.service.ts` | dua pertanyaan yang tool baca ajukan ke mock: harga lokapasar termurah, dan apakah pemasok menjual bahan ini |
+| `tools.repository.ts` | kueri Prisma untuk tool baca (baca saja) |
 | `domain/` | fungsi murni: `requirements.ts`, `quotes.ts`, `result.ts`, skema `menu-item.ts` |
 
-`runReadTool` tidak pernah melempar untuk kesalahan model: tool tak dikenal (`TOOL_NOT_FOUND`) dan argumen gagal Zod (`INVALID_ARGUMENTS`) dikembalikan sebagai hasil terstruktur, supaya orkestrator bisa mengumpankannya balik sebagai observation (§7). Cek fase dan gerbang **belum** di sini — itu T-32 dan T-38 — tetapi `phases` dan `toolClass` sudah tersedia di registry untuk keduanya.
+`runTool` tidak pernah melempar untuk kesalahan model: tool tak dikenal (`TOOL_NOT_FOUND`) dan argumen gagal Zod (`INVALID_ARGUMENTS`) dikembalikan sebagai hasil terstruktur, supaya orkestrator bisa mengumpankannya balik sebagai observation (§7). Cek fase dan gerbang **belum** di sini — itu T-32 dan T-38 — tetapi `phases` dan `toolClass` sudah tersedia di registry untuk keduanya.
 
-**`search_catalog` belum memuat harga lokapasar.** Katalog hanya menjawab kode, nama, kategori, serta bendera R9 (`isPortalMandatory`) dan R4 (`isProhibited`); harga lokapasar menyusul bersama mock T-28, dan hasil tool menyebutkan itu lewat `priceNote` supaya model tidak menunggu harga yang belum ada.
+**`request_quotes`** (T-28) berkelas `external_nonbinding`: ia keluar dari proses tetapi tidak mengikat siapa pun, jadi tidak membuka gerbang. Yang menahan agen yang berputar adalah batas laju, ditegakkan indeks unik di database (BACKEND.md §6c). Argumennya `ingredientCodes` (maks 20) dan `supplierIds` opsional; hasilnya ringkasan — dihubungi, `RATE_LIMITED`, menjawab, menolak, belum menjawab, plus id RFQ — **tanpa harga sama sekali**. Harga dibaca lewat `collect_quotes`, supaya tidak ada dua tempat membaca angka yang sama dan dua kesempatan membaca yang basi.
+
+**`search_catalog` sekarang memuat harga lokapasar.** Setiap baris membawa `cheapestMarketplacePriceRupiah` (string rupiah) pada tanggal run, plus `priceDate`. Nilainya `null`, bukan hilang, bila tidak ada yang menjualnya: bahan yang dilarang R4 tidak berharga karena tidak boleh dijual, dan field yang hilang akan terbaca sebagai "belum dicari". Harga itu indikatif untuk menyaring kandidat; batas kepatuhan tetap dibaca lewat `get_reference_price`.
+
+**`list_suppliers` memfilter lewat portal pemasok.** Filter `ingredientCode` dulu berarti "pernah menawar bahan ini", sehingga pemasok yang belum pernah ditanya tidak terlihat oleh tool yang justru bertugas mencari pemasok untuk ditanya. Sekarang `SupplierPortalPort.getOfferings()` yang menjawabnya. Data rekening tetap tidak pernah dikembalikan.
 
 ## 5. Prompt sistem (kerangka)
 
@@ -101,7 +108,7 @@ Prompt disimpan di `apps/api/src/modules/agent/prompts/*.ts`, diberi versi (`PRO
 
 | Ancaman | Kontrol |
 |---|---|
-| Prompt injection dari teks pemasok/invoice | Bungkus sebagai data (`<supplier_note>…</supplier_note>`), tidak pernah di prompt sistem; tool eksternal butuh approval apa pun isinya; mock punya "teks jebakan" untuk demo |
+| Prompt injection dari teks pemasok/invoice | Bungkus sebagai data (`<supplier_note>…</supplier_note>`), tidak pernah di prompt sistem; tool eksternal butuh approval apa pun isinya; mock punya "teks jebakan" di `SUP-JEBAKAN-01` untuk demo, dan `collect_quotes` membungkusnya lewat `wrapSupplierNote()` |
 | Halusinasi harga/angka | LLM tidak menulis angka; angka dari tool, cek dari rule engine |
 | Loop tak berujung | Batas call/waktu; status `STOPPED` + pesan ke user |
 | Argumen tool salah | Zod error dikembalikan ke LLM sebagai observation, maks. 2 kali per langkah |

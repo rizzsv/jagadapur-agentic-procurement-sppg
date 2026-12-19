@@ -19,12 +19,14 @@ apps/api/src/
     agent/                 # orchestrator, prompts, run/step repo, SSE
     tools/                 # 17 tool handler + registry + executor
                            #   (T-27: 7 tool baca, domain/ murni, repository baca saja)
+                           #   (T-28: request_quotes + ToolRegistryService)
+    quote/                 # RFQ, Quote, recordQuoteResponse (T-28)
     rules/                 # R1–R10 (domain murni) + RuleConfig berversi (ADR-008)
     allocation/            # solver pemasok (domain murni)
     report/                # draft_period_report, G5
     outbox/                # OutboxMessage, dispatcher, retry
     audit/                 # AuditEvent append-only
-    mock/                  # /mock/* pemasok, lokapasar, pembayaran
+    mock/                  # /mock/* pemasok, lokapasar, pembayaran (T-28)
     demo/                  # reset, uji juri
     health/
   prisma/                  # PrismaService (adapter-pg)
@@ -108,7 +110,9 @@ Urutan wajib setiap tool call:
 5. Tandai approval `CONSUMED`, tulis `AgentStep` + `AuditEvent`.
 6. Kembalikan hasil ringkas (bukan dump DB) ke orkestrator.
 
-`request_quotes` (eksternal tidak mengikat) tanpa gerbang, tapi dibatasi 1 RFQ per pemasok per hari.
+`request_quotes` (eksternal tidak mengikat) tanpa gerbang, tapi dibatasi 1 RFQ per pemasok per hari — lihat §10.
+
+Registry tunggal yang dibaca orkestrator dan executor adalah `ToolRegistryService` (`modules/tools/tool-registry.service.ts`). Ia menggabungkan dua registry: `ReadToolsService` (tujuh tool baca, tidak ada handler yang menulis) dan `SourcingToolsService` (`request_quotes`, yang menulis Quote dan mengirim RFQ). Pemisahan itu bukan kenyamanan: janji `ReadToolsService` adalah bahwa tidak ada handler di dalamnya yang menulis apa pun, dan menitipkan handler yang menulis ke sana akan membatalkan janji itu diam-diam. `defineTool()` menerima satu objek opsi (`tool`, `toolClass`, `phases`, `handler`) dan `runFromRegistry()` yang mencari tool berdasarkan nama ada di `tool-registry.ts`. Kelas tool yang sudah ada: `read` dan `external_nonbinding`; `internal` dan `external` menyusul di T-38.
 
 ## 6. Approval
 
@@ -117,6 +121,52 @@ Urutan wajib setiap tool call:
 - Maker-checker: `createdBy` (run milik Rina) ≠ penyetuju. G4: 2 penyetuju berbeda (KEPALA_SPPG + MITRA).
 - G4: bandingkan `supplier.bankAccountHash` dengan hash saat tagihan pertama/terakhir dibayar; beda → tolak `BANK_ACCOUNT_CHANGED`, buat AuditEvent, butuh verifikasi di luar sistem.
 - Keputusan dari client wajib menyertakan `payloadHash` yang dilihat user; beda → 422.
+
+## 6b. Layanan tiruan (T-28)
+
+Lokapasar, portal pemasok, dan pembayaran dituangkan sebagai **port** di `modules/mock/domain/ports.ts`, dengan implementasi tiruan di modul yang sama dan controller HTTP tipis di atasnya.
+
+| Port | Method | Isi |
+|---|---|---|
+| `MarketplacePort` | `searchListings({ ingredientCode, date })` | listing per pemasok: sku, nama, satuan, harga satuan (string rupiah), stok tersedia (string 3 desimal), `channel`, kode dan nama pemasok, `isLocal`. Termurah dulu |
+| `SupplierPortalPort` | `getOfferings(supplierId)` | bahan yang dijual pemasok itu, plus harga indikatif |
+| | `receiveRfq({ rfqId, supplierId, serviceDate, items })` | `OFFERED` / `REJECTED` / `NO_RESPONSE`, `supplierNote` opsional, baris penawaran dengan `validUntil` |
+| | `receivePurchaseOrder({ idempotencyKey, poId, supplierId, lines })` | ACK dengan nomor konfirmasi. Key sama → objek yang **persis sama**, termasuk `acknowledgedAt` |
+| `PaymentPort` | `createPayment({ idempotencyKey, invoiceId, supplierId, amountRupiah })` | `SUCCESS` atau `FAILED` + `failureReason`. Idempoten per key |
+
+**Tool dan executor memanggil port ini in-process**, tidak lewat HTTP ke dirinya sendiri: satu lompatan jaringan, satu mode gagal, dan satu putaran serialisasi tanpa imbalan apa pun.
+
+**Route hanya ada bila `DEMO_MODE=true`.** `AppModule` tidak meng-import `MockHttpModule` kalau flag mati, jadi route-nya 404 polos — bukan guard yang menjawab 403 dan justru memastikan route itu ada. Port-nya tetap terdaftar di kedua keadaan, karena tool memanggilnya in-process.
+
+```
+GET  /api/v1/mock/marketplace/listings?ingredientCode=BERAS-PREMIUM&date=2026-12-19
+GET  /api/v1/mock/supplier-portal/suppliers/:supplierId/offerings
+POST /api/v1/mock/supplier-portal/rfq
+POST /api/v1/mock/supplier-portal/purchase-orders
+POST /api/v1/mock/payments
+```
+
+**Deterministik, bukan acak.** Semua angka dan keputusan diturunkan dari hash FNV-1a atas `(kode pemasok, kode bahan, tanggal layanan)` dengan seed konstan di `mock/domain/deterministic.ts`. Seed sengaja konstanta, bukan env: determinisme yang bergantung konfigurasi bukan determinisme. Harga berpusat di HET/HAP dari `ReferencePrice` ±15%; bahan tanpa harga acuan tetap diberi harga dari pita bersemai, karena katalog lebih besar daripada tabel harga dan `get_reference_price` yang melaporkan ketiadaan batas itu.
+
+**Dua aturan ditegakkan di mock, bukan di hilir.** Bahan `isProhibited` (R4) tidak pernah terdaftar dan hasilnya menyebut `unavailableReason: 'PROHIBITED'`, supaya larangan tidak terbaca sebagai rak kosong. Bahan `isPortalMandatory` (R9) ditandai `channel: 'PORTAL_WAJIB'`.
+
+**Skenario demo** ada di `mock/fixtures/scenarios.ts`, dikunci ke `Supplier.code` (lihat DATA.md §4). Pemasok skenario membawa seluruh katalog, supaya demo bisa diarahkan ke bahan mana pun.
+
+**State tiruan** (ACK PO, hasil pembayaran, balasan RFQ) ada di memori proses, di satu `MockStateStore` dengan `reset()` untuk `/demo/reset` (T-56). Asumsinya satu instance Cloud Run saat demo; instance kedua akan punya salinan store sendiri dan bisa mengakui PO yang sama dua kali.
+
+**Env:** `MOCK_PAYMENT_FAILURE_RATE` (0–1, default 0) adalah peluang gagal acak berbasis seed. Dibandingkan dalam basis poin, jadi rate 0 benar-benar tidak pernah gagal. Kegagalan skenario mengabaikan angka ini.
+
+**Tidak ada nomor rekening** masuk atau keluar dari `PaymentPort`. Perubahan rekening diputuskan di G4 terhadap `Supplier.bankAccountHash` (§6); salinan kedua hanya akan jadi tempat kedua nomor itu bisa bocor.
+
+## 6c. Batas RFQ harian (T-28)
+
+Batas "1 RFQ per pemasok per hari" **adalah** indeks unik `RfqDispatch(supplierId, dispatchDate)`, bukan pengecekan di service.
+
+Batas itu tidak bisa dititipkan ke `Quote`: satu RFQ mencakup beberapa bahan sehingga menulis beberapa baris Quote, dan kunci unik `Quote` sendiri per periode, bukan per hari. Menghitung dulu lalu menulis adalah baca-lalu-tulis yang bisa dilewati dua run bersamaan. Jadi klaimnya adalah insert-nya: yang kalah balapan mendapat pelanggaran unik, dan tool melaporkannya `RATE_LIMITED`, bukan error.
+
+`dispatchDate` adalah hari kalender **Asia/Jakarta**, disimpan sebagai `DATE`. Hari UTC akan membuat pemasok yang sama bisa dikirimi dua RFQ antara tengah malam dan pukul 07.00 WIB.
+
+`QuoteService.recordQuoteResponse()` sengaja method publik terpisah meskipun mock menjawab sinkron: portal sungguhan akan memanggil balik, dan callback itu akan mendarat tepat di method ini.
 
 ## 7. Outbox
 
