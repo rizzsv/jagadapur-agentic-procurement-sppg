@@ -46,6 +46,22 @@
 - Parameter aturan diambil dari versi di `ctx`, bukan versi terbaru.
 - Integrasi Postgres: draf PO, `RuleConfig`, `ReferencePrice`, dan Approval G2 yang sungguhan.
 
+**`allocate_suppliers` (T-31):** solvernya domain murni, jadi batasnya diuji tanpa database di `modules/allocation/domain/allocate.spec.ts`:
+
+- Kebutuhan terpenuhi tepat, tidak kurang dan tidak lebih; total = jumlah baris.
+- Tidak ada pemasok di atas pangsa maksimum, dan pangsa **tepat 20,00%** lolos.
+- Alokasi dipecah sampai jumlah pemasok ≥ 15 selama kandidatnya cukup.
+- Pangsa lokal naik ke target bila bisa; bila tidak, kekurangannya dilaporkan sebagai alasan, bukan dipaksakan dengan harga di atas acuan.
+- R4 dan R9 tidak pernah lolos ke hasil — termasuk Minyakita yang termurah, yang hanya ketahuan dari nama barangnya.
+- Harga di atas HET/HAP hanya dipakai kalau tidak ada kandidat lain, dan barisnya ditandai `needsException: 'R1'` supaya agen tahu harus minta G2.
+- Batas yang tidak bisa dipenuhi → `INFEASIBLE` beserta `unmet` dan alasan terstruktur, bukan exception dan bukan pesanan yang dipangkas.
+
+Empat invarian diuji sebagai properti atas 50 input acak berseed di `allocate.property.spec.ts` (`fast-check` belum terpasang; generatornya mulberry32 delapan baris, dan seed yang gagal menyebut dirinya sendiri): alokasi per bahan = min(kebutuhan, total kapasitas), tidak ada nilai negatif, total = jumlah baris, dan tidak pernah melebihi kapasitas penawaran. Determinisme diuji dengan cara yang sama: input yang sama dengan urutan baris diacak → hasil identik byte per byte, karena urutan baris dari loader adalah urutan kueri dan rencana yang berubah mengikutinya tidak bisa diputar ulang (NFR-3).
+
+Lapisan toolnya diuji di `tool-registry.service.spec.ts`: kelasnya `internal`, hanya dideklarasikan di fase SOURCE, argumen salah → `INVALID_ARGUMENTS` terstruktur dari registry (termasuk saat model mengirim `periodId` sebagai argumen), dan periode yang dibaca loader adalah periode milik run, bukan yang dikirim model.
+
+Integrasi Postgres ada di `src/test/allocation.int-spec.ts`, di atas seed T-23, dengan rantai yang sebenarnya — `request_quotes` → `allocate_suppliers` → `check_compliance` fase SOURCE: draf PO benar-benar tertulis satu per pemasok dengan alasannya, R2 dan R3 lolos, R4 tidak muncul sama sekali karena solver sudah membuang Minyakita, cabai Rp67.100 dari `SUP-MAHAL-04` tidak terpilih selama ada kandidat ≤ HAP, menjalankan `allocate_suppliers` dua kali tidak menambah jumlah draf, PO yang statusnya bukan DRAFT tidak tersentuh, dan tanggal layanan yang tidak punya hari menu ditolak `SERVICE_DATE_NOT_FOUND` tanpa menghapus draf apa pun.
+
 **Seed sintetis (T-23, T-46):** `src/test/seed.int-spec.ts` menjalankan seed dua kali dan membandingkan jumlah baris **tiap tabel**, lalu memastikan `RuleConfig` versi 1 tidak berubah. Di atas data itu: `compute_requirements` menghasilkan kebutuhan > 0 tanpa error satuan, `get_reference_price` menjawab Rp55.000 untuk cabai merah keriting Zona 1 dan "tidak ada harga acuan" untuk ikan, `list_suppliers` tidak pernah mengembalikan field rekening (diuji pada payload terserialisasi, supaya field yang ditambahkan nanti ikut tertangkap), dan `check_compliance` memblokir draf cabai (R1) serta menolak draf Minyakita (R4). Tiga skenario seed juga ada sebagai fixture JSON (§3): `R1-seed-cabai-sup-mahal-gagal.json`, `R4-seed-minyakita-nama-listing-gagal.json`, dan `R7-seed-ayam-kurang-delapan-kg-gagal.json` — angkanya persis angka seed, jadi fixture dan database menceritakan hal yang sama.
 
 **Layanan tiruan (T-28):**
@@ -56,7 +72,7 @@
 - `request_quotes`: pemasok kedua kali di hari yang sama → `RATE_LIMITED`; dua panggilan bersamaan → hanya satu `RfqDispatch` tersimpan (integrasi); pemasok yang diam → Quote tetap `REQUESTED`.
 - `DEMO_MODE=false` → `/api/v1/mock/*` 404; `true` → 200 dan respons lolos skema (integrasi).
 
-### Jalur integrasi (T-28; dipakai juga T-29 dan T-38)
+### Jalur integrasi (T-28; dipakai juga T-29, T-31 dan T-38)
 
 Config terpisah, bukan flag: jalur unit harus tetap bisa jalan tanpa database.
 

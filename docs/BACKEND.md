@@ -21,9 +21,10 @@ apps/api/src/
                            #   (T-27: 7 tool baca, domain/ murni, repository baca saja)
                            #   (T-28: request_quotes + ToolRegistryService)
                            #   (T-29: check_compliance + loader-nya)
+                           #   (T-31: allocate_suppliers + penulis draf PO-nya)
     quote/                 # RFQ, Quote, recordQuoteResponse (T-28)
     rules/                 # R1–R10 (domain murni) + RuleConfig berversi (ADR-008)
-    allocation/            # solver pemasok (domain murni)
+    allocation/            # solver pemasok (domain murni, T-31)
     report/                # draft_period_report, G5
     outbox/                # OutboxMessage, dispatcher, retry
     audit/                 # AuditEvent append-only
@@ -127,6 +128,37 @@ Urutan wajib setiap tool call:
 | Kontrak | `packages/shared/src/rules/` | `RuleResult`, `ComplianceSummary`, `ruleSubjectKey` |
 
 Tidak ada `number` untuk uang, jumlah, atau persen di mana pun di jalur ini: rupiah `bigint`, jumlah per-seribu, persen basis poin. Perbandingan batas memakai perkalian silang, bukan pembagian yang membulatkan, supaya pangsa tepat 20,00% lolos dan 20,01% tidak.
+
+### Modul allocation (T-31)
+
+| Lapis | Berkas | Isi |
+|---|---|---|
+| Domain murni | `allocation/domain/screening.ts` | buang penawaran yang pasti ditolak: R4 (nama barang) dan R9 (kanal) |
+| Domain murni | `allocation/domain/candidates.ts` | urutan kandidat per bahan: ≤ acuan, lokal, termurah, kode pemasok |
+| Domain murni | `allocation/domain/fill.ts` | isi kebutuhan per bahan dalam tiga tahap, hormati kapasitas dan pangsa |
+| Domain murni | `allocation/domain/repair.ts` | perbaikan: jumlah pemasok, pangsa lokal, pangsa maksimum — hanya memindahkan |
+| Domain murni | `allocation/domain/allocate.ts` | `allocate(input, params)` — satu fungsi, tanpa I/O, tanpa jam |
+| Loader | `tools/allocation.service.ts` | baca kebutuhan dan penawaran, selesaikan HET/HAP, panggil domain, tulis draf |
+| Penulis | `tools/allocation.repository.ts` | ganti draf PO periode dalam satu transaksi + `AuditEvent` |
+| Kontrak | `packages/shared/src/tools/allocate-suppliers.ts` | argumen dan bentuk ringkasan hasil |
+
+Alurnya, dan urutan ini yang juga dipakai test integrasinya:
+
+```
+compute_requirements   kebutuhan per bahan (kotor − stok), dari MenuPlan
+        ↓
+request_quotes         RFQ ke pemasok, 1 per pemasok per hari
+        ↓
+collect_quotes         penawaran RECEIVED yang masih berlaku
+        ↓
+allocate_suppliers     solver → PurchaseOrder DRAFT per pemasok
+        ↓
+check_compliance       R1–R10 atas draf itu, fase SOURCE
+```
+
+Loader alokasi memakai fungsi baca yang sama persis dengan dua tool pertama (`computeRequirements`, `findQuotes`, `isActionableQuote`), bukan kueri kedua: dua bacaan atas "apa yang perlu dibeli" berarti dua jawaban yang harus dipilih agen, dan draf yang dinilai `check_compliance` harus berasal dari angka yang sama.
+
+Batas pangsa (R2) melingkar — pangsa dihitung dari total yang belum ada sebelum alokasinya ada — jadi batas rupiahnya dihitung dari alokasi percobaan tanpa batas, lalu ditegakkan dengan perbandingan pangsa yang sebenarnya lewat perbaikan yang hanya memindahkan volume. Batas yang tidak bisa dipenuhi menjadi `INFEASIBLE` beserta alasannya, bukan pesanan yang dipangkas diam-diam.
 
 **Pemetaan outcome ke HTTP**, untuk endpoint yang nanti menolak aksi karena aturan:
 
