@@ -53,11 +53,27 @@ Fase menentukan daftar tool yang **dikirim ke model**. Tool di luar fase tidak d
 
 ## 4. Aturan deklarasi tool
 
-- Satu skema Zod per tool di `packages/shared/tools/` → `z.toJSONSchema()` untuk `functionDeclarations`.
+- Satu skema Zod per tool di `packages/shared/src/tools/` (satu file per tool, diekspor lewat `index.ts`) → `buildFunctionDeclaration()` menurunkan `{ name, description, parameters }` dengan `z.toJSONSchema()`. Kunci `$schema` dibuang karena Gemini menolak field yang tidak dikenalnya.
 - Nama `snake_case`, deskripsi 1–2 kalimat: kapan dipakai, kapan **tidak** dipakai.
 - Argumen minimal dan bertipe ketat (enum, id). Jangan minta LLM mengirim angka uang atau harga.
-- Hasil tool **ringkas** (ringkasan + id), bukan dump tabel. Detail diambil lewat tool lain.
+- **Konteks run bukan argumen.** `sppgId`, `periodId`, `asOf`, dan `ruleConfigVersion` datang dari `ToolContext` milik run, bukan dari model, sehingga prompt (atau catatan pemasok di dalamnya) tidak bisa memperlebar data yang terbaca.
+- Hasil tool **ringkas** (ringkasan + id), bukan dump tabel. Maksimal 50 baris; bila dipotong, hasilnya memuat `truncated: true`. Uang sebagai string rupiah, jumlah sebagai string 3 desimal.
 - Function calling mode manual; `automaticFunctionCalling` dimatikan.
+
+### Registry (T-27)
+
+Handler dan registry ada di `apps/api/src/modules/tools/`:
+
+| Berkas | Isi |
+|---|---|
+| `read-tool-registry.ts` | tipe entry `{ name, toolClass, phases, argsSchema, handler }` dan `defineReadTool()` yang memvalidasi argumen sebelum handler jalan |
+| `read-tools.service.ts` | tujuh handler baca + `runReadTool(name, rawArgs, ctx)` + `getDeclarations(phase?)` |
+| `tools.repository.ts` | seluruh kueri Prisma (baca saja) |
+| `domain/` | fungsi murni: `requirements.ts`, `quotes.ts`, `result.ts`, skema `menu-item.ts` |
+
+`runReadTool` tidak pernah melempar untuk kesalahan model: tool tak dikenal (`TOOL_NOT_FOUND`) dan argumen gagal Zod (`INVALID_ARGUMENTS`) dikembalikan sebagai hasil terstruktur, supaya orkestrator bisa mengumpankannya balik sebagai observation (§7). Cek fase dan gerbang **belum** di sini — itu T-32 dan T-38 — tetapi `phases` dan `toolClass` sudah tersedia di registry untuk keduanya.
+
+**`search_catalog` belum memuat harga lokapasar.** Katalog hanya menjawab kode, nama, kategori, serta bendera R9 (`isPortalMandatory`) dan R4 (`isProhibited`); harga lokapasar menyusul bersama mock T-28, dan hasil tool menyebutkan itu lewat `priceNote` supaya model tidak menunggu harga yang belum ada.
 
 ## 5. Prompt sistem (kerangka)
 
