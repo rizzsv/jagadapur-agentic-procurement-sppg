@@ -1,5 +1,6 @@
-# Pull request gate (INFRA.md §4): install frozen -> lint -> typecheck -> test
-# -> prisma validate -> migrate + seed -> build api + web -> secret scan.
+# Pull request gate (INFRA.md §4): install frozen -> lint -> typecheck -> unit
+# test -> prisma validate -> migrate + seed -> integration test -> build api +
+# web -> secret scan.
 #
 # No secret and no cloud credential is needed here: nothing in this workflow
 # touches Neon, GCP or Vercel. Deployment lives in deploy.yml.
@@ -132,6 +133,21 @@ jobs:
           grep -q 'RuleConfig versi 1 sudah ada' second-seed.log
           rm second-seed.log
         env:
+          DIRECT_DATABASE_URL: postgresql://postgres:postgres@localhost:5433/dapurjaga
+
+      # Integration tests (TESTING.md): the things a fake cannot prove — a unique
+      # index firing under a real race, a route that is or is not registered.
+      # They run against the same throwaway database the step above migrated and
+      # seeded, and they truncate it, which is why they run after the seed
+      # assertion rather than before it.
+      #
+      # DATABASE_URL is required by the suite rather than defaulted: a lane that
+      # silently skips when the database is missing reports green having tested
+      # nothing.
+      - name: Integration tests
+        run: pnpm --filter @dapurjaga/api run test:int
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5433/dapurjaga
           DIRECT_DATABASE_URL: postgresql://postgres:postgres@localhost:5433/dapurjaga
 
       - name: Build

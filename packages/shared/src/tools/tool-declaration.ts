@@ -20,6 +20,7 @@ export type ToolName =
   | 'search_catalog'
   | 'get_reference_price'
   | 'list_suppliers'
+  | 'request_quotes'
   | 'collect_quotes';
 
 /**

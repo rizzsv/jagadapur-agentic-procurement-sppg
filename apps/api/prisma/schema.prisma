@@ -161,10 +161,11 @@ model Sppg {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  users      User[]
-  periods    Period[]
-  stockItems StockItem[]
-  suppliers  Supplier[]
+  users         User[]
+  periods       Period[]
+  stockItems    StockItem[]
+  suppliers     Supplier[]
+  rfqDispatches RfqDispatch[]
 
   @@index([code])
 }
@@ -341,6 +342,7 @@ model Supplier {
   sppg           Sppg            @relation(fields: [sppgId], references: [id], onDelete: Cascade)
   quotes         Quote[]
   purchaseOrders PurchaseOrder[]
+  rfqDispatches  RfqDispatch[]
 
   @@index([sppgId, isLocal])
   @@index([bankAccountHash])
@@ -376,6 +378,41 @@ model Quote {
   /// One RFQ per supplier per ingredient per period (BACKEND.md §5).
   @@unique([periodId, supplierId, ingredientId])
   @@index([periodId, status])
+}
+
+/// One row claims one calendar day for one supplier: the rate limit of
+/// "1 RFQ per supplier per day" (BACKEND.md §5) *is* the unique index below.
+///
+/// It cannot live on `Quote`. An RFQ covers several commodities and so writes
+/// several Quote rows, and `Quote`'s own unique key is per period rather than
+/// per day. Checking a count before inserting would be a read-then-write that
+/// two concurrent runs both pass, so the claim is the insert: whoever loses the
+/// race gets a unique violation and is reported `RATE_LIMITED`, not an error.
+///
+/// `dispatchDate` is the calendar day in Asia/Jakarta, stored as a date. WIB is
+/// UTC+7 all year with no daylight saving, so the conversion is a fixed offset
+/// and a day boundary never moves.
+model RfqDispatch {
+  id           String   @id @default(cuid())
+  sppgId       String
+  supplierId   String
+  /// Calendar day in WIB, which is the unit the limit is counted in.
+  dispatchDate DateTime @db.Date
+  /// Identifier of the RFQ this claim sent, reported back by `request_quotes`
+  /// so a run can be traced to the message it produced. Defaulted rather than
+  /// passed in: one claim is one RFQ, and an id the caller invents is one more
+  /// thing that can collide.
+  rfqId        String   @unique @default(cuid())
+  agentRunId   String?
+  createdAt    DateTime @default(now())
+
+  sppg     Sppg      @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  supplier Supplier  @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  agentRun AgentRun? @relation(fields: [agentRunId], references: [id])
+
+  /// The rate limit itself.
+  @@unique([supplierId, dispatchDate])
+  @@index([sppgId, dispatchDate])
 }
 
 // ----------------------------------------------------------- transactions
@@ -574,6 +611,7 @@ model AgentRun {
   approvals      Approval[]
   quotes         Quote[]
   purchaseOrders PurchaseOrder[]
+  rfqDispatches  RfqDispatch[]
 
   @@index([periodId, status])
   @@index([ruleConfigVersion])

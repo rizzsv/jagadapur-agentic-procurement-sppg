@@ -49,7 +49,7 @@ flowchart LR
   SM -.-> API
 ```
 
-Satu deployable backend (modular monolith). Mock services hidup di backend yang sama dengan prefix `/mock/*` supaya demo tidak bergantung layanan luar.
+Satu deployable backend (modular monolith). Mock services hidup di backend yang sama dengan prefix `/mock/*` supaya demo tidak bergantung layanan luar. Tool dan executor memanggilnya lewat **port** in-process (`modules/mock/domain/ports.ts`), bukan HTTP ke dirinya sendiri; route `/mock/*` adalah pembungkus implementasi yang sama dan hanya terdaftar bila `DEMO_MODE=true` (BACKEND.md §6b).
 
 ## 3. Layer dan arah dependensi
 
@@ -141,7 +141,7 @@ stateDiagram-v2
 | Allocator | Bagi kebutuhan ke ≥15 pemasok, pangsa ≤20%, prioritas lokal | Memilih rekening |
 | Approval Service | Buat approval + hash, verifikasi keputusan, maker-checker, expiry, consume | Menerima keputusan tanpa `payloadHash` dari client |
 | Outbox Dispatcher | Kirim pesan outbox ke mock, idempotent, retry manual | Mengirim tanpa row outbox |
-| Mock services | Meniru pemasok (RFQ, PO, invoice), lokapasar, pembayaran; bisa kirim "teks jebakan" | Menyentuh layanan sungguhan |
+| Mock services | Meniru pemasok (RFQ, PO, invoice), lokapasar, pembayaran; bisa kirim "teks jebakan"; jawaban deterministik dari seed tetap | Menyentuh layanan sungguhan; menyimpan atau mengembalikan nomor rekening |
 
 ## 7. Keputusan arsitektur utama
 

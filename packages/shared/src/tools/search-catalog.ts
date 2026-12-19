@@ -22,6 +22,6 @@ export type SearchCatalogArgs = z.infer<typeof SearchCatalogArgsSchema>;
 export const searchCatalogTool: ToolSchemaDefinition<typeof SearchCatalogArgsSchema> = {
   name: 'search_catalog',
   description:
-    'Cari bahan di katalog dan lihat statusnya: wajib lewat portal (R9) atau dilarang (R4). Katalog ini belum memuat harga lokapasar — harga datang dari tool lain (get_reference_price, dan penawaran pemasok); jangan dipakai untuk menaksir harga.',
+    'Cari bahan di katalog beserta harga lokapasar termurah pada tanggal run dan statusnya: wajib lewat portal (R9) atau dilarang (R4). Harga lokapasar hanya indikatif untuk menyaring kandidat; jangan dipakai sebagai batas kepatuhan — batas HET/HAP dibaca lewat get_reference_price dan harga yang mengikat datang dari penawaran pemasok.',
   argsSchema: SearchCatalogArgsSchema,
 };

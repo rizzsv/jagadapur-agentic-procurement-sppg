@@ -179,7 +179,7 @@ export default tseslint.config(
 
   // Tests may reach for fixtures and fake clocks that production code may not.
   {
-    files: ['**/*.spec.ts', '**/*.test.ts', '**/test/**/*.ts'],
+    files: ['**/*.spec.ts', '**/*.int-spec.ts', '**/*.test.ts', '**/test/**/*.ts'],
     rules: {
       '@typescript-eslint/no-non-null-assertion': 'off',
       'no-restricted-properties': 'off',
@@ -190,7 +190,12 @@ export default tseslint.config(
 
   // Config files and scripts run outside the type-checked program.
   {
-    files: ['**/*.config.{ts,mts,mjs}', '**/scripts/**/*.{ts,mjs}', 'eslint.config.mjs'],
+    files: [
+      '**/*.config.{ts,mts,mjs}',
+      '**/jest.*.mjs',
+      '**/scripts/**/*.{ts,mjs}',
+      'eslint.config.mjs',
+    ],
     extends: [tseslint.configs.disableTypeChecked],
     rules: {
       'no-console': 'off',

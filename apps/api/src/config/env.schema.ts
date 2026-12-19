@@ -63,6 +63,14 @@ export const EnvSchema = z
       .default('false')
       .transform((value) => value === 'true'),
 
+    /**
+     * Share of mock payments that fail for no particular reason, 0 to 1
+     * (BACKEND.md §4). Zero by default: a demo nobody configured must never
+     * show a surprise failure, and the scenario supplier is what demonstrates
+     * the failure path on purpose. Scenario failures ignore this value.
+     */
+    MOCK_PAYMENT_FAILURE_RATE: z.coerce.number().min(0).max(1).default(0),
+
     AGENT_MODE: z.enum(['live', 'replay', 'manual']).default('live'),
     GEMINI_MODEL: z.string().min(1).default('gemini-3.8-flash'),
     GEMINI_FALLBACK_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),

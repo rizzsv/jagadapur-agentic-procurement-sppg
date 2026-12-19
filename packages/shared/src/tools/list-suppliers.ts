@@ -9,7 +9,7 @@ export const ListSuppliersArgsSchema = z.strictObject({
     .optional()
     .describe('true untuk pemasok lokal saja (R3), false untuk non-lokal, kosong untuk semua.'),
   ingredientCode: IngredientCodeSchema.optional().describe(
-    'Batasi ke pemasok yang pernah menawar bahan ini pada periode berjalan.',
+    'Batasi ke pemasok yang menjual bahan ini menurut portal pemasok.',
   ),
 });
 export type ListSuppliersArgs = z.infer<typeof ListSuppliersArgsSchema>;

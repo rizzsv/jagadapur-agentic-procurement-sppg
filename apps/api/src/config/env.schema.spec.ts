@@ -87,6 +87,25 @@ describe('parseEnv', () => {
     expect(parseEnv({ ...validEnv, DEMO_MODE: 'false' }).DEMO_MODE).toBe(false);
   });
 
+  it('should default the mock payment failure rate to zero', () => {
+    expect(parseEnv(validEnv).MOCK_PAYMENT_FAILURE_RATE).toBe(0);
+  });
+
+  it('should refuse a mock payment failure rate outside 0 to 1', () => {
+    expect(() => parseEnv({ ...validEnv, MOCK_PAYMENT_FAILURE_RATE: '1.5' })).toThrow(
+      /MOCK_PAYMENT_FAILURE_RATE/,
+    );
+    expect(() => parseEnv({ ...validEnv, MOCK_PAYMENT_FAILURE_RATE: '-0.1' })).toThrow(
+      /MOCK_PAYMENT_FAILURE_RATE/,
+    );
+    expect(() => parseEnv({ ...validEnv, MOCK_PAYMENT_FAILURE_RATE: 'banyak' })).toThrow(
+      /MOCK_PAYMENT_FAILURE_RATE/,
+    );
+    expect(
+      parseEnv({ ...validEnv, MOCK_PAYMENT_FAILURE_RATE: '0.25' }).MOCK_PAYMENT_FAILURE_RATE,
+    ).toBe(0.25);
+  });
+
   it('should reject a DEMO_MODE value that is neither true nor false', () => {
     expect(() => parseEnv({ ...validEnv, DEMO_MODE: 'yes' })).toThrow(/DEMO_MODE/);
   });

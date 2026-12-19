@@ -21,4 +21,14 @@ export class ConfigService {
   public get isDemoMode(): boolean {
     return this.env.DEMO_MODE;
   }
+
+  /**
+   * The mock payment failure rate as basis points, which is how the decision
+   * is made (`mock/domain/payment-decision.ts`). Converting here rather than
+   * there keeps the comparison in whole numbers: a rate of 0 compared as a
+   * float is how "never fails" becomes "fails once in ten thousand".
+   */
+  public get mockPaymentFailureRateBasisPoints(): number {
+    return Math.round(this.env.MOCK_PAYMENT_FAILURE_RATE * 10_000);
+  }
 }
