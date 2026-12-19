@@ -31,13 +31,14 @@ import { ToolError } from './domain/errors.js';
 import { summarizeQuotes } from './domain/quotes.js';
 import { computeRequirements, type RequirementMenuDay } from './domain/requirements.js';
 import { limitRows, toServiceDate } from './domain/result.js';
+import { SourcingDataService } from './sourcing-data.service.js';
 import {
-  defineReadTool,
-  toolFailure,
-  type ReadToolOutcome,
-  type ReadToolRegistryEntry,
-} from './read-tool-registry.js';
-import { ToolsRepository } from './tools.repository.js';
+  defineTool,
+  runFromRegistry,
+  type ToolOutcome,
+  type ToolRegistryEntry,
+} from './tool-registry.js';
+import { ToolsRepository, type SupplierRow } from './tools.repository.js';
 
 /**
  * The seven read tools of T-27 (AI_AGENT.md §3, tools 1-6 and 8).
@@ -53,17 +54,18 @@ import { ToolsRepository } from './tools.repository.js';
  */
 @Injectable()
 export class ReadToolsService {
-  private readonly registry: readonly ReadToolRegistryEntry[];
+  private readonly registry: readonly ToolRegistryEntry[];
 
   public constructor(
     private readonly repository: ToolsRepository,
     private readonly rules: RulesService,
+    private readonly market: SourcingDataService,
   ) {
     this.registry = this.buildRegistry();
   }
 
   /** Every read tool, for the executor and for tests. */
-  public getRegistry(): readonly ReadToolRegistryEntry[] {
+  public getRegistry(): readonly ToolRegistryEntry[] {
     return this.registry;
   }
 
@@ -71,6 +73,9 @@ export class ReadToolsService {
    * Declarations for one phase, or for every read tool when no phase is given.
    * A tool outside the phase is not declared at all, rather than declared and
    * refused (AI_AGENT.md §3).
+   *
+   * `ToolRegistryService` is what the orchestrator asks; this stays because the
+   * read tools are a meaningful set on their own.
    */
   public getDeclarations(phase?: AgentPhase): ToolFunctionDeclaration[] {
     return this.registry
@@ -78,69 +83,61 @@ export class ReadToolsService {
       .map((entry) =>
         buildFunctionDeclaration({
           name: entry.name,
-          description: this.describe(entry.name),
+          description: entry.description,
           argsSchema: entry.argsSchema,
         }),
       );
   }
 
-  /**
-   * Runs a read tool by name.
-   *
-   * Never throws for anything the model did: an unknown tool and bad arguments
-   * both come back as a structured failure, because the orchestrator feeds them
-   * back as an observation and lets the model correct itself (AI_AGENT.md §7).
-   */
-  public async runReadTool(
-    name: string,
-    rawArgs: unknown,
-    ctx: ToolContext,
-  ): Promise<ReadToolOutcome> {
-    const entry = this.registry.find((candidate) => candidate.name === name);
-    if (entry === undefined) {
-      return toolFailure(
-        name,
-        new ToolError(
-          'TOOL_NOT_FOUND',
-          `Tool ${name} tidak ada. Tool baca yang tersedia: ${this.registry
-            .map((candidate) => candidate.name)
-            .join(', ')}.`,
-        ),
-      );
-    }
-    return entry.handler(rawArgs, ctx);
+  /** Runs one of the read tools by name. */
+  public async runReadTool(name: string, rawArgs: unknown, ctx: ToolContext): Promise<ToolOutcome> {
+    return runFromRegistry(this.registry, name, { rawArgs, ctx });
   }
 
-  private describe(name: string): string {
-    const definition = [
-      getMenuPlanTool,
-      computeRequirementsTool,
-      getInventoryTool,
-      searchCatalogTool,
-      getReferencePriceTool,
-      listSuppliersTool,
-      collectQuotesTool,
-    ].find((candidate) => candidate.name === name);
-    return definition?.description ?? '';
-  }
-
-  private buildRegistry(): readonly ReadToolRegistryEntry[] {
+  private buildRegistry(): readonly ToolRegistryEntry[] {
     return [
-      defineReadTool(getMenuPlanTool, ['PLAN', 'SOURCE'], (args, ctx) =>
-        this.getMenuPlan(args, ctx),
-      ),
-      defineReadTool(computeRequirementsTool, ['PLAN', 'SOURCE'], (args, ctx) =>
-        this.computeRequirements(args, ctx),
-      ),
-      defineReadTool(getInventoryTool, ['PLAN', 'SOURCE'], (args, ctx) =>
-        this.getInventory(args, ctx),
-      ),
-      defineReadTool(searchCatalogTool, ['SOURCE'], (args, ctx) => this.searchCatalog(args, ctx)),
-      defineReadTool(getReferencePriceTool, ['SOURCE'], (args, ctx) =>
-        this.getReferencePrice(args, ctx),
-      ),
-      defineReadTool(listSuppliersTool, ['SOURCE'], (args, ctx) => this.listSuppliers(args, ctx)),
-      defineReadTool(collectQuotesTool, ['SOURCE'], (args, ctx) => this.collectQuotes(args, ctx)),
+      defineTool({
+        tool: getMenuPlanTool,
+        toolClass: 'read',
+        phases: ['PLAN', 'SOURCE'],
+        handler: (args, ctx) => this.getMenuPlan(args, ctx),
+      }),
+      defineTool({
+        tool: computeRequirementsTool,
+        toolClass: 'read',
+        phases: ['PLAN', 'SOURCE'],
+        handler: (args, ctx) => this.computeRequirements(args, ctx),
+      }),
+      defineTool({
+        tool: getInventoryTool,
+        toolClass: 'read',
+        phases: ['PLAN', 'SOURCE'],
+        handler: (args, ctx) => this.getInventory(args, ctx),
+      }),
+      defineTool({
+        tool: searchCatalogTool,
+        toolClass: 'read',
+        phases: ['SOURCE'],
+        handler: (args, ctx) => this.searchCatalog(args, ctx),
+      }),
+      defineTool({
+        tool: getReferencePriceTool,
+        toolClass: 'read',
+        phases: ['SOURCE'],
+        handler: (args, ctx) => this.getReferencePrice(args, ctx),
+      }),
+      defineTool({
+        tool: listSuppliersTool,
+        toolClass: 'read',
+        phases: ['SOURCE'],
+        handler: (args, ctx) => this.listSuppliers(args, ctx),
+      }),
+      defineTool({
+        tool: collectQuotesTool,
+        toolClass: 'read',
+        phases: ['SOURCE'],
+        handler: (args, ctx) => this.collectQuotes(args, ctx),
+      }),
     ];
   }
 
@@ -282,7 +279,19 @@ export class ReadToolsService {
     };
   }
 
-  private async searchCatalog(args: SearchCatalogArgs, _ctx: ToolContext): Promise<unknown> {
+  /**
+   * The catalogue, now with the cheapest marketplace price per commodity
+   * (T-28).
+   *
+   * The price is looked up only for the rows actually returned, after the row
+   * limit has been applied: pricing a hundred commodities to show fifty would
+   * be a hundred lookups for fifty answers.
+   *
+   * `cheapestMarketplacePriceRupiah` is null, not absent, where nothing is on
+   * sale — a prohibited commodity has no price because nobody may sell it (R4),
+   * and a missing field would read as "not looked up".
+   */
+  private async searchCatalog(args: SearchCatalogArgs, ctx: ToolContext): Promise<unknown> {
     const rows = await this.repository.searchIngredients(
       args.query,
       args.category,
@@ -290,13 +299,19 @@ export class ReadToolsService {
     );
     const limited = limitRows(rows);
 
+    const date = toServiceDate(ctx.asOf);
+    const priceByCode = await this.market.cheapestPriceByCode(
+      limited.rows.map((row) => row.code),
+      date,
+    );
+
     return {
       query: args.query,
       count: limited.returned,
       truncated: limited.truncated,
-      // Said out loud so the model does not wait for a price that is not here
-      // yet: the marketplace mock is T-28.
-      priceNote: 'Katalog ini belum memuat harga lokapasar (menyusul di T-28).',
+      priceDate: date,
+      priceNote:
+        'Harga lokapasar termurah pada tanggal run, indikatif. Batas HET/HAP dibaca lewat get_reference_price.',
       items: limited.rows.map((row) => ({
         ingredientId: row.id,
         ingredientCode: row.code,
@@ -306,6 +321,7 @@ export class ReadToolsService {
         isPortalMandatory: row.isPortalMandatory,
         isProhibited: row.isProhibited,
         prohibitedReason: row.prohibitedReason,
+        cheapestMarketplacePriceRupiah: priceByCode.get(row.code) ?? null,
       })),
     };
   }
@@ -367,9 +383,13 @@ export class ReadToolsService {
    * (SECURITY.md §1) — see the `select` in the repository.
    */
   private async listSuppliers(args: ListSuppliersArgs, ctx: ToolContext): Promise<unknown> {
-    const ingredientId = await this.resolveIngredientId(args.ingredientCode);
-    const rows = await this.repository.findSuppliers(ctx.sppgId, args.isLocal, ingredientId);
-    const limited = limitRows(rows);
+    // Resolved even though the id is no longer used for the query: an unknown
+    // commodity code must still be reported as unknown rather than quietly
+    // returning every supplier.
+    await this.resolveIngredientId(args.ingredientCode);
+    const rows = await this.repository.findSuppliers(ctx.sppgId, args.isLocal);
+    const filtered = await this.filterBySelling(rows, args.ingredientCode);
+    const limited = limitRows(filtered);
 
     return {
       count: limited.returned,
@@ -403,6 +423,28 @@ export class ReadToolsService {
       perIngredient: summary.tallies,
       offers: limited.rows,
     };
+  }
+
+  /**
+   * Narrows a supplier list to the ones that sell a commodity (T-28).
+   *
+   * The portal answers this, not the Quote table. Filtering on existing quotes
+   * meant "has already been asked", so the tool whose job is to find suppliers
+   * worth asking could not see a supplier nobody had asked yet — assumption #3
+   * of T-27, now closed.
+   */
+  private async filterBySelling(
+    rows: readonly SupplierRow[],
+    ingredientCode: string | undefined,
+  ): Promise<SupplierRow[]> {
+    if (ingredientCode === undefined) {
+      return [...rows];
+    }
+    const selling = await this.market.suppliersSelling(
+      rows.map((row) => row.id),
+      ingredientCode,
+    );
+    return rows.filter((row) => selling.has(row.id));
   }
 
   /** Turns a commodity code from the model into an id, or refuses clearly. */

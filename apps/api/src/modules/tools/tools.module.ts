@@ -1,17 +1,32 @@
 import { Module } from '@nestjs/common';
 
+import { MockModule } from '../mock/mock.module.js';
+import { QuoteModule } from '../quote/quote.module.js';
 import { RulesModule } from '../rules/rules.module.js';
 
 import { ReadToolsService } from './read-tools.service.js';
+import { SourcingDataService } from './sourcing-data.service.js';
+import { SourcingToolsService } from './sourcing-tools.service.js';
+import { ToolRegistryService } from './tool-registry.service.js';
 import { ToolsRepository } from './tools.repository.js';
 
 /**
- * Agent tools (T-27). No controller: tools are called by the orchestrator
- * (T-32) through the executor (T-38), never over HTTP by a client.
+ * Agent tools (T-27, T-28). No controller: tools are called by the
+ * orchestrator (T-32) through the executor (T-38), never over HTTP by a client.
+ *
+ * `ToolRegistryService` is the single lookup both of them will use; the two
+ * services behind it are split by what their handlers are allowed to do, not
+ * by convenience.
  */
 @Module({
-  imports: [RulesModule],
-  providers: [ToolsRepository, ReadToolsService],
-  exports: [ReadToolsService],
+  imports: [RulesModule, MockModule, QuoteModule],
+  providers: [
+    ToolsRepository,
+    SourcingDataService,
+    ReadToolsService,
+    SourcingToolsService,
+    ToolRegistryService,
+  ],
+  exports: [ReadToolsService, ToolRegistryService],
 })
 export class ToolsModule {}

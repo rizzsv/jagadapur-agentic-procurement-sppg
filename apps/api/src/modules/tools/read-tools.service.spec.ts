@@ -7,6 +7,7 @@ import type { RulesService } from '../rules/rules.service.js';
 import type { ToolContext } from './domain/context.js';
 import type { RequirementIngredient, RequirementStock } from './domain/requirements.js';
 import { ReadToolsService } from './read-tools.service.js';
+import type { SourcingDataService } from './sourcing-data.service.js';
 import type {
   CatalogRow,
   PeriodRow,
@@ -67,6 +68,10 @@ interface FakeData {
   stock: StockRow[];
   suppliers: SupplierRow[];
   quotes: QuoteRow[];
+  /** Cheapest marketplace price per commodity code, as the mock would report. */
+  cheapestPriceByCode: Record<string, string | null>;
+  /** Supplier ids that sell a commodity, as the supplier portal would report. */
+  sellsByCode: Record<string, string[]>;
 }
 
 function emptyData(): FakeData {
@@ -79,6 +84,8 @@ function emptyData(): FakeData {
     stock: [],
     suppliers: [],
     quotes: [],
+    cheapestPriceByCode: {},
+    sellsByCode: {},
   };
 }
 
@@ -124,20 +131,9 @@ function fakeRepository(data: FakeData): ToolsRepository {
           quantityMilli: row.quantityMilli,
         })),
       ),
-    findSuppliers: (
-      _sppgId: string,
-      isLocal: boolean | undefined,
-      ingredientId: string | undefined,
-    ) =>
+    findSuppliers: (_sppgId: string, isLocal: boolean | undefined) =>
       Promise.resolve(
-        data.suppliers.filter(
-          (supplier) =>
-            (isLocal === undefined || supplier.isLocal === isLocal) &&
-            (ingredientId === undefined ||
-              data.quotes.some(
-                (quote) => quote.supplierId === supplier.id && quote.ingredientId === ingredientId,
-              )),
-        ),
+        data.suppliers.filter((supplier) => isLocal === undefined || supplier.isLocal === isLocal),
       ),
     findQuotes: (_periodId: string, ingredientId: string | undefined) =>
       Promise.resolve(
@@ -148,6 +144,24 @@ function fakeRepository(data: FakeData): ToolsRepository {
   };
 
   return repository as unknown as ToolsRepository;
+}
+
+/**
+ * The market data the two mock-aware read tools ask for. A plain object rather
+ * than the real service: what is under test here is the handlers, and the mock
+ * services have tests of their own.
+ */
+function fakeMarket(data: FakeData): SourcingDataService {
+  return {
+    cheapestPriceByCode: (codes: readonly string[]) =>
+      Promise.resolve(new Map(codes.map((code) => [code, data.cheapestPriceByCode[code] ?? null]))),
+    suppliersSelling: (supplierIds: readonly string[], ingredientCode: string) =>
+      Promise.resolve(
+        new Set(
+          supplierIds.filter((id) => data.sellsByCode[ingredientCode]?.includes(id) ?? false),
+        ),
+      ),
+  } as unknown as SourcingDataService;
 }
 
 function fakeRules(price: ReferencePriceRow | RuleConfigError): RulesService {
@@ -163,7 +177,7 @@ function serviceWith(
   data: FakeData,
   price: ReferencePriceRow | RuleConfigError = NO_PRICE,
 ): ReadToolsService {
-  return new ReadToolsService(fakeRepository(data), fakeRules(price));
+  return new ReadToolsService(fakeRepository(data), fakeRules(price), fakeMarket(data));
 }
 
 /** Narrows a successful outcome's payload for assertions. */
@@ -483,24 +497,42 @@ describe('search_catalog', () => {
     expect(items[0]?.prohibitedReason).toContain('R4');
   });
 
-  it('should say that marketplace prices are not here yet', async () => {
-    const outcome = await serviceWith(data()).runReadTool(
+  it('should carry the cheapest marketplace price as a rupiah string', async () => {
+    const priced = { ...data(), cheapestPriceByCode: { 'BERAS-PREMIUM': '14200' } };
+
+    const outcome = await serviceWith(priced).runReadTool(
       'search_catalog',
       { query: 'beras' },
       CTX,
     );
+    const result = dataOf(outcome);
+    const items = result.items as { cheapestMarketplacePriceRupiah: string | null }[];
 
-    expect(dataOf(outcome).priceNote).toContain('T-28');
+    expect(items[0]?.cheapestMarketplacePriceRupiah).toBe('14200');
+    expect(result.priceDate).toBe('2026-12-19');
   });
 
-  it('should return no price field at all', async () => {
+  it('should report a null price rather than omit the field', async () => {
+    // Nothing is on sale for a prohibited commodity, and the model has to be
+    // able to tell that from "nobody looked".
+    const outcome = await serviceWith(data()).runReadTool(
+      'search_catalog',
+      { query: 'minyak' },
+      CTX,
+    );
+    const items = dataOf(outcome).items as Record<string, unknown>[];
+
+    expect(items[0]).toHaveProperty('cheapestMarketplacePriceRupiah', null);
+  });
+
+  it('should point at get_reference_price for the compliance ceiling', async () => {
     const outcome = await serviceWith(data()).runReadTool(
       'search_catalog',
       { query: 'beras' },
       CTX,
     );
 
-    expect(JSON.stringify(dataOf(outcome).items)).not.toMatch(/harga|price|rupiah/i);
+    expect(dataOf(outcome).priceNote).toContain('get_reference_price');
   });
 
   it('should narrow by category', async () => {
@@ -650,6 +682,49 @@ describe('list_suppliers', () => {
     );
 
     expect(result.count).toBe(1);
+  });
+
+  it('should filter by what the portal says a supplier sells, not by past quotes', async () => {
+    // sup-2 has never quoted for rice and would have been invisible before
+    // T-28; the portal says it sells it, so the tool must return it.
+    const selling = { ...data(), sellsByCode: { 'BERAS-PREMIUM': ['sup-2'] } };
+
+    const result = dataOf(
+      await serviceWith(selling).runReadTool(
+        'list_suppliers',
+        { ingredientCode: 'BERAS-PREMIUM' },
+        CTX,
+      ),
+    );
+
+    expect(result.count).toBe(1);
+    expect((result.suppliers as { supplierId: string }[])[0]?.supplierId).toBe('sup-2');
+  });
+
+  it('should return nobody when no supplier sells the commodity', async () => {
+    const result = dataOf(
+      await serviceWith(data()).runReadTool(
+        'list_suppliers',
+        { ingredientCode: 'BERAS-PREMIUM' },
+        CTX,
+      ),
+    );
+
+    expect(result.count).toBe(0);
+  });
+
+  it('should keep every bank field out of a filtered list too', async () => {
+    const selling = { ...data(), sellsByCode: { 'BERAS-PREMIUM': ['sup-1', 'sup-2'] } };
+
+    const result = dataOf(
+      await serviceWith(selling).runReadTool(
+        'list_suppliers',
+        { ingredientCode: 'BERAS-PREMIUM' },
+        CTX,
+      ),
+    );
+
+    expect(JSON.stringify(result)).not.toMatch(/bank|rekening|last4|accountHash/i);
   });
 
   it('should refuse a commodity code the catalog does not have', async () => {

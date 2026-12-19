@@ -218,18 +218,18 @@ export class ToolsRepository {
    * `bankAccountHash` and `bankAccountLast4` are columns on this table and are
    * never listed, so no bank detail can reach a prompt even by accident
    * (SECURITY.md §1, DATA.md §1).
+   *
+   * No commodity filter here any more. Filtering on `quotes: { some: ... }`
+   * meant "has already quoted for it", which made a supplier nobody had asked
+   * yet invisible to `list_suppliers`; the supplier portal answers that
+   * question now (T-28).
    */
-  public async findSuppliers(
-    sppgId: string,
-    isLocal: boolean | undefined,
-    ingredientId: string | undefined,
-  ): Promise<SupplierRow[]> {
+  public async findSuppliers(sppgId: string, isLocal: boolean | undefined): Promise<SupplierRow[]> {
     return this.prisma.supplier.findMany({
       where: {
         sppgId,
         isActive: true,
         ...(isLocal === undefined ? {} : { isLocal }),
-        ...(ingredientId === undefined ? {} : { quotes: { some: { ingredientId } } }),
       },
       orderBy: [{ isLocal: 'desc' }, { code: 'asc' }],
       select: {
