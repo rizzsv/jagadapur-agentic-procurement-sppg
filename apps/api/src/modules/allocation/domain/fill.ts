@@ -1,26 +1,35 @@
 /**
  * Filling the requirements, candidate by candidate (T-31 decision 2c).
  *
- * Two passes, because the R2 share cap is a share of a total that does not
- * exist until the allocation does. The first pass is run on a throwaway state
- * with no cap at all, purely to learn what the plan is worth; the cap is then
- * that figure times `maxSupplierShare`, in whole rupiah, and the second pass
- * respects it while it allocates. An overflow pass finishes whatever the cap
- * left unbought.
+ * Three passes over the same candidate order, because two limits pull against
+ * each other:
  *
- * The overflow pass is deliberate. A requirement left short because a cap bound
- * it would be a solver that reports "not enough stock" when there is plenty —
- * so the quantities go in, the breach is then repaired by *moving* value
- * between suppliers (`repair.ts`), and if no move can fix it the result says
- * `INFEASIBLE` and shows the plan it could not fix. The alternative — shaving
- * the order until the ratio looks right — buys a compliant-looking draft by
- * not feeding people.
+ *  1. **within the ceiling, under the cap** — the R2 share cap is a share of a
+ *     total that does not exist until the allocation does, so it is taken of
+ *     what an unconstrained plan would be worth (`plannedTotalRupiah`, run on a
+ *     throwaway state) and applied as whole rupiah per supplier;
+ *  2. **within the ceiling, ignoring the cap** — whatever the cap left
+ *     unbought is bought anyway, and the concentration is then repaired by
+ *     *moving* value between suppliers (`repair.ts`);
+ *  3. **anything left** — and only now may an offer above the HET/HAP ceiling
+ *     be reached, which is precisely the condition under which R1 has a case
+ *     for G2: every acceptable offer is exhausted.
+ *
+ * The order of the three is the whole of decision 2e. Running the cap pass over
+ * every candidate would let a cap on the cheap supplier push volume onto one
+ * over the ceiling — a rule breach created to satisfy a different rule.
+ *
+ * Passes 2 and 3 are deliberate. A requirement left short because a cap bound
+ * it would be a solver that reports "not enough stock" when there is plenty,
+ * and shaving the order until the ratio looks right buys a compliant-looking
+ * draft by not feeding people. If no move can fix the concentration the result
+ * says `INFEASIBLE` and shows the plan it could not fix.
  *
  * Pure module.
  */
 
 import type { IngredientCandidates } from './candidates.js';
-import { priceStanding } from './candidates.js';
+import { isWithinReference, priceStanding } from './candidates.js';
 import { AllocationState } from './state.js';
 import type { AllocationLineTag, AllocationOffer } from './types.js';
 
@@ -74,11 +83,19 @@ function takeableMilli(
   return allowed < spare ? allowed : spare;
 }
 
+interface FillOptions {
+  /** Rupiah ceiling per supplier, or null for a pass that ignores the cap. */
+  capRupiah: bigint | null;
+  /** When true, offers above the HET/HAP ceiling are not considered at all. */
+  withinReferenceOnly: boolean;
+}
+
 function fillOne(
   state: AllocationState,
   candidates: IngredientCandidates,
-  capRupiah: bigint | null,
+  options: FillOptions,
 ): void {
+  const ceiling = candidates.requirement.referencePriceRupiah;
   let remaining =
     candidates.requirement.requiredMilli -
     state.quantityForIngredient(candidates.requirement.ingredientCode);
@@ -87,7 +104,10 @@ function fillOne(
     if (remaining <= 0n) {
       return;
     }
-    const takeable = takeableMilli(state, offer, capRupiah);
+    if (options.withinReferenceOnly && !isWithinReference(offer, ceiling)) {
+      continue;
+    }
+    const takeable = takeableMilli(state, offer, options.capRupiah);
     const take = remaining < takeable ? remaining : takeable;
     if (take <= 0n) {
       continue;
@@ -96,17 +116,14 @@ function fillOne(
   }
 }
 
-/**
- * Allocates every requirement in candidate order, up to `capRupiah` per
- * supplier. Called twice: once with the cap, once without, to finish the rest.
- */
+/** Allocates every requirement in candidate order, under the given limits. */
 export function fillRequirements(request: {
   state: AllocationState;
   candidates: readonly IngredientCandidates[];
-  capRupiah: bigint | null;
+  options: FillOptions;
 }): void {
   for (const candidates of request.candidates) {
-    fillOne(request.state, candidates, request.capRupiah);
+    fillOne(request.state, candidates, request.options);
   }
 }
 
@@ -119,6 +136,10 @@ export function fillRequirements(request: {
  */
 export function plannedTotalRupiah(candidates: readonly IngredientCandidates[]): bigint {
   const probe = new AllocationState();
-  fillRequirements({ state: probe, candidates, capRupiah: null });
+  fillRequirements({
+    state: probe,
+    candidates,
+    options: { capRupiah: null, withinReferenceOnly: false },
+  });
   return probe.grandTotalRupiah();
 }

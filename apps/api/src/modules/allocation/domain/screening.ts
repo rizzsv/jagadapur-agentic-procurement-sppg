@@ -106,5 +106,18 @@ export function screenOffers(
     reasons.push(rejection);
   }
 
-  return { accepted, reasons };
+  // Sorted, because the loader hands the offers over in a query's order and a
+  // plan whose explanation reorders itself between two runs over the same data
+  // cannot be diffed — which is the whole of the determinism requirement
+  // (NFR-3). The accepted offers need no sorting here: `groupCandidates` orders
+  // them by the preference rules.
+  return {
+    accepted,
+    reasons: reasons.sort(
+      (left, right) =>
+        (left.ingredientCode ?? '').localeCompare(right.ingredientCode ?? '') ||
+        (left.supplierCode ?? '').localeCompare(right.supplierCode ?? '') ||
+        left.code.localeCompare(right.code),
+    ),
+  };
 }

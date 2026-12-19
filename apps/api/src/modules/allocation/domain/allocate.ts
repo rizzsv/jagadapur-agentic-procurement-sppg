@@ -18,10 +18,13 @@
  *  - plan a line R4 or R9 would refuse — those offers are dropped before
  *    anything is allocated (`screening.ts`), because neither has a way out;
  *  - pay over the HET/HAP ceiling while an offer within it still has the
- *    quantity — the candidate order forbids it, and every repair follows the
- *    same order. When there is genuinely nothing else, the line is still
- *    planned and marked `needsException: 'R1'`, which is the agent's cue to ask
- *    for G2 rather than to quietly re-plan;
+ *    quantity. Only the fill may reach such an offer, and only once every offer
+ *    within the ceiling is exhausted; no repair ever moves value to one, because
+ *    trading an R2 breach for an R1 breach swaps a limit that cannot be waived
+ *    for one that can and puts a G2 request nobody asked for on the agent's
+ *    plate. When there is genuinely nothing else the line is still planned and
+ *    marked `needsException: 'R1'`, which is the agent's cue to ask for G2
+ *    rather than to quietly re-plan;
  *  - shorten an order to make a ratio look right. If a limit cannot be met the
  *    status is `INFEASIBLE` and the best plan found comes back with it.
  *
@@ -185,16 +188,16 @@ function decideStatus(request: {
   capBreached: boolean;
 }): AllocationStatus {
   const { lines, metrics, params } = request;
+  if (request.unmetCount > 0 || request.capBreached) {
+    return 'INFEASIBLE';
+  }
   if (lines.length === 0) {
-    // Nothing had to be bought, so nothing is wrong. A requirement already
-    // covered by stock is not an allocation that failed (F1).
+    // Nothing had to be bought, so nothing is wrong — not even the supplier
+    // floor, which is a rule about how spend is spread and not about spending.
+    // A requirement already covered by stock is not a failed allocation (F1).
     return 'OK';
   }
-  if (
-    request.unmetCount > 0 ||
-    request.capBreached ||
-    metrics.supplierCount < params.minSuppliers
-  ) {
+  if (metrics.supplierCount < params.minSuppliers) {
     return 'INFEASIBLE';
   }
   return lines.some((line) => line.needsException !== null) ? 'OK_WITH_EXCEPTIONS' : 'OK';
@@ -231,9 +234,20 @@ export function allocate(input: AllocationInput, params: AllocationParams): Allo
 
   const capRupiah =
     (plannedTotalRupiah(candidates) * params.maxSupplierShareBasisPoints) / BASIS_POINT_SCALE;
-  fillRequirements({ state, candidates, capRupiah });
-  // Whatever the cap left unbought is bought anyway, then moved: see fill.ts.
-  fillRequirements({ state, candidates, capRupiah: null });
+  // Three passes, in this order and for the reason given in fill.ts: under the
+  // cap, then over it, then — only for what is still missing — above the
+  // ceiling.
+  fillRequirements({ state, candidates, options: { capRupiah, withinReferenceOnly: true } });
+  fillRequirements({
+    state,
+    candidates,
+    options: { capRupiah: null, withinReferenceOnly: true },
+  });
+  fillRequirements({
+    state,
+    candidates,
+    options: { capRupiah: null, withinReferenceOnly: false },
+  });
 
   const repairReasons: AllocationReason[] = [];
   for (let round = 0; round < 2; round += 1) {

@@ -103,7 +103,11 @@ function moveQuantity(request: {
 
   const added = state.add(to.offer, removed, to.tags);
   if (added < removed) {
-    state.add(from.offer, removed - added, []);
+    // Back where it came from, tags and all. The entry may already have been
+    // dropped for reaching zero, so the tags are handed over explicitly rather
+    // than left to a lookup that would find nothing and re-create the line with
+    // no reason on it.
+    state.add(from.offer, removed - added, [...from.tags]);
   }
   if (added > 0n && request.fromTag !== undefined) {
     state.tag(from.offer.offerId, request.fromTag);
@@ -320,7 +324,15 @@ function worstOffender(state: AllocationState, params: AllocationParams): Offend
   return worst === undefined ? null : { supplierId: worst[0], amountRupiah: worst[1] };
 }
 
-/** The first candidate other than `offender` that can take more value. */
+/**
+ * The first candidate other than `offender` that can take more value.
+ *
+ * Within the ceiling only, like every other repair. Moving value to a supplier
+ * over the HET/HAP to satisfy R2 would trade a breach that cannot be waived for
+ * one that can, and would quietly put a G2 request on the agent's plate that
+ * nobody asked for. When no acceptable supplier has room the breach is reported
+ * instead, and the caller answers `INFEASIBLE`.
+ */
 function receiver(request: {
   state: AllocationState;
   candidates: IngredientCandidates;
@@ -328,11 +340,13 @@ function receiver(request: {
   capRupiah: bigint;
 }): AllocationOffer | null {
   const { state, candidates, offenderId, capRupiah } = request;
+  const ceiling = candidates.requirement.referencePriceRupiah;
   return (
     candidates.offers.find(
       (offer) =>
         offer.supplierId !== offenderId &&
         state.spareCapacity(offer) > 0n &&
+        (ceiling === null || offer.unitPriceRupiah <= ceiling) &&
         (state.totalsBySupplier().get(offer.supplierId) ?? 0n) < capRupiah,
     ) ?? null
   );
