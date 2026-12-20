@@ -56,14 +56,14 @@ const DAY_ONE = new Date('2027-01-04T03:00:00.000Z');
 /**
  * The next morning, which is when the agent asks again.
  *
- * Two rounds rather than one, because of what the mock does and what R2 asks
- * for. A supplier's answer is decided per calendar day (`decideRfqOutcome`), and
- * on 4 January six of the twenty stay silent or refuse: fourteen answer, one
- * short of R2's floor of fifteen suppliers. One round therefore cannot satisfy
- * R2 from quotes in hand, and `allocate_suppliers` is right to say INFEASIBLE —
- * which is a fact about the kitchen's day, not about the solver. A real run
- * asks again the next day, which is what the limit of one RFQ per supplier per
- * day permits and what this test does.
+ * Two rounds rather than one, and no longer because one is not enough. A
+ * supplier's answer is decided per calendar day (`decideRfqOutcome`), and with
+ * nineteen ordinary suppliers one round now clears R2's floor on every service
+ * date of the period — `rfq-coverage.int-spec.ts` is what proves that, date by
+ * date. The second round stays because this test is about the solver's loader
+ * and not about the floor: asking again on the second morning is what a real
+ * run does with the suppliers that said nothing on the first, and it gives the
+ * allocation a wider set of quotes to be judged on than the minimum.
  */
 const DAY_TWO = new Date('2027-01-05T03:00:00.000Z');
 

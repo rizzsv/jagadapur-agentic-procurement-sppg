@@ -164,7 +164,7 @@ HET/HAP **tetap di `ReferencePrice`** (per komoditas, zona, berlaku sejak), tida
 | Bahan | ±40 bahan + satuan | daftar komoditas Panel Harga |
 | Harga acuan | HET beras, HAP komoditas lain (Dossier tabel 2.2) | tulis tangan + sumber |
 | Harga pemasok | Harga nasional 3 Des 2026 ± variasi acak ~15% **[Asumsi]** | skrip, seed acak tetap |
-| Pemasok | 20 fiktif, 12 lokal | Faker locale `id_ID`, seed tetap |
+| Pemasok | 24 fiktif, 15 lokal (62,5%) — lihat "Kenapa 24" di bawah | tulis tangan, kode alami tetap |
 | Menu | 10 hari, 2 kelompok porsi (40% Rp8.000, 60% Rp10.000) **[Asumsi]** | tulis tangan, tanpa klaim gizi |
 | Gramasi | beras 75 g, ayam 70 g, bawang merah 5 g, bawang putih 3 g, cabai 2 g **[Asumsi]**; bahan non-KG pakai `unitsPerPortion` (lihat §2 Format `MenuPlan.items`) | parameter |
 
@@ -172,12 +172,22 @@ HET/HAP **tetap di `ReferencePrice`** (per komoditas, zona, berlaku sejak), tida
 
 Layanan tiruan **tidak punya tabel sendiri**. Apa yang dijual siapa, dengan harga berapa, diturunkan dari baris `Supplier` dan `Ingredient` yang kebetulan ada di database, jadi mock otomatis mengikuti seed apa pun isinya:
 
-- **Siapa menjual apa** — hash `(kode pemasok, kode bahan)` menentukan, dengan ambang ~40% katalog per pemasok. Satu pemasok **dijangkarkan** per bahan (hash `(kode bahan, 'anchor')` atas daftar kode pemasok terurut) supaya tidak ada bahan yang tidak dijual siapa pun: mungkin saja dengan 20 pemasok, pasti terjadi dengan 2 pemasok di sebuah test.
+- **Siapa menjual apa** — hash `(kode pemasok, kode bahan)` menentukan, dengan ambang ~40% katalog per pemasok. Satu pemasok **dijangkarkan** per bahan (hash `(kode bahan, 'anchor')` atas daftar kode pemasok terurut) supaya tidak ada bahan yang tidak dijual siapa pun: mungkin saja dengan 24 pemasok, pasti terjadi dengan 2 pemasok di sebuah test. Catatan untuk siapa pun yang menambah pemasok: jangkar dihitung atas **daftar kode terurut**, jadi menambah satu kode bisa memindahkan jangkar bahan lain — menambah cakupan di satu pemasok dan menghapusnya di pemasok lain.
 - **Harga** — HET/HAP dari `ReferencePrice` untuk zona `Sppg` pemasok itu, ±15% dari hash `(kode pemasok, kode bahan, tanggal layanan)`. Bahan tanpa harga acuan dapat harga dari pita bersemai Rp8.000–Rp60.000; itu fiksi, dan `get_reference_price` tetap melaporkan ketiadaan batas acuan.
 - **Stok tersedia** — pita per satuan, supaya 250 kg beras dan 2.500 butir telur sama-sama masuk akal.
 - **Bahan `isProhibited`** tidak pernah muncul di lokapasar maupun di penawaran RFQ.
 
 Seed konstan di kode, bukan env: determinisme yang bergantung konfigurasi bukan determinisme.
+
+### Kenapa 24 pemasok, bukan 20 (KAN-12 lanjutan)
+
+Seed mula-mula punya 20 pemasok: 15 biasa + 5 skenario. Lima belas pemasok biasa persis sebanyak lantai R2 (minimal 15 pemasok berbeda di set draf PO) — tapi itu benar hanya kalau **semuanya menjawab**, dan mock tidak begitu. Jawaban satu pemasok diputuskan per hari kalender (`decideRfqOutcome`): ~12% menolak dan ~15% diam, jadi satu putaran `request_quotes` hanya menjangkau ~73% pemasok biasa. Hasilnya di 4 Januari 2027: **14 pemasok menjawab** — satu di bawah lantai — sehingga alokasi satu hari selalu `INFEASIBLE` padahal rencananya sendiri sehat. Demo satu hari karena itu tidak pernah bisa ditunjukkan dari satu putaran RFQ.
+
+Empat pemasok biasa ditambahkan (`SUP-GUNA-16`, `SUP-REJEKI-17`, `SUP-HIJAU-18`, `SUP-TANAM-19`), jadi 19 biasa + 5 skenario = 24. Dengan itu tanggal **terburuk** di periode aktif menjawab 16 — satu di atas lantai, supaya satu penolakan sial tidak langsung menjatuhkannya lagi. Tiga dari empat lokal, jadi bagian lokal 15/24 = 62,5% dan target ≥50% tetap longgar.
+
+Perbaikannya **hanya data**: mock, solver, aturan R1–R10, `RuleConfig`, prompt, dan orkestrator tidak disentuh. Keempat kode dipilih supaya di antara mereka terbawa lima komoditas yang paling sering kurang di alokasi sepuluh hari (`BERAS-PREMIUM`, `DAUN-SALAM`, `KETUMBAR-BUBUK`, `KOL`, `KUNYIT`) — sebaran komoditas tiap pemasok diturunkan dari kodenya oleh mock, jadi yang bisa dipilih adalah kodenya, bukan daftar jualannya.
+
+Lantai per tanggal diuji, bukan diasumsikan: `rfq-coverage.int-spec.ts` menjalankan satu putaran untuk **tiap** tanggal layanan periode aktif. Golden run hanya membuktikan 4 Januari, dan jawaban mock adalah fungsi dari tanggal — "jalan di tanggal 4" bukan klaim yang sama dengan "jalan di demo".
 
 ### Kode pemasok skenario (dipakai T-23)
 

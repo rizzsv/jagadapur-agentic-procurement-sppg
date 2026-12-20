@@ -308,6 +308,13 @@ describe('golden run agen di atas Postgres', () => {
       await tools.runTool('allocate_suppliers', { serviceDates: [SERVICE_DATE] }, ctx),
     ) as AllocateSuppliersSummary;
 
+    const complianceData =
+      (auditEvents.find((event) => event.action === 'COMPLIANCE_CHECKED')?.data as {
+        verdict?: string;
+        failedRules?: readonly string[];
+        resultCount?: number;
+      } | null) ?? null;
+
     // Printed before the assertions on purpose. These two figures are what the
     // demo and the pull request both quote, and they are worth having in the
     // log even on the runs where an assertion below fails.
@@ -327,6 +334,10 @@ describe('golden run agen di atas Postgres', () => {
           poDraftCount: drafts.length,
         },
         run: { status: run.status, toolCallCount: run.toolCallCount, steps: run.steps.length },
+        // Read back off the trail rather than from the tool: the run's own
+        // `check_compliance` happened inside the orchestrator, and the verdict
+        // the trail recorded is the one that actually governed the run.
+        kepatuhan: complianceData,
         jejakAudit: {
           auditEventCount: auditEvents.length,
           agentStepCount: run.steps.length,
@@ -368,11 +379,25 @@ describe('golden run agen di atas Postgres', () => {
     // One RFQ round reached every active supplier of those commodities.
     expect(quotes.length).toBeGreaterThan(0);
 
+    // --- KAN-12: the demo has to work from ONE round ---------------------
+    //
+    // These four were a report before they were an assertion, and that is
+    // exactly how the demo risk survived as long as it did: the run printed
+    // `INFEASIBLE` into the CI log every time and nothing failed. A target
+    // nobody asserts is a target nobody keeps.
+    //
+    // Sixteen rather than R2's fifteen: the floor is what the rule needs, one
+    // above it is what a single unlucky refusal needs. Per-date coverage over
+    // the whole period lives in `rfq-coverage.int-spec.ts`; this is the one
+    // date the whole run is narrated from.
+    expect(answered.size).toBeGreaterThanOrEqual(16);
+    expect(allocation.status).not.toBe('INFEASIBLE');
+    expect(allocation.metrics.supplierCount).toBeGreaterThanOrEqual(15);
+    expect(Number(allocation.metrics.maxShareBasisPoints)).toBeLessThanOrEqual(2_000);
+
     // The allocation wrote drafts a human can look at, one per supplier.
     expect(drafts.length).toBe(new Set(drafts.map((draft) => draft.supplierId)).size);
-    if (allocation.status !== 'INFEASIBLE') {
-      expect(drafts.length).toBeGreaterThan(0);
-    }
+    expect(drafts.length).toBeGreaterThan(0);
 
     // --- T-34: the trail the run left behind ---------------------------
 

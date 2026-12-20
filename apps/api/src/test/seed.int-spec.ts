@@ -215,14 +215,16 @@ describe('synthetic seed against Postgres', () => {
 
   // --- the counts the brief names ---------------------------------------
 
-  it('should create one kitchen, twenty suppliers of which twelve are local, and the catalogue', async () => {
+  it('should create one kitchen, twenty-four suppliers of which fifteen are local, and the catalogue', async () => {
     const counts = await countAll(prisma);
 
     expect(counts.sppg).toBe(1);
     expect(counts.user).toBe(3);
     expect(counts.supplier).toBe(SUPPLIERS.length);
-    expect(counts.supplier).toBe(20);
-    expect(await prisma.supplier.count({ where: { isLocal: true } })).toBe(12);
+    expect(counts.supplier).toBe(24);
+    // Fifteen of twenty-four is 62.5%, comfortably over the 50% DATA.md §4
+    // asks for, which is what lets R3 be demonstrated rather than squeaked.
+    expect(await prisma.supplier.count({ where: { isLocal: true } })).toBe(15);
     expect(counts.ingredient).toBe(INGREDIENTS.length);
     // "Sekitar 40" bahan: cukup untuk menu dan skenario, masih bisa dibaca.
     expect(counts.ingredient).toBeGreaterThanOrEqual(40);
@@ -329,8 +331,8 @@ describe('synthetic seed against Postgres', () => {
     expect(serialised).not.toMatch(/bank/i);
     expect(serialised).not.toContain(previousBankAccountHash(CHANGED_ACCOUNT_SUPPLIER_CODE));
     const listed = data as { count: number; localCount: number };
-    expect(listed.count).toBe(20);
-    expect(listed.localCount).toBe(12);
+    expect(listed.count).toBe(24);
+    expect(listed.localCount).toBe(15);
   });
 
   // --- the seeded scenarios ----------------------------------------------
