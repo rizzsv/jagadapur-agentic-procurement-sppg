@@ -23,15 +23,17 @@
 | `sppgId` | Dapur pemilik rantai. Rantai dihitung per dapur, jadi satu dapur bisa diverifikasi tanpa membaca event dapur lain |
 | `seq` | 1-based, naik satu-satu, tanpa celah, unik `(sppgId, seq)`. Nomor yang hilang = event yang dihapus |
 | `prevHash` | `hash` event sebelumnya; event pertama memakai 64 nol |
-| `hash` | `sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorType, actorId, action, entityType, entityId, runId, stepId, data }))` |
+| `hash` | `sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorType, actorId, action, entityType, entityId, runId, stepId, beforeHash, afterHash, data }))` |
 | `occurredAt` | Waktu aksi, dari clock pemanggil (bukan `Date.now()` di domain). Bagian dari hash |
 | `createdAt` | Waktu baris mendarat. Bukan bagian dari hash |
 | `actorType` | `AGENT` \| `USER` \| `SYSTEM` |
 | `actorId`, `actorRole` | Siapa, bila ada orangnya |
 | `action`, `entityType`, `entityId` | Apa, atas entitas mana. Daftar `action` tertutup (BACKEND.md §4) |
 | `runId`, `stepId` | Run agen dan baris langkah penyebabnya, bila agen yang melakukannya |
-| `beforeHash`, `afterHash` | Hash JSON kanonik entitasnya — bukti perubahan tanpa menyalin datanya |
+| `beforeHash`, `afterHash` | Hash JSON kanonik entitasnya — bukti perubahan tanpa menyalin datanya. **Ikut di-hash**, dan yang kosong ikut sebagai `null` |
 | `data` | Ringkasan saja. Lihat di bawah |
+
+**Kenapa `beforeHash` dan `afterHash` ikut di-hash.** Keduanya adalah cara jejak menjamin entitas yang tidak ia salin. Kalau mereka di luar payload yang di-hash, merekalah satu-satunya bagian event yang bisa ditulis ulang gratis: siapa pun yang mengubah sebuah `PurchaseOrder` di basis data tinggal menyelaraskan digest-nya di sini, dan `GET /audit/verify` tetap menjawab `valid: true` — atas jejak yang kini justru menjamin hasil penyuntingannya. Bidang yang kosong ikut sebagai `null`, bukan dibuang (`canonicalJson` membuang `undefined`, menyimpan `null`), supaya bentuk payload tetap dan event yang memang tidak punya hash entitas tidak menghasilkan byte yang sama dengan event yang hash-nya dihapus.
 
 **Isi `data` yang boleh:** id, nama tool, status, verdict, jumlah baris, total sebagai string, hash, kode aturan, versi parameter. **Yang dilarang:** nomor rekening atau digit rekening, kunci API, isi `content` Gemini, teks `supplierNote` mentah, dan prosa pengguna (goal dicatat sebagai panjangnya saja — ia sudah ada di `AgentRun.goal`, dan menyalin satu-satunya bidang yang bisa dikendalikan penyerang ke dalam hash yang lalu dirender halaman audit tidak ada untungnya).
 

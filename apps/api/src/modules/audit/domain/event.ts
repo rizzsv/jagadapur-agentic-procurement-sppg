@@ -66,6 +66,19 @@ export interface SignedAuditFields {
   entityId: string;
   runId: string | null;
   stepId: string | null;
+  /**
+   * Covered by the hash, and null when there is none.
+   *
+   * These two are the proof that the entity behind the event was not edited
+   * (DATA.md §1a), so leaving them out of the signed payload would have left
+   * the proof itself unprotected: someone with the table could swap an
+   * `afterHash` for the digest of a purchase order they had rewritten, and the
+   * chain would still verify. They stay in the payload as `null` rather than
+   * being dropped, so an event that has no entity hash and an event whose hash
+   * was deleted do not serialise to the same bytes.
+   */
+  beforeHash: string | null;
+  afterHash: string | null;
   data: AuditData | null;
 }
 
@@ -84,6 +97,8 @@ export function toSignedFields(
     entityId: event.entityId,
     runId: event.runId,
     stepId: event.stepId,
+    beforeHash: event.beforeHash,
+    afterHash: event.afterHash,
     data: event.data,
   };
 }

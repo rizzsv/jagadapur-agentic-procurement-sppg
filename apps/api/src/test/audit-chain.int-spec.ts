@@ -4,6 +4,7 @@ import type { PrismaClient } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
 import type { AuditService } from '../modules/audit/application/audit.service.js';
 import type { AuditRecordInput } from '../modules/audit/domain/event.js';
+import { hashEntity } from '../modules/audit/domain/hash.js';
 import { realAudit } from '../modules/audit/test-doubles.js';
 
 import {
@@ -25,7 +26,9 @@ import {
  *  - an event written inside a transaction that then fails is rolled back with
  *    it, so there is no orphan event claiming something happened;
  *  - a row edited behind the trigger's back is found by `verifyActive`, at the
- *    right sequence number. That last one is the demo the judges get to run.
+ *    right sequence number — its payload or its `afterHash` alike, since both
+ *    are inside the chain hash. That last one is the demo the judges get to
+ *    run.
  */
 
 const NOW = new Date('2027-01-04T03:00:00.000Z');
@@ -68,6 +71,23 @@ describe('rantai AuditEvent di atas Postgres', () => {
       beforeHash: null,
       afterHash: null,
       data: { tool: 'get_menu_plan', status: 'OK', durationMs: index },
+    };
+  }
+
+  /**
+   * The one event in these chains that carries an entity hash.
+   *
+   * Modelled on what `AllocationRepository` actually writes: a
+   * `PO_DRAFTS_CREATED` over the period, with the digest of the drafts in
+   * `afterHash`. The column is what this test tampers with, so it has to hold
+   * something to begin with.
+   */
+  function draftsEvent(index: number): AuditRecordInput {
+    return {
+      ...event(index),
+      action: 'PO_DRAFTS_CREATED',
+      afterHash: hashEntity({ number: 'PO-DRAFT-P4-SUP-001', totalRupiah: 1_200_000n }),
+      data: { poDraftCount: 2, status: 'OK' },
     };
   }
 
@@ -195,6 +215,66 @@ describe('rantai AuditEvent di atas Postgres', () => {
     expect(verification.valid).toBe(false);
     expect(verification.brokenAtSeq).toBe(3);
     expect(verification.lastSeq).toBe(2);
+    expect(verification.reason).toContain('sudah diubah');
+  });
+
+  it('mengembalikan valid:false setelah afterHash satu event diubah lewat SQL', async () => {
+    // The same demo, aimed at the proof instead of the payload. A
+    // `PO_DRAFTS_CREATED` event names the digest of the purchase orders it
+    // wrote; rewrite an order in the database and the digest here is what you
+    // would have to bring into line to keep the trail agreeing with you. It is
+    // covered by the chain hash, so bringing it into line is what breaks it.
+    for (let index = 1; index <= 5; index += 1) {
+      await audit.recordAlone(index === 3 ? draftsEvent(index) : event(index));
+    }
+    expect((await audit.verifyActive()).valid).toBe(true);
+
+    const forged = hashEntity({ number: 'PO-DRAFT-PALSU', totalRupiah: 9_900_000n });
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "AuditEvent" DISABLE TRIGGER "AuditEvent_append_only"',
+    );
+    await prisma.$executeRawUnsafe(
+      `UPDATE "AuditEvent" SET "afterHash" = '${forged}' WHERE "seq" = 3`,
+    );
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "AuditEvent" ENABLE TRIGGER "AuditEvent_append_only"',
+    );
+
+    // The edit really landed: the test would otherwise pass for the wrong
+    // reason if the trigger had refused it.
+    const row = await prisma.auditEvent.findFirstOrThrow({
+      where: { seq: 3 },
+      select: { afterHash: true },
+    });
+    expect(row.afterHash).toBe(forged);
+
+    const verification = await audit.verifyActive();
+
+    expect(verification.valid).toBe(false);
+    expect(verification.brokenAtSeq).toBe(3);
+    expect(verification.lastSeq).toBe(2);
+    expect(verification.reason).toContain('sudah diubah');
+  });
+
+  it('mengembalikan valid:false ketika afterHash satu event dihapus lewat SQL', async () => {
+    // Erasing a digest is the cheaper edit, and `null` stays in the signed
+    // payload as `null` precisely so that it is not a free one.
+    for (let index = 1; index <= 4; index += 1) {
+      await audit.recordAlone(index === 2 ? draftsEvent(index) : event(index));
+    }
+
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "AuditEvent" DISABLE TRIGGER "AuditEvent_append_only"',
+    );
+    await prisma.$executeRawUnsafe(`UPDATE "AuditEvent" SET "afterHash" = NULL WHERE "seq" = 2`);
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "AuditEvent" ENABLE TRIGGER "AuditEvent_append_only"',
+    );
+
+    const verification = await audit.verifyActive();
+
+    expect(verification.valid).toBe(false);
+    expect(verification.brokenAtSeq).toBe(2);
     expect(verification.reason).toContain('sudah diubah');
   });
 

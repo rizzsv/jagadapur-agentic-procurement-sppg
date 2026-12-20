@@ -44,7 +44,7 @@
 { "valid": false, "brokenAtSeq": 3, "lastSeq": 2, "reason": "Hash event 3 tidak cocok dengan isinya. Baris ini sudah diubah." }
 ```
 
-Hapus satu baris alih-alih mengubahnya, dan jawabannya menyebut celah nomor urutnya. Perbaiki juga `hash` baris yang diubah, dan rantai tetap putus di baris **berikutnya**, karena baris berikutnya menyebut hash yang lama. Satu-satunya cara memalsukan jejak tanpa ketahuan adalah menulis ulang setiap event sesudahnya — dan `AGENT_RUN_STARTED` dari run berikutnya akan tetap tidak cocok.
+Ubah `afterHash`-nya saja alih-alih `data`-nya — digest yang menjamin sebuah `PurchaseOrder` — dan jawabannya sama: hash entitas ikut di-hash rantai (DATA.md §1a), jadi menyelaraskan digest dengan order yang sudah ditulis ulang justru yang memutus rantainya. Hapus satu baris alih-alih mengubahnya, dan jawabannya menyebut celah nomor urutnya. Perbaiki juga `hash` baris yang diubah, dan rantai tetap putus di baris **berikutnya**, karena baris berikutnya menyebut hash yang lama. Satu-satunya cara memalsukan jejak tanpa ketahuan adalah menulis ulang setiap event sesudahnya — dan `AGENT_RUN_STARTED` dari run berikutnya akan tetap tidak cocok.
 
 Ketiga langkah ini ada sebagai test integrasi (`src/test/audit-chain.int-spec.ts`), jadi yang dijanjikan di sini diuji di CI, bukan cuma dijanjikan.
 

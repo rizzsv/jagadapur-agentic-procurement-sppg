@@ -73,6 +73,8 @@ describe('hashChainLink', () => {
     const signed = toSignedFields({ ...INPUT, seq: 1 });
     const reordered = {
       data: signed.data,
+      afterHash: signed.afterHash,
+      beforeHash: signed.beforeHash,
       stepId: signed.stepId,
       runId: signed.runId,
       entityId: signed.entityId,
@@ -103,6 +105,41 @@ describe('hashChainLink', () => {
     const tampered = link({ data: { ...INPUT.data, poDraftCount: 13 } });
 
     expect(tampered.hash).not.toBe(link().hash);
+  });
+
+  it('should change when afterHash changes, so an entity proof cannot be swapped', () => {
+    // The attack this closes: `afterHash` is the proof that the purchase order
+    // behind the event was not edited. Leave it out of the signed payload and
+    // someone who rewrites the order can replace its digest here and the chain
+    // still verifies — the trail would then vouch for the rewritten order.
+    const honest = link({ afterHash: hashEntity({ totalRupiah: 1_200_000n }) });
+    const forged = link({ afterHash: hashEntity({ totalRupiah: 9_900_000n }) });
+
+    expect(forged.hash).not.toBe(honest.hash);
+  });
+
+  it('should change when beforeHash changes', () => {
+    const honest = link({ beforeHash: hashEntity({ status: 'DRAFT' }) });
+    const forged = link({ beforeHash: hashEntity({ status: 'APPROVED' }) });
+
+    expect(forged.hash).not.toBe(honest.hash);
+  });
+
+  it('should change when an entity hash is erased, which is the cheapest edit', () => {
+    const named = link({ afterHash: hashEntity({ totalRupiah: 1_200_000n }) });
+    const erased = link({ afterHash: null });
+
+    expect(erased.hash).not.toBe(named.hash);
+  });
+
+  it('should keep a null entity hash in the payload rather than dropping it', () => {
+    // `canonicalJson` drops `undefined` but keeps `null`, and the chain relies
+    // on that: an event that never had an entity hash and an event whose hash
+    // was deleted must not serialise to the same bytes.
+    const payload = canonicalJson({ ...toSignedFields({ ...INPUT, seq: 1 }) });
+
+    expect(payload).toContain('"beforeHash":null');
+    expect(payload).toContain('"afterHash":null');
   });
 
   it('should change when the clock changes by one millisecond', () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import { toSignedFields, type AuditChainLink } from './event.js';
-import { GENESIS_HASH, hashChainLink } from './hash.js';
+import { GENESIS_HASH, hashChainLink, hashEntity } from './hash.js';
 import { verifyChain } from './verify.js';
 
 /**
@@ -14,8 +14,18 @@ import { verifyChain } from './verify.js';
 
 const AT = new Date('2027-01-04T03:00:00.000Z');
 
-/** A chain of `count` well-formed events. */
-function buildChain(count: number): AuditChainLink[] {
+/**
+ * A chain of `count` well-formed events.
+ *
+ * `afterHashOf` lets a test build a trail whose events name the entity they
+ * changed, which is what every real write does — an allocation records the
+ * digest of each draft it wrote. The default is a trail without one, because
+ * the actions that change no data have none.
+ */
+function buildChain(
+  count: number,
+  afterHashOf: (seq: number) => string | null = () => null,
+): AuditChainLink[] {
   const events: AuditChainLink[] = [];
   let prevHash = GENESIS_HASH;
 
@@ -35,7 +45,7 @@ function buildChain(count: number): AuditChainLink[] {
       runId: 'run-1',
       stepId: `step-${String(seq)}`,
       beforeHash: null,
-      afterHash: null,
+      afterHash: afterHashOf(seq),
       data: { tool: 'get_menu_plan', status: 'OK', durationMs: seq },
     };
     const hash = hashChainLink(prevHash, toSignedFields(base));
@@ -152,5 +162,87 @@ describe('verifyChain', () => {
 
     expect(result.lastSeq).toBe(3);
     expect(result.lastHash).toBe(events[2]?.hash);
+  });
+});
+
+/**
+ * The fifth way, and the one the first four missed: editing the proof itself.
+ *
+ * `beforeHash` and `afterHash` are how the trail vouches for an entity it did
+ * not copy. While they sat outside the signed payload, they were the one part
+ * of an event that could be rewritten for free — so a purchase order could be
+ * edited and its digest here quietly brought into line, and `GET /audit/verify`
+ * would have answered `valid: true` over a trail that now vouched for the
+ * rewrite. Each of these must break at the edited event, not at the next one:
+ * the row's own hash no longer matches its own fields.
+ */
+describe('verifyChain, atas hash entitas', () => {
+  /** A distinct, well-formed digest per event, the way a real write leaves one. */
+  const draftHash = (seq: number): string => hashEntity({ number: `PO-DRAFT-${String(seq)}` });
+
+  it('should accept a chain whose events name the entity they changed', () => {
+    const result = verifyChain(buildChain(5, draftHash));
+
+    expect(result.valid).toBe(true);
+    expect(result.brokenAtSeq).toBeNull();
+  });
+
+  it("should detect one event's afterHash being swapped for another digest", () => {
+    const events = buildChain(5, draftHash);
+    const tampered = events.map((event, index) =>
+      index === 2 ? { ...event, afterHash: hashEntity({ number: 'PO-DRAFT-PALSU' }) } : event,
+    );
+
+    const result = verifyChain(tampered);
+
+    expect(result.valid).toBe(false);
+    expect(result.brokenAtSeq).toBe(3);
+    expect(result.reason).toContain('sudah diubah');
+    // Good up to the event before it, which is what the panel shows.
+    expect(result.lastSeq).toBe(2);
+  });
+
+  it("should detect one event's afterHash being erased to null", () => {
+    const events = buildChain(5, draftHash);
+    const tampered = events.map((event, index) =>
+      index === 3 ? { ...event, afterHash: null } : event,
+    );
+
+    const result = verifyChain(tampered);
+
+    expect(result.valid).toBe(false);
+    expect(result.brokenAtSeq).toBe(4);
+    expect(result.reason).toContain('sudah diubah');
+  });
+
+  it("should detect one event's beforeHash being filled in after the fact", () => {
+    const events = buildChain(5, draftHash);
+    const tampered = events.map((event, index) =>
+      index === 1 ? { ...event, beforeHash: hashEntity({ status: 'DRAFT' }) } : event,
+    );
+
+    const result = verifyChain(tampered);
+
+    expect(result.valid).toBe(false);
+    expect(result.brokenAtSeq).toBe(2);
+    expect(result.reason).toContain('sudah diubah');
+  });
+
+  it('should still break at the next event when the edit was rehashed', () => {
+    // The same hard case as above, now for an entity hash: edit `afterHash`
+    // *and* recompute the row's own hash, and event 4 still names the old one.
+    const events = buildChain(5, draftHash);
+    const third = events[2];
+    if (third === undefined) {
+      throw new Error('chain uji terlalu pendek');
+    }
+    const edited = { ...third, afterHash: hashEntity({ number: 'PO-DRAFT-PALSU' }) };
+    const rehashed = { ...edited, hash: hashChainLink(edited.prevHash, toSignedFields(edited)) };
+
+    const result = verifyChain([...events.slice(0, 2), rehashed, ...events.slice(3)]);
+
+    expect(result.valid).toBe(false);
+    expect(result.brokenAtSeq).toBe(4);
+    expect(result.reason).toContain('Rantai terputus');
   });
 });
