@@ -1,10 +1,17 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 
 import {
+  normaliseGoldenEvents,
+  parseGoldenRunFixture,
   parsePortionGroups,
   parseRupiah,
   PurchaseOrderLinesSchema,
+  type AgentEvent,
   type AllocateSuppliersSummary,
+  type GoldenRunFrame,
   type ToolName,
 } from '@dapurjaga/shared';
 
@@ -62,6 +69,20 @@ import { ACTIVE_PERIOD_SEQUENCE, SPPG_CODE, seedAll } from '../../prisma/seed/in
 
 /** One service date, as the brief asks: the agent's "belanja untuk besok". */
 const SERVICE_DATE = '2027-01-04';
+
+/**
+ * The committed stream fixture, read off disk.
+ *
+ * Read rather than imported so a missing or malformed file fails inside the
+ * test with the path in the message, instead of at module load before any test
+ * name has been printed.
+ */
+function readGoldenRunFixture(): GoldenRunFrame[] {
+  const path = fileURLToPath(
+    new URL('../../../../packages/shared/fixtures/agent-run-golden.events.json', import.meta.url),
+  );
+  return parseGoldenRunFixture(JSON.parse(readFileSync(path, 'utf8')) as unknown);
+}
 const RUN_CLOCK = new Date('2027-01-04T03:00:00.000Z');
 
 /** Most commodities one RFQ may ask about (BACKEND.md §5). */
@@ -236,6 +257,7 @@ describe('golden run agen di atas Postgres', () => {
       startedAt: RUN_CLOCK,
       periodId,
       createdById,
+      createdByRole: 'PENGAWAS_KEUANGAN',
       goal: `Siapkan belanja untuk ${SERVICE_DATE}.`,
       promptVersion: PROMPT_VERSION,
       model: 'scripted',
@@ -261,6 +283,11 @@ describe('golden run agen di atas Postgres', () => {
       textTurn('Belanja 4 Januari sudah dialokasikan dari penawaran yang masuk.'),
     ]);
 
+    // Every event the stream would have sent, in order. Collected here rather
+    // than read back from the database because the stream is the contract the
+    // panel is built on, and the bus is where it is decided (KAN-23).
+    const streamed: AgentEvent[] = [];
+
     const outcome = await orchestrator.run(
       {
         runId,
@@ -270,9 +297,21 @@ describe('golden run agen di atas Postgres', () => {
         ctx,
       },
       (event) => {
+        streamed.push(event);
         bus.emit(event);
       },
     );
+
+    // The fixture Jonathan builds T-35 against (KAN-23), locked.
+    //
+    // Printed before it is compared, so a mismatch hands over the new file in
+    // the CI log instead of only reporting that two long arrays differ.
+    // Regenerating is then a copy, and the diff is what somebody has to explain.
+    const goldenFrames = normaliseGoldenEvents(streamed);
+    process.stdout.write(
+      `AGENT_GOLDEN_RUN_EVENTS${JSON.stringify(goldenFrames, null, 2)}AGENT_GOLDEN_RUN_EVENTS_END\n`,
+    );
+    expect(goldenFrames).toStrictEqual(readGoldenRunFixture());
 
     const run = await prisma.agentRun.findUniqueOrThrow({
       where: { id: runId },

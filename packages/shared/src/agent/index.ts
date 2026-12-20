@@ -9,4 +9,5 @@
 
 export * from './agent-run.js';
 export * from './events.js';
+export * from './golden-run-fixture.js';
 export * from './plan.js';

@@ -1,0 +1,237 @@
+[
+  {
+    "event": "plan.created",
+    "data": {
+      "event": "plan.created",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:00.000Z",
+      "plan": {
+        "steps": [
+          {
+            "id": "s1",
+            "tujuan": "Lihat menu 4 Januari 2027",
+            "tool": "get_menu_plan"
+          },
+          {
+            "id": "s2",
+            "tujuan": "Hitung kebutuhan bahan hari itu",
+            "tool": "compute_requirements"
+          },
+          {
+            "id": "s3",
+            "tujuan": "Kurangi dengan stok yang ada",
+            "tool": "get_inventory"
+          },
+          {
+            "id": "s4",
+            "tujuan": "Minta penawaran untuk bahan yang kurang",
+            "tool": "request_quotes"
+          },
+          {
+            "id": "s5",
+            "tujuan": "Baca penawaran yang masuk",
+            "tool": "collect_quotes"
+          },
+          {
+            "id": "s6",
+            "tujuan": "Bagi kebutuhan ke pemasok",
+            "tool": "allocate_suppliers"
+          },
+          {
+            "id": "s7",
+            "tujuan": "Periksa aturan atas draf",
+            "tool": "check_compliance"
+          }
+        ]
+      },
+      "promptVersion": "v1"
+    }
+  },
+  {
+    "event": "step.started",
+    "data": {
+      "event": "step.started",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:01.000Z",
+      "sequence": 1,
+      "toolName": "get_menu_plan",
+      "planStepId": null
+    }
+  },
+  {
+    "event": "step.completed",
+    "data": {
+      "event": "step.completed",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:02.000Z",
+      "sequence": 1,
+      "toolName": "get_menu_plan",
+      "ok": true,
+      "summary": "get_menu_plan selesai",
+      "errorCode": null,
+      "durationMs": 0
+    }
+  },
+  {
+    "event": "step.started",
+    "data": {
+      "event": "step.started",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:03.000Z",
+      "sequence": 2,
+      "toolName": "compute_requirements",
+      "planStepId": null
+    }
+  },
+  {
+    "event": "step.completed",
+    "data": {
+      "event": "step.completed",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:04.000Z",
+      "sequence": 2,
+      "toolName": "compute_requirements",
+      "ok": true,
+      "summary": "compute_requirements selesai",
+      "errorCode": null,
+      "durationMs": 0
+    }
+  },
+  {
+    "event": "step.started",
+    "data": {
+      "event": "step.started",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:05.000Z",
+      "sequence": 3,
+      "toolName": "get_inventory",
+      "planStepId": null
+    }
+  },
+  {
+    "event": "step.completed",
+    "data": {
+      "event": "step.completed",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:06.000Z",
+      "sequence": 3,
+      "toolName": "get_inventory",
+      "ok": true,
+      "summary": "get_inventory selesai",
+      "errorCode": null,
+      "durationMs": 0
+    }
+  },
+  {
+    "event": "step.started",
+    "data": {
+      "event": "step.started",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:07.000Z",
+      "sequence": 4,
+      "toolName": "request_quotes",
+      "planStepId": null
+    }
+  },
+  {
+    "event": "step.completed",
+    "data": {
+      "event": "step.completed",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:08.000Z",
+      "sequence": 4,
+      "toolName": "request_quotes",
+      "ok": true,
+      "summary": "request_quotes selesai",
+      "errorCode": null,
+      "durationMs": 0
+    }
+  },
+  {
+    "event": "step.started",
+    "data": {
+      "event": "step.started",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:09.000Z",
+      "sequence": 5,
+      "toolName": "collect_quotes",
+      "planStepId": null
+    }
+  },
+  {
+    "event": "step.completed",
+    "data": {
+      "event": "step.completed",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:10.000Z",
+      "sequence": 5,
+      "toolName": "collect_quotes",
+      "ok": true,
+      "summary": "collect_quotes selesai",
+      "errorCode": null,
+      "durationMs": 0
+    }
+  },
+  {
+    "event": "step.started",
+    "data": {
+      "event": "step.started",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:11.000Z",
+      "sequence": 6,
+      "toolName": "allocate_suppliers",
+      "planStepId": null
+    }
+  },
+  {
+    "event": "step.completed",
+    "data": {
+      "event": "step.completed",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:12.000Z",
+      "sequence": 6,
+      "toolName": "allocate_suppliers",
+      "ok": true,
+      "summary": "allocate_suppliers selesai",
+      "errorCode": null,
+      "durationMs": 0
+    }
+  },
+  {
+    "event": "step.started",
+    "data": {
+      "event": "step.started",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:13.000Z",
+      "sequence": 7,
+      "toolName": "check_compliance",
+      "planStepId": null
+    }
+  },
+  {
+    "event": "step.completed",
+    "data": {
+      "event": "step.completed",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:14.000Z",
+      "sequence": 7,
+      "toolName": "check_compliance",
+      "ok": true,
+      "summary": "check_compliance selesai",
+      "errorCode": null,
+      "durationMs": 0
+    }
+  },
+  {
+    "event": "run.completed",
+    "data": {
+      "event": "run.completed",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:15.000Z",
+      "status": "COMPLETED",
+      "phase": "SOURCE",
+      "toolCallCount": 7,
+      "summary": "Belanja 4 Januari sudah dialokasikan dari penawaran yang masuk.\nAlokasi: OK, 15 pemasok, pangsa terbesar 1669 basis poin, 15 draf PO, 0 baris butuh pengecualian harga.\nPemeriksaan aturan terakhir: PASS_WITH_WARNINGS."
+    }
+  }
+]
