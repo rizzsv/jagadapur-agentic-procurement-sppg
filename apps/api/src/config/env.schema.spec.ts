@@ -9,7 +9,7 @@ import { parseEnv } from './env.schema.js';
 
 const validEnv = {
   DATABASE_URL: 'postgresql://user:pass@localhost:5432/dapurjaga',
-  CORS_ORIGINS: 'http://localhost:3000',
+  WEB_ORIGINS: 'http://localhost:3000',
 } as const;
 
 describe('parseEnv', () => {
@@ -24,7 +24,7 @@ describe('parseEnv', () => {
   });
 
   it('should throw when DATABASE_URL is missing', () => {
-    expect(() => parseEnv({ CORS_ORIGINS: 'http://localhost:3000' })).toThrow(/DATABASE_URL/);
+    expect(() => parseEnv({ WEB_ORIGINS: 'http://localhost:3000' })).toThrow(/DATABASE_URL/);
   });
 
   it('should throw when DATABASE_URL is empty', () => {
@@ -37,18 +37,30 @@ describe('parseEnv', () => {
     );
   });
 
-  it('should throw when CORS_ORIGINS is missing', () => {
-    expect(() => parseEnv({ DATABASE_URL: validEnv.DATABASE_URL })).toThrow(/CORS_ORIGINS/);
+  it('should default WEB_ORIGINS to the local web app', () => {
+    // It gained a default with KAN-31, so that `pnpm dev` and the web app work
+    // with no setup. It is still never `*`: the panel sends `Authorization`,
+    // and a wildcard origin on an API that reads a bearer token invites any
+    // page to spend a token it was handed.
+    expect(parseEnv({ DATABASE_URL: validEnv.DATABASE_URL }).WEB_ORIGINS).toEqual([
+      'http://localhost:3000',
+    ]);
+  });
+
+  it('should still reject a WEB_ORIGINS that is set but malformed', () => {
+    // A default is a convenience for the unset case, not permission to accept
+    // a value that no browser will ever match.
+    expect(() => parseEnv({ ...validEnv, WEB_ORIGINS: 'localhost:3000' })).toThrow(/WEB_ORIGINS/);
   });
 
   it('should list every problem at once rather than only the first', () => {
     try {
-      parseEnv({});
+      parseEnv({ WEB_ORIGINS: 'localhost:3000' });
       throw new Error('parseEnv should have thrown');
     } catch (error) {
       const message = (error as Error).message;
       expect(message).toContain('DATABASE_URL');
-      expect(message).toContain('CORS_ORIGINS');
+      expect(message).toContain('WEB_ORIGINS');
     }
   });
 
@@ -62,16 +74,16 @@ describe('parseEnv', () => {
     }
   });
 
-  it('should split CORS_ORIGINS on commas and trim each entry', () => {
+  it('should split WEB_ORIGINS on commas and trim each entry', () => {
     const env = parseEnv({
       ...validEnv,
-      CORS_ORIGINS: 'http://localhost:3000, https://dapurjaga.vercel.app',
+      WEB_ORIGINS: 'http://localhost:3000, https://dapurjaga.vercel.app',
     });
-    expect(env.CORS_ORIGINS).toEqual(['http://localhost:3000', 'https://dapurjaga.vercel.app']);
+    expect(env.WEB_ORIGINS).toEqual(['http://localhost:3000', 'https://dapurjaga.vercel.app']);
   });
 
   it('should reject a CORS origin that is not a URL', () => {
-    expect(() => parseEnv({ ...validEnv, CORS_ORIGINS: 'localhost:3000' })).toThrow(/CORS_ORIGINS/);
+    expect(() => parseEnv({ ...validEnv, WEB_ORIGINS: 'localhost:3000' })).toThrow(/WEB_ORIGINS/);
   });
 
   it('should coerce PORT to a number', () => {
@@ -112,6 +124,33 @@ describe('parseEnv', () => {
 
   it('should reject an unknown AGENT_MODE', () => {
     expect(() => parseEnv({ ...validEnv, AGENT_MODE: 'turbo' })).toThrow(/AGENT_MODE/);
+  });
+
+  it('should default DEMO_ENDPOINTS to off', () => {
+    // A route that replays a recording as though it were a live agent run is
+    // off unless somebody asks for it, and absent rather than forbidden when
+    // off: a 403 confirms the route exists.
+    expect(parseEnv({ ...validEnv }).DEMO_ENDPOINTS).toBe(false);
+  });
+
+  it('should read DEMO_ENDPOINTS=true as on and nothing else as on', () => {
+    expect(parseEnv({ ...validEnv, DEMO_ENDPOINTS: 'true' }).DEMO_ENDPOINTS).toBe(true);
+    expect(parseEnv({ ...validEnv, DEMO_ENDPOINTS: 'false' }).DEMO_ENDPOINTS).toBe(false);
+    expect(() => parseEnv({ ...validEnv, DEMO_ENDPOINTS: 'yes' })).toThrow(/DEMO_ENDPOINTS/);
+  });
+
+  it('should leave DEMO_AS_OF unset by default', () => {
+    expect(parseEnv({ ...validEnv }).DEMO_AS_OF).toBeUndefined();
+  });
+
+  it('should accept DEMO_AS_OF as a date and refuse a timestamp', () => {
+    // It answers "which day is it". An hour in it would raise a timezone
+    // question the answer does not depend on.
+    expect(parseEnv({ ...validEnv, DEMO_AS_OF: '2027-01-03' }).DEMO_AS_OF).toBe('2027-01-03');
+    expect(() => parseEnv({ ...validEnv, DEMO_AS_OF: '2027-01-03T00:00:00Z' })).toThrow(
+      /DEMO_AS_OF/,
+    );
+    expect(() => parseEnv({ ...validEnv, DEMO_AS_OF: '3 Januari 2027' })).toThrow(/DEMO_AS_OF/);
   });
 
   it('should reject a JWT_SECRET shorter than 32 characters', () => {

@@ -36,14 +36,30 @@ const originSchema = z.string().refine(
 
 const commaSeparatedOrigins = z
   .string()
-  .min(1, 'CORS_ORIGINS tidak boleh kosong')
+  .min(1, 'WEB_ORIGINS tidak boleh kosong')
   .transform((value) =>
     value
       .split(',')
       .map((origin) => origin.trim())
       .filter((origin) => origin.length > 0),
   )
-  .pipe(z.array(originSchema).min(1, 'CORS_ORIGINS harus memuat minimal satu origin'));
+  .pipe(z.array(originSchema).min(1, 'WEB_ORIGINS harus memuat minimal satu origin'));
+
+/**
+ * The development JWT secret, which is not a secret and says so.
+ *
+ * It exists so `pnpm dev` and the web app work with no setup, which is the
+ * whole point of the demo login. Production refuses to start without a real
+ * one, and the API logs a warning naming this value at boot wherever it is in
+ * use: a weak key that nobody mentions is how a demo default reaches
+ * production. It is committed deliberately, so `git grep` finds it and nobody
+ * mistakes it for a leak (SECURITY.md).
+ */
+/** What `pnpm dev` serves the web app on, and the only default origin. */
+export const DEV_WEB_ORIGIN = 'http://localhost:3000';
+
+export const INSECURE_DEV_JWT_SECRET =
+  'dapurjaga-dev-secret-bukan-rahasia-jangan-dipakai-di-produksi';
 
 export const EnvSchema = z
   .object({
@@ -55,7 +71,14 @@ export const EnvSchema = z
     /** Neon direct connection, used by migrations only (DATA.md §6). */
     DIRECT_DATABASE_URL: z.string().startsWith('postgres').optional(),
 
-    CORS_ORIGINS: commaSeparatedOrigins,
+    /**
+     * Browser origins allowed to call this API, comma separated.
+     *
+     * Never `*`: the panel sends `Authorization`, and a wildcard origin on an
+     * API that reads a bearer token invites any page to spend a token it was
+     * handed. The default covers `pnpm dev` and nothing else.
+     */
+    WEB_ORIGINS: z.string().default(DEV_WEB_ORIGIN).pipe(commaSeparatedOrigins),
 
     /** Enables /demo/* and /mock/* (BACKEND.md §2.10). Off unless asked for. */
     DEMO_MODE: z
@@ -85,7 +108,36 @@ export const EnvSchema = z
     GEMINI_API_KEY: z.string().min(1).optional(),
 
     /** At least 32 bytes of randomness (INFRA.md §2). */
-    JWT_SECRET: z.string().min(32).optional(),
+    JWT_SECRET: z.string().min(32, 'JWT_SECRET minimal 32 karakter').optional(),
+
+    /**
+     * What the API treats as "now" when deciding which service date is next.
+     *
+     * The demo data cooks in January 2027, so on any real today the active
+     * period is entirely in the future and the dashboard would say "no service
+     * date left" — the one screen a judge opens first. Setting this to
+     * `2027-01-03` makes 4 January read as tomorrow.
+     *
+     * A date, not a timestamp: it answers "which day is it", and an hour in it
+     * would raise a timezone question the answer does not depend on. It is
+     * read through the clock the dashboard is given, so no date is ever
+     * hardcoded in the code itself.
+     */
+    DEMO_AS_OF: z.iso.date().optional(),
+
+    /**
+     * Enables `/demo/*` fixtures replayed as SSE (BACKEND.md §4).
+     *
+     * Separate from `DEMO_MODE`, which gates the mock supplier portal. This one
+     * gates a route that pretends to be a live agent run, and conflating the
+     * two would mean turning on the mock marketplace also turns on a stream
+     * that is not really happening. Off by default, and a plain 404 when off
+     * rather than a 403: a route that answers 403 confirms it exists.
+     */
+    DEMO_ENDPOINTS: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
 
     /** Commit the image was built from, reported by /health (INFRA.md §7). */
     COMMIT_SHA: z.string().min(1).default('unknown'),

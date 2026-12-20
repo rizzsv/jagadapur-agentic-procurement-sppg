@@ -76,7 +76,7 @@ cp .env.example .env
 |---|---|---|
 | `DATABASE_URL` | ya | Connection string Postgres (lewat pooler saat di Neon) |
 | `DIRECT_DATABASE_URL` | untuk migrasi | Koneksi langsung, dipakai `prisma migrate` |
-| `CORS_ORIGINS` | ya | Daftar origin dipisah koma, harus `http://` atau `https://` dan tanpa path |
+| `WEB_ORIGINS` | ya | Daftar origin dipisah koma, harus `http://` atau `https://` dan tanpa path |
 | `PORT` | tidak | Default 8080 |
 | `NODE_ENV` | tidak | `development` \| `production` \| `test` |
 | `JWT_SECRET` | di production | Minimal 32 karakter |

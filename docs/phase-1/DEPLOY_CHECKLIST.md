@@ -144,7 +144,7 @@ echo "GCP_DEPLOY_SERVICE_ACCOUNT=${DEPLOYER}"
 | `GCP_PROJECT_ID` | `$PROJECT_ID` |
 | `GCP_WORKLOAD_IDENTITY_PROVIDER` | hasil `echo` di langkah 5 |
 | `GCP_DEPLOY_SERVICE_ACCOUNT` | `github-deployer@PROJECT_ID.iam.gserviceaccount.com` |
-| `CORS_ORIGINS` | URL produksi Vercel, mis. `https://dapurjaga.vercel.app` |
+| `WEB_ORIGINS` | URL produksi Vercel, mis. `https://dapurjaga.vercel.app` |
 
 **Repository secret** (tab Secrets):
 
@@ -156,7 +156,7 @@ Lewat CLI:
 
 ```bash
 gh variable set GCP_PROJECT_ID --body "$PROJECT_ID"
-gh variable set CORS_ORIGINS --body "https://GANTI.vercel.app"
+gh variable set WEB_ORIGINS --body "https://GANTI.vercel.app"
 gh secret set DIRECT_DATABASE_URL   # akan minta input, tidak tersimpan di shell history
 ```
 
@@ -200,7 +200,7 @@ Yang diharapkan: `status: "ok"`, `dependencies.database.status: "up"`, dan `vers
 1. Import repo di Vercel, **Root Directory: `apps/web`**.
 2. Framework preset: Next.js. Install dan build command sudah diatur `apps/web/vercel.json`.
 3. Environment variable (Production dan Preview): `NEXT_PUBLIC_API_BASE_URL` = URL Cloud Run dari langkah 8.
-4. Setelah URL produksi Vercel ada, **kembali ke langkah 6** dan isi `CORS_ORIGINS` dengan URL itu, lalu jalankan `deploy.yml` sekali lagi. Tanpa ini browser akan memblokir request dari frontend.
+4. Setelah URL produksi Vercel ada, **kembali ke langkah 6** dan isi `WEB_ORIGINS` dengan URL itu, lalu jalankan `deploy.yml` sekali lagi. Tanpa ini browser akan memblokir request dari frontend.
 
 ## 10. Verifikasi Docker lokal (belum pernah dijalankan)
 
@@ -215,7 +215,7 @@ docker run --rm dapurjaga-api:local whoami
 
 docker run --rm -p 8080:8080 \
   -e DATABASE_URL="postgresql://dapurjaga:localdev@host.docker.internal:5432/dapurjaga" \
-  -e CORS_ORIGINS="http://localhost:3000" \
+  -e WEB_ORIGINS="http://localhost:3000" \
   dapurjaga-api:local
 
 curl -s http://localhost:8080/api/v1/health | jq
