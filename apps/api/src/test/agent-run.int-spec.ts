@@ -468,13 +468,22 @@ describe('golden run agen di atas Postgres', () => {
     }
 
     // No run of eight or more digits anywhere, which is what a bank account
-    // number looks like. The two things the trail legitimately holds that are
-    // that long are taken out first and are checked by name: a sha256 digest,
-    // and a rupiah total written as a string (BACKEND.md §2.4).
-    const withoutHashesAndMoney = payloads
+    // number looks like. Three things the trail legitimately holds are that
+    // long, so each is taken out first and checked by name: a sha256 digest, a
+    // rupiah total written as a string (BACKEND.md §2.4), and a cuid.
+    //
+    // The cuid is the one that was missing, and it made this assertion flaky
+    // rather than wrong: ids are generated per run, and roughly one run in a
+    // handful produced one like `cmxvjtgo70021952v2f7m2bl6`, whose `70021952`
+    // is eight consecutive digits. A green build then depended on the random
+    // ids landing kindly. A cuid is not an account number — it starts with a
+    // letter and is mostly letters — so stripping cuid-shaped tokens narrows
+    // the search to what it was always meant to catch: a bare run of digits.
+    const withoutKnownLongValues = payloads
       .replace(/[0-9a-f]{64}/g, '')
-      .replace(/"totalRupiah":"\d+"/g, '');
-    expect(withoutHashesAndMoney).not.toMatch(/\d{8,}/);
+      .replace(/"totalRupiah":"\d+"/g, '')
+      .replace(/\b[a-z][a-z0-9]{20,}\b/g, '');
+    expect(withoutKnownLongValues).not.toMatch(/\d{8,}/);
 
     // The supplier's own words stay out, Minyakita scenario included.
     expect(payloads.toLowerCase()).not.toContain('minyakita');
