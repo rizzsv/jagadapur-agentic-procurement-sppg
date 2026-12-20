@@ -73,3 +73,40 @@ export const AgentRunDetailSchema = z.strictObject({
   steps: z.array(AgentStepSummarySchema),
 });
 export type AgentRunDetail = z.infer<typeof AgentRunDetailSchema>;
+
+/**
+ * One step as `GET /agent-runs/:id/steps` serves it (T-34 decision 9).
+ *
+ * Fuller than `AgentStepSummary`, because replaying a run means seeing the
+ * arguments a tool was actually called with and the answer it gave, not a
+ * one-line gloss. `modelContent` is still absent and always will be: Gemini's
+ * raw turn, thought signature included, never leaves the database
+ * (AI_AGENT.md §7).
+ */
+export const AgentStepDetailSchema = z.strictObject({
+  sequence: z.int().nonnegative(),
+  type: z.enum(['PLAN', 'MODEL_MESSAGE', 'TOOL_CALL', 'OBSERVATION', 'APPROVAL_WAIT']),
+  toolName: ToolNameSchema.nullable(),
+  /** The arguments after Zod validation, never the raw model output. */
+  args: z.unknown(),
+  /** The concise result the orchestrator kept, never a table dump. */
+  result: z.unknown(),
+  ok: z.boolean(),
+  errorCode: z.string().min(1).nullable(),
+  errorMessage: z.string().min(1).nullable(),
+  /** Which model answered: the primary one, or the fallback (AI_AGENT.md §6). */
+  model: z.string().min(1).nullable(),
+  promptTokens: z.int().nonnegative().nullable(),
+  responseTokens: z.int().nonnegative().nullable(),
+  startedAt: z.iso.datetime().nullable(),
+  durationMs: z.int().nonnegative().nullable(),
+  at: z.iso.datetime(),
+  summary: z.string().max(400),
+});
+export type AgentStepDetail = z.infer<typeof AgentStepDetailSchema>;
+
+export const AgentStepListSchema = z.strictObject({
+  runId: z.string().min(1),
+  steps: z.array(AgentStepDetailSchema),
+});
+export type AgentStepList = z.infer<typeof AgentStepListSchema>;
