@@ -108,7 +108,7 @@ jobs:
             --min-instances 0 \
             --max-instances 3 \
             --timeout 900 \
-            --set-env-vars "NODE_ENV=production,COMMIT_SHA=${GITHUB_SHA},CORS_ORIGINS=${{ vars.CORS_ORIGINS }},AGENT_MODE=live,DEMO_MODE=true" \
+            --set-env-vars "NODE_ENV=production,COMMIT_SHA=${GITHUB_SHA},WEB_ORIGINS=${{ vars.WEB_ORIGINS }},AGENT_MODE=live,DEMO_MODE=true" \
             --set-secrets "DATABASE_URL=dapurjaga-database-url:latest,JWT_SECRET=dapurjaga-jwt-secret:latest,GEMINI_API_KEY=dapurjaga-gemini-api-key:latest" \
             --quiet
 

@@ -44,6 +44,73 @@ apps/web/src/
 9. **Akses:** semua tombol punya label, kontras ≥ 4.5:1, fokus terlihat, bisa dipakai keyboard.
 10. **Data state:** TanStack Query **[Usulan, belum di doc stack]** atau fetch + `useSWR`. Pilih satu di T-22 dan konsisten.
 
+## 3a. Menjalankan API lokal untuk frontend (KAN-31)
+
+Backend-nya sudah siap dipakai; halaman-halamannya yang belum ada. Yang dibutuhkan untuk mulai T-35, T-36, dan T-41:
+
+```bash
+# sekali saja
+cp .env.example .env            # isi DATABASE_URL; JWT_SECRET boleh dikosongkan
+pnpm install
+pnpm --filter @dapurjaga/shared build
+pnpm --filter @dapurjaga/api exec prisma migrate deploy
+pnpm --filter @dapurjaga/api run seed
+
+# tiap kali
+DEMO_AS_OF=2027-01-03 DEMO_ENDPOINTS=true pnpm --filter @dapurjaga/api run dev
+```
+
+Dua env itu yang penting:
+
+- **`DEMO_AS_OF=2027-01-03`** — tanpa ini dashboard benar tetapi kosong. Data demo memasak di Januari 2027, jadi pada "hari ini" yang sungguhan seluruh periode aktif ada di masa depan dan `nextServiceDate` jadi `null`. Dengan ini, 4 Januari terbaca sebagai besok.
+- **`DEMO_ENDPOINTS=true`** — menyalakan `GET /api/v1/demo/agent-run-sample/stream`, yang memutar ulang stream run sungguhan tanpa kunci Gemini. Mati secara bawaan dan **404 saat mati**, jadi kalau route-nya tidak ketemu, itu env-nya.
+
+`WEB_ORIGINS` tidak perlu diisi: bawaannya `http://localhost:3000`, dan itu memang port `pnpm dev` di `apps/web`. `JWT_SECRET` juga tidak perlu — di luar production API memakai kunci pengembangan yang bukan rahasia dan memperingatkannya di log.
+
+### Login di dev
+
+Tidak ada kata sandi. Satu POST menukar peran dengan token:
+
+```bash
+curl -s localhost:8080/api/v1/auth/demo-login \
+  -H 'content-type: application/json' \
+  -d '{"role":"PENGAWAS_KEUANGAN"}'
+```
+
+→ `{ accessToken, expiresAt, user: { id, name, role, sppgId } }`, token berlaku 12 jam. Tiga peran yang ada: `PENGAWAS_KEUANGAN` (Rina — satu-satunya yang boleh `POST /agent-runs`), `KEPALA_SPPG` (Dimas), `MITRA` (Operator Mitra Demo). Ketiganya boleh membaca dashboard, run, langkah, jejak audit, dan stream.
+
+Sisipkan `accessToken` di `Authorization: Bearer …` pada **setiap** request, stream SSE termasuk. Itu sebabnya §3 aturan 6 melarang `EventSource`: ia tidak bisa menyetel header.
+
+Skema Zod untuk login, `/me`, dashboard, dan amplop error sudah ada di `@dapurjaga/shared` — `DemoLoginRequestSchema`, `DemoLoginResponseSchema`, `MeResponseSchema`, `PeriodDashboardSchema`, `ErrorEnvelopeSchema`. Pakai itu, jangan tulis tipe sendiri: kalau field-nya berganti nama, yang gagal adalah build, bukan halaman.
+
+### Fixture stream, untuk membangun panel tanpa backend hidup
+
+`packages/shared/fixtures/agent-run-golden.events.json` memuat urutan event SSE **persis** seperti yang dikirim `GET /agent-runs/:id/stream` untuk golden run 4 Januari 2027. Dua cara memakainya:
+
+```ts
+// 1. Langsung, untuk Storybook, unit test, atau render statis
+import frames from '@dapurjaga/shared/fixtures/agent-run-golden.events.json';
+import { parseGoldenRunFixture } from '@dapurjaga/shared';
+
+const events = parseGoldenRunFixture(frames).map((frame) => frame.data);
+```
+
+```ts
+// 2. Sebagai stream sungguhan, untuk menguji reconnect dan urutan render
+const response = await fetch(`${API}/api/v1/demo/agent-run-sample/stream`);
+// … baca ReadableStream-nya persis seperti stream run sungguhan
+```
+
+Jeda antar event 400 ms, jadi spinner, bug urutan, dan baris yang ter-render dua kali muncul seperti pada run sungguhan — bukan sekaligus di akhir.
+
+Id run dan timestamp di berkas itu **dinormalisasi** supaya diff-nya kosong selama perilakunya tidak berubah: run id selalu `run-golden-2027-01-04`, timestamp mulai `2027-01-03T17:00:00.000Z` naik satu detik per event, `durationMs` nol. Jangan tampilkan durasi dari fixture sebagai angka yang berarti. Semua yang lain — urutan, nama tool, berhasil/gagal, kalimat ringkasan — adalah apa adanya dari run sungguhan.
+
+Kalau golden run menghasilkan urutan berbeda, test integrasi gagal dan mencetak berkas barunya ke log CI. Artinya: berkas ini tidak akan diam-diam basi.
+
+### Env yang dibaca apps/web
+
+Satu saja (§7): `NEXT_PUBLIC_API_BASE_URL=http://localhost:8080`. Nilainya harus salah satu origin di `WEB_ORIGINS` backend dilihat dari sisi seberang — browser mengirim `Origin: http://localhost:3000` dan API hanya menjawab origin yang ia diberi. Ketidakcocokan muncul sebagai request terblokir **tanpa body error**, jadi kalau request gagal tanpa jejak apa pun, periksa pasangan ini lebih dulu.
+
 ## 4. Panel langkah agen (pembeda utama di mata juri)
 
 - Selalu terlihat di samping hasil (desktop: panel kanan; HP: tab).

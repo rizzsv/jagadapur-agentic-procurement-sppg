@@ -11,6 +11,8 @@ import {
 } from '@dapurjaga/shared';
 import type { Observable } from 'rxjs';
 
+import type { AuthenticatedUser } from '../../../common/guards/authenticated-user.js';
+
 import {
   AgentRunRepository,
   type AgentRunRow,
@@ -51,8 +53,11 @@ export class AgentRunService {
    * active version" per tool call could allocate under one set of numbers and
    * be checked under another.
    */
-  public async start(request: StartAgentRunRequest): Promise<StartAgentRunResponse> {
-    const target = await this.resolveTarget();
+  public async start(
+    request: StartAgentRunRequest,
+    requester: AuthenticatedUser,
+  ): Promise<StartAgentRunResponse> {
+    const target = await this.resolveTarget(requester);
     const asOf = this.support.runtime.clock();
     const rules = await this.support.rules.getActive(asOf);
 
@@ -61,6 +66,7 @@ export class AgentRunService {
       periodId: target.periodId,
       startedAt: asOf,
       createdById: target.createdById,
+      createdByRole: requester.role,
       goal: request.goal,
       promptVersion: PROMPT_VERSION,
       model: this.support.runtime.model,
@@ -121,8 +127,18 @@ export class AgentRunService {
     return this.support.events.stream(runId);
   }
 
-  private async resolveTarget(): Promise<RunTargetRow> {
-    const target = await this.runs.findActiveTarget();
+  /**
+   * The period this user's run belongs to.
+   *
+   * Their own kitchen's, from the token. The 404 says "no active period", not
+   * "no active period for you": a caller cannot tell from it whether somebody
+   * else's kitchen has one, which is the only thing they could learn here.
+   */
+  private async resolveTarget(requester: AuthenticatedUser): Promise<RunTargetRow> {
+    const target = await this.runs.findActiveTarget({
+      userId: requester.userId,
+      sppgId: requester.sppgId,
+    });
     if (target === null) {
       throw new NotFoundException({
         error: {

@@ -27,14 +27,26 @@
 | `AGENT_MODE` | api | tidak | `live` / `replay` / `manual`; per T-32 baru `live` yang jalan, dua lainnya ditolak dengan pesan yang menyebut T-54 |
 | `AGENT_MAX_TOOL_CALLS` | api | tidak | `40` — batas panggilan tool per run |
 | `AGENT_MAX_RUN_SECONDS` | api | tidak | `300` — batas waktu per run |
-| `JWT_SECRET` | api | ya | ≥ 32 byte acak |
-| `CORS_ORIGINS` | api | tidak | domain Vercel produksi |
-| `DEMO_MODE` | api | tidak | `true` di live demo |
+| `JWT_SECRET` | api | ya | ≥ 32 karakter. **Wajib di production**; di luar production boleh kosong dan API memakai kunci pengembangan yang bukan rahasia, sambil memperingatkan di log saat boot |
+| `WEB_ORIGINS` | api | tidak | Daftar origin browser dipisah koma. Default `http://localhost:3000`. **Tidak pernah `*`** |
+| `DEMO_MODE` | api | tidak | `true` di live demo; menyalakan `/mock/*` |
+| `DEMO_ENDPOINTS` | api | tidak | `true` menyalakan `GET /demo/agent-run-sample/stream` (putar ulang fixture golden run). Default `false`, dan **404 saat mati** |
+| `DEMO_AS_OF` | api | tidak | Tanggal (`YYYY-MM-DD`) yang dianggap "hari ini" oleh dashboard. Kosong = tanggal sungguhan WIB |
 | `REDIS_URL` | api | ya | **hanya jalur B** |
 | `NEXT_PUBLIC_API_BASE_URL` | web | tidak | URL Cloud Run |
 
 - Semua env divalidasi Zod saat boot; gagal validasi = app tidak start.
 - `.env.example` di repo (tanpa nilai rahasia). `.env*` lain di `.gitignore`.
+
+### Env baru di KAN-31
+
+**`JWT_SECRET`** sudah ada di skema sejak phase 1 tetapi belum dipakai; mulai KAN-31 ia menandatangani token login demo. Yang berubah: di luar production, kosong bukan lagi berarti "tidak dipakai" melainkan "pakai kunci pengembangan". Kunci itu **ada di dalam kode dan sengaja begitu** (`INSECURE_DEV_JWT_SECRET` di `config/env.schema.ts`), supaya `git grep` menemukannya dan tidak ada yang mengira itu kebocoran. Production tetap menolak start tanpa `JWT_SECRET`.
+
+**`CORS_ORIGINS` berganti nama jadi `WEB_ORIGINS`.** Nilainya sama persis dan formatnya sama. Kalau sudah ada `gh variable set CORS_ORIGINS`, setel ulang dengan nama baru sebelum deploy berikutnya — variabel lama akan diabaikan dan API jatuh ke default `http://localhost:3000`, yang di production berarti browser memblokir semua request dari Vercel.
+
+**`DEMO_AS_OF` wajib diisi untuk demo juri.** Tanpa itu dashboard benar tetapi kosong: periode aktif seluruhnya di masa depan, jadi `nextServiceDate` `null`. Isi `2027-01-03` supaya 4 Januari terbaca sebagai besok.
+
+**`DEMO_ENDPOINTS` biarkan `false` di production**, kecuali sengaja dinyalakan saat jendela juri (SECURITY.md).
 
 ## 3. Docker (apps/api)
 

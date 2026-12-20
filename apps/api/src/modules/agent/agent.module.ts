@@ -1,8 +1,11 @@
 import { Module } from '@nestjs/common';
 
 import { AuditModule } from '../audit/audit.module.js';
+import { AuthModule } from '../auth/auth.module.js';
 import { RulesModule } from '../rules/rules.module.js';
 import { ToolsModule } from '../tools/tools.module.js';
+
+import { ActiveUserGuard } from '../../common/guards/active-user.guard.js';
 
 import { AgentHistoryReader } from './application/agent-history.reader.js';
 import { AgentRunSupport } from './application/agent-run-support.js';
@@ -30,7 +33,7 @@ import { AgentRunController } from './presentation/agent-run.controller.js';
 @Module({
   // ConfigModule is global (it holds the environment parsed before Nest was
   // built), so it is not imported here.
-  imports: [AuditModule, RulesModule, ToolsModule],
+  imports: [AuditModule, AuthModule, RulesModule, ToolsModule],
   controllers: [AgentRunController],
   providers: [
     AgentRunRepository,
@@ -42,6 +45,7 @@ import { AgentRunController } from './presentation/agent-run.controller.js';
     AgentHistoryReader,
     Orchestrator,
     AgentRunService,
+    ActiveUserGuard,
   ],
   exports: [AgentRunService, Orchestrator, AgentEventBus],
 })

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 
-import type { Env } from './env.schema.js';
+import { INSECURE_DEV_JWT_SECRET, type Env } from './env.schema.js';
 
 /**
  * Validated configuration, injected rather than read from process.env.
@@ -20,6 +20,27 @@ export class ConfigService {
   /** Demo and mock routes exist only when this is on (BACKEND.md §2.10). */
   public get isDemoMode(): boolean {
     return this.env.DEMO_MODE;
+  }
+
+  /** The replayed-fixture routes exist only when this is on (BACKEND.md §4). */
+  public get hasDemoEndpoints(): boolean {
+    return this.env.DEMO_ENDPOINTS;
+  }
+
+  /**
+   * The signing key, with the development fallback made explicit.
+   *
+   * `parseEnv` already refuses to start production without `JWT_SECRET`, so the
+   * fallback can only be reached outside production. Reading it through a
+   * getter rather than scattering `?? DEV` keeps that single point true, and
+   * `usesInsecureJwtSecret` is what makes the boot log say so out loud.
+   */
+  public get jwtSecret(): string {
+    return this.env.JWT_SECRET ?? INSECURE_DEV_JWT_SECRET;
+  }
+
+  public get usesInsecureJwtSecret(): boolean {
+    return this.env.JWT_SECRET === undefined;
   }
 
   /**

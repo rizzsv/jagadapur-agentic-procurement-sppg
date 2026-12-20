@@ -80,9 +80,11 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 
 | Method | Path | Peran | Fungsi |
 |---|---|---|---|
-| POST | `/auth/demo-login` | publik | `{ role }` → JWT 12 jam |
-| GET | `/me` | semua | profil + peran |
+| POST | `/auth/demo-login` | publik | `{ role }` → JWT 12 jam (ADR-006) |
+| GET | `/me` | semua | profil + peran + nama dapur |
+| GET | `/periods/active/dashboard` | semua | dashboard periode `ACTIVE` milik dapur di token |
 | GET | `/periods/:id/dashboard` | semua | porsi, pagu, sisa dana, status run |
+| GET | `/demo/agent-run-sample/stream` | publik | SSE: putar ulang fixture golden run; **hanya ada bila `DEMO_ENDPOINTS=true`** |
 | POST | `/agent-runs` | PENGAWAS_KEUANGAN | `{ goal, serviceDates? }` → `{ runId, status }`; run jalan di latar belakang (T-32) |
 | GET | `/agent-runs/:id` | semua | run + langkah ringkas, tanpa `content` Gemini mentah (T-32) |
 | GET | `/agent-runs/:id/stream` | semua | SSE: plan, step, approval, selesai; melanjutkan run `RESUMABLE` |
@@ -103,6 +105,103 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | GET | `/health` | publik | status + ping DB |
 | * | `/mock/supplier-portal/*`, `/mock/marketplace/*`, `/mock/payments/*` | internal | layanan tiruan |
 
+### Autentikasi dan peran (KAN-31, ADR-006)
+
+**Guard JWT global, bukan per controller.** Mode gagal dari per-controller adalah satu route yang lupa dipasangi guard. Dengan guard global, route baru terlindungi sejak ia ada, dan membuka satu route adalah `@Public()` yang kelihatan di diff. Yang publik hanya: `/health`, `/auth/demo-login`, `/demo/*` (bila menyala), dan `/mock/*` (pihak luar tiruan, dan hanya ada bila `DEMO_MODE=true`).
+
+**Dua guard, bukan satu.** `JwtAuthGuard` menjawab "siapa ini" dengan 401; `RolesGuard` menjawab "boleh tidak" dengan 403. Menggabungkannya adalah cara sebuah API menyuruh Mitra login ulang selamanya. Urutannya dikunci lewat urutan `APP_GUARD` di `app.module.ts`: dibalik, setiap route ber-`@Roles()` akan menjawab 403 kepada orang yang sekadar belum login.
+
+**`sppgId` selalu dari token, tidak pernah dari body atau query.** Itu satu-satunya kontrol akses antar dapur yang ada: `GET /periods/:id/dashboard` menaruhnya di dalam `where` kueri, sehingga "bukan milikmu" dan "tidak ada" sama-sama 404 dan tidak ada yang mengkonfirmasi yang lain.
+
+**Token tidak memuat nama atau email.** JWT bisa dibaca siapa pun yang memegangnya dan berakhir di penyimpanan browser; nama satu kueri saja dari satu-satunya route yang menampilkannya.
+
+Contoh `POST /auth/demo-login` dengan `{ "role": "PENGAWAS_KEUANGAN" }`:
+
+```json
+{
+  "accessToken": "<JWT HS256, tiga bagian dipisah titik>",
+  "expiresAt": "2027-01-03T17:00:00.000Z",
+  "user": {
+    "id": "cmxvjtgo70001952v2f7m2bl6",
+    "name": "Rina Kusumaningrum",
+    "role": "PENGAWAS_KEUANGAN",
+    "sppgId": "cmxvjtgo40000952v27yx2h12"
+  }
+}
+```
+
+Token aslinya sengaja tidak ditulis di sini, bahkan yang palsu: string berbentuk JWT di dalam repo memicu pemindai secret (gitleaks menandainya di PR ini) dan mengundang orang menyalinnya. Klaimnya adalah `sub`, `sppgId`, `role`, `iat`, `exp` — dan hanya itu.
+
+`GET /me` dengan `Authorization: Bearer <accessToken>`:
+
+```json
+{
+  "user": {
+    "id": "cmxvjtgo70001952v2f7m2bl6",
+    "name": "Rina Kusumaningrum",
+    "role": "PENGAWAS_KEUANGAN",
+    "sppgId": "cmxvjtgo40000952v27yx2h12"
+  },
+  "sppgName": "SPPG Melati"
+}
+```
+
+### Dashboard periode (T-36, KAN-25)
+
+Satu permintaan menjawab seluruh layar pertama. Tiga permintaan terpisah akan membuat paint pertama bergantung pada tiga round trip dan tiga state loading, **dan** ketiga angkanya dibaca pada tiga saat berbeda — itulah cara sebuah dashboard berakhir menampilkan sisa dana yang tidak cocok dengan total komitmennya sendiri.
+
+| Angka | Dari mana |
+|---|---|
+| `budgetTotalRupiah` | Σ atas tanggal layanan ( porsi kelompok × pagu per porsi ). Dihitung dari `MenuPlan.portionGroups` + `RuleConfig`, **bukan** dibaca dari `Period.ingredientBudgetRupiah` — aritmetika yang sama dengan R5, jadi dashboard dan aturan tidak bisa berselisih |
+| `committedRupiah` | PO berstatus `APPROVED`, `SENT`, `PARTIALLY_RECEIVED`, `RECEIVED`, `CLOSED_SHORT`, `INVOICED`, `MATCHED`, `PAID` |
+| `draftedRupiah` | PO `DRAFT` saja, **ditampilkan terpisah dan tidak pernah dikurangkan** |
+| `remainingRupiah` | `budgetTotal − committed`. **Boleh negatif dan dilaporkan apa adanya** |
+| `nextServiceDate` | Tanggal layanan pertama setelah `asOf`, dibandingkan sebagai hari **WIB** |
+| `lastRun.complianceVerdict` | Dibaca dari `AuditEvent` `COMPLIANCE_CHECKED` run itu, bukan dihitung ulang: yang harus tampil adalah vonis yang benar-benar mengatur run itu, bukan vonis aturan versi sekarang (ADR-008) |
+
+Draf tidak dikurangkan karena draf adalah usulan agen yang belum dilewati manusia mana pun. Menguranginya akan melaporkan dapur lebih miskin daripada kenyataannya atas dasar sebuah saran, dan satu angka yang dipakai Pengawas Keuangan untuk bertindak jadi angka yang bergerak tanpa ada yang menyetujuinya. `PENDING_APPROVAL` dan `CANCELLED` tidak masuk keduanya — yang pertama menunggu manusia, yang kedua tidak pernah dibelanjakan.
+
+`asOf` dikembalikan supaya panel bisa menulis "per 3 Jan 2027" alih-alih menyiratkan angkanya langsung. Itu juga cara `DEMO_AS_OF` jadi kelihatan: juri yang melihat menu Januari 2027 bisa melihat "hari ini" mana yang menghasilkannya.
+
+Contoh `GET /periods/active/dashboard` dengan `DEMO_AS_OF=2027-01-03` pada data seed:
+
+```json
+{
+  "periodId": "cmxvjtgo90002952vabcd1234",
+  "sequence": 4,
+  "status": "ACTIVE",
+  "startDate": "2027-01-04",
+  "endDate": "2027-01-15",
+  "asOf": "2027-01-03T05:00:00.000Z",
+  "nextServiceDate": {
+    "serviceDate": "2027-01-04",
+    "portionsTotal": 3000,
+    "groups": [
+      { "groupCode": "kelompokA", "portions": 1200, "budgetPerPortionRupiah": "8000" },
+      { "groupCode": "kelompokB", "portions": 1800, "budgetPerPortionRupiah": "10000" }
+    ],
+    "budgetRupiah": "27600000"
+  },
+  "budget": {
+    "budgetTotalRupiah": "276000000",
+    "committedRupiah": "0",
+    "draftedRupiah": "0",
+    "remainingRupiah": "276000000"
+  },
+  "lastRun": null
+}
+```
+
+### Fixture stream golden run (KAN-23)
+
+`packages/shared/fixtures/agent-run-golden.events.json` memuat urutan event SSE persis seperti yang dikirim `GET /agent-runs/:id/stream` untuk run 4 Januari 2027. Ia ada supaya panel bisa dibangun tanpa kunci Gemini, tanpa Postgres, dan tanpa menunggu run sungguhan berjalan menitan.
+
+Id run dan timestamp **dinormalisasi** (`normaliseGoldenEvents` di `packages/shared`): run id tetap `run-golden-2027-01-04`, timestamp mulai `2027-01-03T17:00:00.000Z` dan naik satu detik per event, `durationMs` jadi nol. Tanpa itu dua run identik menghasilkan dua berkas berbeda dan diff-nya jadi derau; dengan itu berkasnya berubah hanya ketika perilakunya berubah. Yang tidak disentuh adalah semua yang benar-benar dibaca panel: urutan event, tool mana yang jalan, berhasil atau tidak, dan kalimat ringkasannya.
+
+Dua test menjaganya: satu di `packages/shared` yang gagal kalau berkasnya tidak lagi cocok dengan skema event, dan satu di golden run integrasi yang gagal kalau run sungguhan menghasilkan urutan yang berbeda — dengan berkas barunya dicetak ke log CI, jadi memperbaruinya adalah menyalin dan diff-nya yang harus dijelaskan.
+
+`GET /demo/agent-run-sample/stream` memutar ulang berkas itu sebagai SSE dengan jeda 400 ms antar event, dan **hanya ada bila `DEMO_ENDPOINTS=true`**. Modulnya tidak di-import saat mati, jadi route-nya 404 polos, bukan guard yang menjawab 403 dan karena itu mengkonfirmasi route-nya ada.
+
 ### Modul agent (T-32, T-33)
 
 `POST /agent-runs` menjawab begitu barisnya ada dan membiarkan loop jalan di latar belakang. Itu bukan optimasi: satu run makan menit, dan permintaan HTTP yang menunggunya akan putus di load balancer jauh sebelum agennya selesai — tanpa cara memberi tahu apa yang sudah terjadi. Yang mengikutinya adalah `GET /agent-runs/:id/stream`, dan `GET /agent-runs/:id` yang membacanya setelahnya.
@@ -111,7 +210,11 @@ Stream memutar ulang event yang sudah lewat sebelum mengikuti yang baru, karena 
 
 Dua hal yang tidak pernah keluar lewat API ini: `AgentStep.modelContent` (giliran Gemini mentah — ia ada untuk replay audit dan untuk melanjutkan percakapan, bukan untuk klien) dan kunci API, yang tidak pernah masuk log.
 
-**Belum ada autentikasi**, jadi run menyasar satu-satunya periode `ACTIVE` yang belum dikunci di data set, dan peminta­nya Pengawas Keuangan dapur itu (`AgentRunRepository.findActiveTarget()`). Dibuat sebagai kueri tersendiri supaya ketika `POST /agent-runs` dapat JWT, hanya metode itu yang berubah. Tidak ada guard yang menerima semua orang: guard yang mengizinkan siapa saja lebih buruk daripada guard yang belum ada, karena ia terbaca sebagai kontrol yang sudah berjalan.
+**Pemicu run adalah pengguna yang login** (KAN-31). `POST /agent-runs` hanya untuk `PENGAWAS_KEUANGAN`; dapur dan peminta diambil dari token, dan `AgentRunRepository.findActiveTarget()` menerima keduanya sebagai argumen alih-alih menebaknya. Dulu ia menebak — satu-satunya periode `ACTIVE` di data set, diminta oleh Pengawas Keuangan dapur itu — dan tebakan itu sengaja diisolasi di satu kueri supaya mendaratkan JWT mengubah satu metode saja. Itulah yang terjadi.
+
+`AGENT_RUN_STARTED` karena itu memakai `actorType: 'USER'` dengan `actorId` dan `actorRole` pengguna tersebut. Event lain dalam run tetap `AGENT`: seorang manusia menekan tombol, sisanya adalah yang dikerjakan agen atas namanya, dan jejak yang mencatat keduanya sebagai agen tidak bisa menjawab pertanyaan pertama yang ditanyakan siapa pun kepadanya — siapa yang memulai ini.
+
+Membaca run, langkah, jejak, dan stream terbuka untuk ketiga peran. Mitra tidak bisa memulai run, tetapi jejak audit yang tidak bisa dibaca oleh orang-orang yang ia catat bukan kontrol atas apa pun.
 
 Kontrak final diturunkan ke OpenAPI (`@nestjs/swagger` atau `zod-openapi`) di `/api/docs` **[Usulan]**.
 

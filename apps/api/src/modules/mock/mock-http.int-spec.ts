@@ -37,7 +37,7 @@ function envFor(demoMode: 'true' | 'false'): NodeJS.ProcessEnv {
   return {
     NODE_ENV: 'test',
     DATABASE_URL: requireDatabaseUrl(),
-    CORS_ORIGINS: 'http://localhost:3000',
+    WEB_ORIGINS: 'http://localhost:3000',
     DEMO_MODE: demoMode,
   };
 }
