@@ -20,6 +20,9 @@ import { AuthController } from './presentation/auth.controller.js';
   imports: [PrismaModule],
   controllers: [AuthController],
   providers: [AuthService, AuthRepository, AuthTokenService],
-  exports: [AuthTokenService],
+  // `AuthRepository` is exported too: `POST /agent-runs` re-reads the user
+  // before setting the agent loose, because a twelve-hour token would otherwise
+  // outlive a deactivation by up to twelve hours on the one route that matters.
+  exports: [AuthTokenService, AuthRepository],
 })
 export class AuthModule {}
