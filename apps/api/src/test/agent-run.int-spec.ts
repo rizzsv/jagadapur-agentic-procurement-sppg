@@ -368,11 +368,25 @@ describe('golden run agen di atas Postgres', () => {
     // One RFQ round reached every active supplier of those commodities.
     expect(quotes.length).toBeGreaterThan(0);
 
+    // --- KAN-12: the demo has to work from ONE round ---------------------
+    //
+    // These four were a report before they were an assertion, and that is
+    // exactly how the demo risk survived as long as it did: the run printed
+    // `INFEASIBLE` into the CI log every time and nothing failed. A target
+    // nobody asserts is a target nobody keeps.
+    //
+    // Sixteen rather than R2's fifteen: the floor is what the rule needs, one
+    // above it is what a single unlucky refusal needs. Per-date coverage over
+    // the whole period lives in `rfq-coverage.int-spec.ts`; this is the one
+    // date the whole run is narrated from.
+    expect(answered.size).toBeGreaterThanOrEqual(16);
+    expect(allocation.status).not.toBe('INFEASIBLE');
+    expect(allocation.metrics.supplierCount).toBeGreaterThanOrEqual(15);
+    expect(Number(allocation.metrics.maxShareBasisPoints)).toBeLessThanOrEqual(2_000);
+
     // The allocation wrote drafts a human can look at, one per supplier.
     expect(drafts.length).toBe(new Set(drafts.map((draft) => draft.supplierId)).size);
-    if (allocation.status !== 'INFEASIBLE') {
-      expect(drafts.length).toBeGreaterThan(0);
-    }
+    expect(drafts.length).toBeGreaterThan(0);
 
     // --- T-34: the trail the run left behind ---------------------------
 
