@@ -69,16 +69,10 @@ export interface ComplianceIngredientCost {
   costRupiah: bigint;
 }
 
-/** One portion group of one service day: its portions and its ingredient cost. */
+/** One portion group of one service day: how many portions it serves (R5). */
 export interface CompliancePortionGroup {
   portionGroup: PortionGroup;
   portions: bigint;
-  /**
-   * Cost per commodity, not a single total. R5 has to name the biggest
-   * contributor so the agent can propose a substitution, and a total cannot be
-   * decomposed after the fact.
-   */
-  ingredientCosts: readonly ComplianceIngredientCost[];
 }
 
 /** One service day of the menu, as R5, R6 and R10 need it. */
@@ -86,7 +80,29 @@ export interface ComplianceServiceDay {
   serviceDate: string;
   /** Portions served that day, all groups together (R10). */
   portions: bigint;
-  groups: readonly CompliancePortionGroup[];
+  /**
+   * How those portions split between the budget groups (`MenuPlan.portionGroups`).
+   *
+   * **Null when the menu does not record it, or records something invalid.**
+   * That is not the same as an empty list, and R5 depends on the difference:
+   * without a split there is no budget, so R5 says it cannot judge the day
+   * instead of assuming one. Before KAN-19 the split was unreadable prose and
+   * the service divided the portions evenly, which judged SPPG Melati's
+   * 1.200/1.800 day as 1.500/1.500 and understated the allowance by
+   * Rp600.000.
+   */
+  groups: readonly CompliancePortionGroup[] | null;
+  /**
+   * The day's whole ingredient cost from the draft purchase orders, per
+   * commodity (R5).
+   *
+   * Per commodity and not a single total, because R5 has to name the biggest
+   * contributor for the agent to propose a substitution (PRD.md §7), and a
+   * total cannot be decomposed after the fact. At day level rather than per
+   * group: a commodity is bought for the day, and attributing its cost to one
+   * group or another was an approximation on top of an approximation.
+   */
+  ingredientCosts: readonly ComplianceIngredientCost[];
   /**
    * Operational cost for the day (R6). Null when it has not been recorded:
    * there is no operational-cost model yet, and inventing a zero would make

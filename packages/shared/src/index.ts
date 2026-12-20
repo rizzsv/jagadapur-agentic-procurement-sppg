@@ -5,6 +5,7 @@ export * from './canonical-json.js';
 export * from './enums.js';
 export * from './format.js';
 export * from './health.js';
+export * from './menu/index.js';
 export * from './mock/index.js';
 export * from './money.js';
 export * from './purchase-order.js';

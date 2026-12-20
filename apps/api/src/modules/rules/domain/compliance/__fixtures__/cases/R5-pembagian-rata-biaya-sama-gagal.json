@@ -1,0 +1,45 @@
+{
+  "name": "Pembagian rata 50/50 atas biaya yang sama persis",
+  "rule": "R5",
+  "description": "Satu-satunya beda dari kasus 40/60 adalah pembagian porsinya: 1.500/1.500 memberi pagu Rp27.000.000, jadi belanja Rp27.300.000 yang tadinya lolos sekarang gagal. Inilah yang dulu terjadi diam-diam ketika pembagian porsi hanya ada di MenuPlan.notes dan check_compliance membaginya rata (KAN-19).",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2027-01-04",
+        "portions": "3000",
+        "ingredientCosts": [
+          {
+            "ingredientCode": "BERAS-PREMIUM",
+            "costRupiah": "11000000"
+          },
+          {
+            "ingredientCode": "AYAM-KARKAS",
+            "costRupiah": "10300000"
+          },
+          {
+            "ingredientCode": "SAYUR-CAMPUR",
+            "costRupiah": "6000000"
+          }
+        ],
+        "groups": [
+          {
+            "portionGroup": "kelompokA",
+            "portions": "1500"
+          },
+          {
+            "portionGroup": "kelompokB",
+            "portions": "1500"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R5",
+      "outcome": "BLOCK",
+      "code": "INGREDIENT_COST_ABOVE_BUDGET"
+    }
+  ]
+}

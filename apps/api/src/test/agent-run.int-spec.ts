@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 
-import type { AllocateSuppliersSummary, ToolName } from '@dapurjaga/shared';
+import {
+  parsePortionGroups,
+  parseRupiah,
+  PurchaseOrderLinesSchema,
+  type AllocateSuppliersSummary,
+  type ToolName,
+} from '@dapurjaga/shared';
 
 import type { PrismaClient } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
@@ -109,6 +115,7 @@ const PLAN = JSON.stringify({
 
 describe('golden run agen di atas Postgres', () => {
   let prisma: PrismaClient;
+  let rules: RulesService;
   let tools: ToolRegistryService;
   let runs: AgentRunRepository;
   let ctx: ToolContext;
@@ -133,7 +140,7 @@ describe('golden run agen di atas Postgres', () => {
 
     const asPrismaService = prisma as unknown as PrismaService;
     audit = realAudit(asPrismaService, () => RUN_CLOCK);
-    const rules = new RulesService(new RulesRepository(asPrismaService));
+    rules = new RulesService(new RulesRepository(asPrismaService));
     const runtime = new MockRuntime(new MockStateStore(), { now: () => RUN_CLOCK });
     const mockRepository = new MockRepository(asPrismaService);
     const prices = new MockPriceService(rules);
@@ -308,6 +315,56 @@ describe('golden run agen di atas Postgres', () => {
       await tools.runTool('allocate_suppliers', { serviceDates: [SERVICE_DATE] }, ctx),
     ) as AllocateSuppliersSummary;
 
+    // R5's own arithmetic, for the CI log (KAN-19).
+    //
+    // The run's `check_compliance` happened inside the orchestrator and only
+    // its verdict reaches the trail, so the facts behind R5 — portions per
+    // group, the budget, the spend compared — are invisible from outside. The
+    // rule is a pure function of drafts that no longer change, so asking again
+    // here gets the same answer the run got, with the facts attached.
+    const r5Findings = (
+      payloadOf(await tools.runTool('check_compliance', { phase: 'SOURCE' }, ctx)) as {
+        findings: readonly { rule: string; outcome: string; code: string; facts: unknown }[];
+      }
+    ).findings.filter((finding) => finding.rule === 'R5');
+
+    // The same arithmetic from the data R5 reads, which is the part that has to
+    // appear in the log whether R5 passes or fails.
+    //
+    // `check_compliance` returns only the non-PASS results by design (a hundred
+    // lines of "within budget" is the table dump AI_AGENT.md §4 forbids), so
+    // `r5Findings` above is empty exactly when R5 passes — and a report that
+    // goes quiet on success cannot show that the fix worked. These figures come
+    // from the menu row and the draft lines directly, so they are printed
+    // either way and can be checked against the rule's own facts when there is
+    // a finding.
+    const menuDay = await prisma.menuPlan.findFirstOrThrow({
+      where: { serviceDate: new Date(`${SERVICE_DATE}T00:00:00.000Z`) },
+      select: { portions: true, portionGroups: true },
+    });
+    const r5Groups = parsePortionGroups(menuDay.portionGroups, {
+      portions: menuDay.portions,
+      maxPortionsPerDay: menuDay.portions,
+    });
+    // From `RuleConfig`, not from two literals here: the budget per portion is
+    // versioned data (ADR-008), and a copy in the test would keep reporting
+    // Rp8.000 after somebody published a version that says otherwise.
+    const r5Params = await rules.getByVersion(ctx.ruleConfigVersion);
+    const r5BudgetRupiah = r5Groups.reduce(
+      (sum, group) =>
+        sum + r5Params.params.ingredientBudgetPerPortion[group.groupCode] * BigInt(group.portions),
+      0n,
+    );
+    const r5SpendRupiah = (
+      await prisma.purchaseOrder.findMany({
+        where: { periodId, status: 'DRAFT' },
+        select: { lines: true },
+      })
+    )
+      .flatMap((draft) => PurchaseOrderLinesSchema.parse(draft.lines))
+      .filter((line) => line.serviceDate === SERVICE_DATE)
+      .reduce((sum, line) => sum + parseRupiah(line.lineTotalRupiah), 0n);
+
     const complianceData =
       (auditEvents.find((event) => event.action === 'COMPLIANCE_CHECKED')?.data as {
         verdict?: string;
@@ -338,6 +395,16 @@ describe('golden run agen di atas Postgres', () => {
         // `check_compliance` happened inside the orchestrator, and the verdict
         // the trail recorded is the one that actually governed the run.
         kepatuhan: complianceData,
+        r5: {
+          porsiPerKelompok: Object.fromEntries(
+            r5Groups.map((group) => [group.groupCode, group.portions]),
+          ),
+          paguRupiah: r5BudgetRupiah.toString(),
+          belanjaBahanRupiah: r5SpendRupiah.toString(),
+          selisihRupiah: (r5BudgetRupiah - r5SpendRupiah).toString(),
+          status: r5Findings[0]?.outcome ?? 'PASS',
+          temuan: r5Findings,
+        },
         jejakAudit: {
           auditEventCount: auditEvents.length,
           agentStepCount: run.steps.length,
@@ -454,13 +521,22 @@ describe('golden run agen di atas Postgres', () => {
     }
 
     // No run of eight or more digits anywhere, which is what a bank account
-    // number looks like. The two things the trail legitimately holds that are
-    // that long are taken out first and are checked by name: a sha256 digest,
-    // and a rupiah total written as a string (BACKEND.md §2.4).
-    const withoutHashesAndMoney = payloads
+    // number looks like. Three things the trail legitimately holds are that
+    // long, so each is taken out first and checked by name: a sha256 digest, a
+    // rupiah total written as a string (BACKEND.md §2.4), and a cuid.
+    //
+    // The cuid is the one that was missing, and it made this assertion flaky
+    // rather than wrong: ids are generated per run, and roughly one run in a
+    // handful produced one like `cmxvjtgo70021952v2f7m2bl6`, whose `70021952`
+    // is eight consecutive digits. A green build then depended on the random
+    // ids landing kindly. A cuid is not an account number — it starts with a
+    // letter and is mostly letters — so stripping cuid-shaped tokens narrows
+    // the search to what it was always meant to catch: a bare run of digits.
+    const withoutKnownLongValues = payloads
       .replace(/[0-9a-f]{64}/g, '')
-      .replace(/"totalRupiah":"\d+"/g, '');
-    expect(withoutHashesAndMoney).not.toMatch(/\d{8,}/);
+      .replace(/"totalRupiah":"\d+"/g, '')
+      .replace(/\b[a-z][a-z0-9]{20,}\b/g, '');
+    expect(withoutKnownLongValues).not.toMatch(/\d{8,}/);
 
     // The supplier's own words stay out, Minyakita scenario included.
     expect(payloads.toLowerCase()).not.toContain('minyakita');

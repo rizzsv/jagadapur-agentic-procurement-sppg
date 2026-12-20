@@ -1,27 +1,31 @@
 {
-  "name": "Biaya bahan tepat Rp8.000 per porsi",
+  "name": "Belanja tepat sama dengan pagu hari itu",
   "rule": "R5",
-  "description": "Batas tepat: biaya persis sama dengan pagu kelompok A lolos. 1.000 porsi x Rp8.000 = Rp8.000.000.",
+  "description": "Batas tepat: Rp27.600.000 sama dengan pagu, dan sama dengan pagu berarti lolos. Perbandingannya mengalikan pagu dengan porsi, bukan membagi biaya dengan porsi, supaya batas ini tidak bergantung pembulatan.",
   "input": {
     "phase": "SOURCE",
     "serviceDays": [
       {
-        "serviceDate": "2026-12-16",
-        "portions": "1000",
+        "serviceDate": "2027-01-04",
+        "portions": "3000",
+        "ingredientCosts": [
+          {
+            "ingredientCode": "BERAS-PREMIUM",
+            "costRupiah": "17600000"
+          },
+          {
+            "ingredientCode": "AYAM-KARKAS",
+            "costRupiah": "10000000"
+          }
+        ],
         "groups": [
           {
             "portionGroup": "kelompokA",
-            "portions": "1000",
-            "ingredientCosts": [
-              {
-                "ingredientCode": "BERAS-PREMIUM",
-                "costRupiah": "5000000"
-              },
-              {
-                "ingredientCode": "AYAM-BROILER",
-                "costRupiah": "3000000"
-              }
-            ]
+            "portions": "1200"
+          },
+          {
+            "portionGroup": "kelompokB",
+            "portions": "1800"
           }
         ]
       }

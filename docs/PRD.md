@@ -81,12 +81,23 @@ Semua persetujuan: SHA-256 payload kanonik, kedaluwarsa 12 jam, pembuat ≠ peny
 | R2 | ≥`minSuppliers` pemasok; pangsa 1 pemasok ≤`maxSupplierShare` (awal: 15 dan 20% **[Asumsi]**) | PO ditahan, agen alokasi ulang |
 | R3 | Prioritas pemasok lokal | Peringatan + usulan pemasok lokal |
 | R4 | Dilarang Minyakita, LPG 3 kg, beras SPHP | **Tolak, tanpa pengecualian** |
-| R5 | Bahan Rp8.000/Rp10.000 per porsi sesuai kelompok | Agen usul substitusi |
+| R5 | Bahan Rp8.000/Rp10.000 per porsi sesuai kelompok. Pagu per tanggal = Σ(porsi kelompok × pagu per porsi kelompok), dibandingkan dengan belanja bahan draf PO tanggal itu | Agen usul substitusi |
 | R6 | Operasional ≤Rp3.000/porsi | Peringatan di laporan |
 | R7 | Biaya riil dari nota, tanpa untung | Bayar ditahan sampai selisih dijelaskan |
 | R8 | Sisa dana bahan dibawa ke periode berikut | Otomatis di laporan |
 | R9 | 7 bahan wajib lewat portal (beras, minyak, ayam, telur, sapi, ikan, susu) | Ditandai kanal wajib; demo pakai lokapasar tiruan |
 | R10 | Porsi ≤3.000/hari | Input di atas batas ditolak |
+
+**Rumus R5.** Pagu bahan satu tanggal layanan dihitung per kelompok lalu dijumlahkan, bukan dirata-rata:
+
+```
+paguHari = Σ atas kelompok ( porsiKelompok × paguPerPorsi[kelompok] )
+R5 gagal bila  totalBelanjaBahanTanggalItu > paguHari
+```
+
+Untuk SPPG Melati: `1.200 × Rp8.000 + 1.800 × Rp10.000 = Rp27.600.000` per hari. Porsi per kelompok dibaca dari `MenuPlan.portionGroups` (DATA.md §2); pagu per porsi dari `RuleConfig` (berversi, tidak pernah hardcode di aturan dan tidak disimpan ulang di menu). Perbandingannya mengalikan pagu dengan porsi, bukan membagi biaya dengan porsi, supaya batas tepat tidak bergantung pembulatan.
+
+Dibandingkan **per tanggal, bukan per kelompok**: satu komoditas dibeli untuk hari itu, bukan untuk satu kelompok — 450 kg beras memberi makan keduanya, dan baris PO tidak membawa kelompok sendiri. Kalau pembagian porsinya tidak ada atau tidak sah, R5 gagal dengan `PORTION_SPLIT_UNAVAILABLE` dan alasan yang jelas; ia tidak pernah membagi porsi rata diam-diam.
 
 Parameter aturan = **data berversi**, bukan hardcode: model `RuleConfig`, satu baris per versi, dikunci per `AgentRun` (T-26, ADR-008, `DATA.md` §3). Angka awal dan yang mana **[Asumsi]** ada di `DATA.md` §3.
 

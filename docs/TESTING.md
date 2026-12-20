@@ -139,6 +139,23 @@ apps/api/src/modules/rules/domain/compliance/__fixtures__/cases/R<n>-<nama-kasus
 
 Nama berkas **harus** diawali kode aturannya (`R4-…`), dan itu ikut diuji.
 
+### Kasus R5: pembagian porsi (KAN-19)
+
+Delapan berkas, dan dua di antaranya sengaja berpasangan:
+
+| Berkas | Hasil | Yang dibuktikan |
+|---|---|---|
+| `R5-pembagian-empat-puluh-enam-puluh-lolos.json` | PASS | Pagu 1.200 × Rp8.000 + 1.800 × Rp10.000 = Rp27.600.000; belanja Rp27.300.000 lolos |
+| `R5-pembagian-rata-biaya-sama-gagal.json` | BLOCK | **Biaya yang sama persis**, pembagian 1.500/1.500: pagu Rp27.000.000, jadi gagal |
+| `R5-biaya-tepat-pagu-lolos.json` | PASS | Batas tepat: sama dengan pagu berarti lolos |
+| `R5-biaya-satu-rupiah-di-atas-pagu-gagal.json` | BLOCK | Batas tepat dari sisi sebaliknya: lebih satu rupiah gagal |
+| `R5-satu-kelompok-saja-lolos.json` | PASS | Nol porsi di satu kelompok sah selama totalnya pas |
+| `R5-penyumbang-terbesar-gagal.json` | BLOCK | `facts` menyebut komoditas penyumbang terbesar, untuk usul substitusi |
+| `R5-pembagian-porsi-tidak-ada-gagal.json` | BLOCK | `groups: null` → `PORTION_SPLIT_UNAVAILABLE` |
+| `R5-pembagian-porsi-kosong-gagal.json` | BLOCK | `groups: []` diperlakukan sama: daftar kosong bukan pembagian |
+
+Dua berkas pertama adalah inti KAN-19 dan hanya beda **satu field**. Keduanya ada supaya format JSON ini bisa membuktikan sendiri bahwa pembagian porsinya berpengaruh: kalau suatu saat R5 kembali membagi rata diam-diam, berkas pertama tetap hijau tetapi yang kedua berubah jadi PASS dan ketahuan. Satu kasus saja tidak bisa membuktikan itu.
+
 ### Bentuk berkas
 
 ```json
@@ -190,7 +207,8 @@ Nama berkas **harus** diawali kode aturannya (`R4-…`), dan itu ikut diuji.
 | `lines[].channel` | tidak | `"LANGSUNG"` | `PORTAL_WAJIB`, `LOKAPASAR`, `LANGSUNG` (R9) |
 | `lines[].referencePriceRupiah` / `Kind` | tidak | `null` | `null` = tidak ada HET/HAP → R1 `WARN NO_REFERENCE_PRICE` |
 | `lines[].serviceDate` | tidak | `null` | `YYYY-MM-DD` |
-| `input.serviceDays[].groups[]` | tidak | `[]` | R5: `portionGroup` (`kelompokA`/`kelompokB`), `portions`, `ingredientCosts[]` |
+| `input.serviceDays[].groups[]` | tidak | `null` | R5: `portionGroup` (`kelompokA`/`kelompokB`) dan `portions`. **`null` adalah kasus tersendiri**, bukan singkatan dari "tidak ada": itulah yang dibaca ketika menu tidak mencatat pembagian porsi, dan R5 harus melaporkan bahwa ia tidak bisa menilai hari itu |
+| `input.serviceDays[].ingredientCosts[]` | tidak | `[]` | R5: belanja bahan **seluruh hari itu** per komoditas, bukan per kelompok |
 | `input.serviceDays[].operationalCostRupiah` | tidak | `null` | `null` = belum dicatat → R6 tidak menghasilkan apa-apa |
 | `input.localSuppliersByIngredientCode` | tidak | `{}` | R3: id pemasok lokal per kode bahan |
 | `input.approvedExceptions[]` | tidak | `[]` | `{ rule, subject, approvalId }`; `approvalId` bawaannya `"approval-uji"` |
@@ -210,7 +228,7 @@ Urutannya adalah urutan `evaluateCompliance`: **kode aturan (angka, jadi R10 ses
 
 ### Yang tidak bisa dinyatakan lewat format ini
 
-`expected` minimal satu entri, jadi "aturan ini **tidak** menghasilkan apa-apa" tidak bisa ditulis sebagai kasus JSON. Hal-hal seperti itu — R6 tanpa biaya operasional, R5 untuk kelompok tanpa porsi, determinisme atas input yang diacak, angka di `facts` — ada di `evaluate.spec.ts`. Kalau sebuah kasus baru butuh salah satunya, tulis di situ, bukan dipaksakan ke JSON.
+`expected` minimal satu entri, jadi "aturan ini **tidak** menghasilkan apa-apa" tidak bisa ditulis sebagai kasus JSON. Hal-hal seperti itu — R6 tanpa biaya operasional, R5 untuk hari tanpa belanja bahan, determinisme atas input yang diacak, angka di `facts` — ada di `evaluate.spec.ts`. Kalau sebuah kasus baru butuh salah satunya, tulis di situ, bukan dipaksakan ke JSON.
 
 ### Menjalankan satu kasus
 

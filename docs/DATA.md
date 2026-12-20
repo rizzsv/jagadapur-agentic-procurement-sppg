@@ -94,6 +94,32 @@ Aturannya (lihat PR T-27 bagian "Asumsi"):
 - `gramsPerPortion` pada bahan **non-KG ditolak** dengan `MENU_ITEM_CONVERSION_MISSING` — tidak ada densitas yang ditebak; satu liter minyak yang salah adalah satu PO yang salah.
 - Item tanpa `gramsPerPortion` maupun `unitsPerPortion` ditolak (`MENU_ITEM_INVALID`).
 
+`portionGroupRupiah` menandai **kelompok anggaran satu item menu**, dan itu saja. Ia tidak pernah dipakai untuk menghitung berapa porsi tiap kelompok — itu pekerjaan `portionGroups` di bawah.
+
+### Format `MenuPlan.portionGroups` (dipakai R5, KAN-19)
+
+Berapa porsi hari itu yang masuk tiap kelompok anggaran. Kolom additive, nullable, divalidasi skema Zod bersama di `packages/shared/src/menu/portion-groups.ts`.
+
+```jsonc
+[
+  { "groupCode": "kelompokA", "portions": 1200 },
+  { "groupCode": "kelompokB", "portions": 1800 }
+]
+```
+
+| Aturan | Kenapa |
+|---|---|
+| `portions` bilangan bulat ≥ 0, **angka JSON bukan string** | Setengah porsi bukan hal yang disajikan dapur, dan pembagian pecahan akan menaruh keputusan pembulatan di dalam perbandingan pagu yang harus eksak. Kecuali uang, angka hitung memang angka JSON (§1) |
+| Jumlah semua kelompok **sama persis** dengan `MenuPlan.portions` | Pembagian yang tidak berjumlah total hari itu bukan pembagian hari itu; menerimanya berarti pagu bisa digelembungkan atau dikecilkan dengan menulis angka yang tidak dilayani siapa pun |
+| Jumlahnya ≤ `maxPortionsPerDay` dari `RuleConfig` | Batas R10 berlaku ke pembagiannya juga, bukan cuma ke totalnya |
+| Satu `groupCode` hanya sekali | Dua entri `kelompokA` membuat totalnya ambigu |
+| **Pagu per porsi tidak disimpan di sini** | Tempatnya `RuleConfig`, berversi (ADR-008). Salinan di menu adalah sumber kebenaran kedua yang langsung berselisih begitu parameternya berubah |
+| `null` → R5 melaporkan `PORTION_SPLIT_UNAVAILABLE` | Kolomnya additive, jadi baris yang ditulis sebelum KAN-19 tidak punya pembagian. Tanpa pembagian tidak ada pagu, dan aturan yang menebak pagu melaporkan vonis yang tidak ia ukur |
+
+**Cara seed mengisinya.** `prisma/seed/menu.ts` memanggil `splitPortionsByShare(3000, [kelompokA 40%, kelompokB 60%])`, yang membulatkan setiap kelompok kecuali yang terakhir ke bawah dan memberi sisanya ke yang terakhir — jadi bagian-bagiannya berjumlah total hari itu *by construction*, bukan karena dua angka literal yang kebetulan cocok hari ini. Hasilnya 1.200/1.800, dan seed menolak jalan kalau jumlahnya ternyata tidak pas.
+
+`notes` tetap memuat kalimat yang sama sebagai teks, untuk orang yang membaca barisnya di psql. **Tidak ada logika yang membacanya.** Dulu sebaliknya: kalimat itu satu-satunya tempat pembagian porsi ada, sehingga `check_compliance` membagi porsi rata — hari 1.200/1.800 dinilai sebagai 1.500/1.500, pagunya Rp27.000.000 alih-alih Rp27.600.000, dan R5 gagal pada rencana yang sebenarnya di dalam pagu (KAN-19).
+
 ```mermaid
 erDiagram
   Sppg ||--o{ User : has
@@ -165,7 +191,7 @@ HET/HAP **tetap di `ReferencePrice`** (per komoditas, zona, berlaku sejak), tida
 | Harga acuan | HET beras, HAP komoditas lain (Dossier tabel 2.2) | tulis tangan + sumber |
 | Harga pemasok | Harga nasional 3 Des 2026 ± variasi acak ~15% **[Asumsi]** | skrip, seed acak tetap |
 | Pemasok | 24 fiktif, 15 lokal (62,5%) — lihat "Kenapa 24" di bawah | tulis tangan, kode alami tetap |
-| Menu | 10 hari, 2 kelompok porsi (40% Rp8.000, 60% Rp10.000) **[Asumsi]** | tulis tangan, tanpa klaim gizi |
+| Menu | 10 hari, 2 kelompok porsi (40% Rp8.000, 60% Rp10.000) **[Asumsi]**; pembagian 1.200/1.800 ditulis ke `MenuPlan.portionGroups` sebagai data, lihat §2 | tulis tangan, tanpa klaim gizi |
 | Gramasi | beras 75 g, ayam 70 g, bawang merah 5 g, bawang putih 3 g, cabai 2 g **[Asumsi]**; bahan non-KG pakai `unitsPerPortion` (lihat §2 Format `MenuPlan.items`) | parameter |
 
 ### Cara mock menurunkan penawaran (T-28)

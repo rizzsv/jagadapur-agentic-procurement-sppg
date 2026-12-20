@@ -1,31 +1,35 @@
 {
   "name": "Pagu terlampaui, bahan penyumbang terbesar disebut",
   "rule": "R5",
-  "description": "Facts memuat selisih per porsi dan bahan penyumbang terbesar, supaya agen bisa mengusulkan substitusi tanpa menghitung ulang.",
+  "description": "Facts memuat selisih dan bahan penyumbang terbesar, supaya agen bisa mengusulkan substitusi tanpa menghitung ulang (PRD.md §7: 'Agen usul substitusi').",
   "input": {
     "phase": "SOURCE",
     "serviceDays": [
       {
         "serviceDate": "2026-12-17",
-        "portions": "1000",
+        "portions": "3000",
+        "ingredientCosts": [
+          {
+            "ingredientCode": "DAGING-SAPI",
+            "costRupiah": "20000000"
+          },
+          {
+            "ingredientCode": "BERAS-PREMIUM",
+            "costRupiah": "9000000"
+          },
+          {
+            "ingredientCode": "TELUR-AYAM",
+            "costRupiah": "500000"
+          }
+        ],
         "groups": [
           {
+            "portionGroup": "kelompokA",
+            "portions": "1200"
+          },
+          {
             "portionGroup": "kelompokB",
-            "portions": "1000",
-            "ingredientCosts": [
-              {
-                "ingredientCode": "DAGING-SAPI",
-                "costRupiah": "7000000"
-              },
-              {
-                "ingredientCode": "BERAS-PREMIUM",
-                "costRupiah": "4000000"
-              },
-              {
-                "ingredientCode": "TELUR-AYAM",
-                "costRupiah": "500000"
-              }
-            ]
+            "portions": "1800"
           }
         ]
       }
