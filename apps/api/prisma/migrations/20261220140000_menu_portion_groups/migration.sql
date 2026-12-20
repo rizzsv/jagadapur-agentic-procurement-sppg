@@ -1,0 +1,16 @@
+-- R5 needs the portion split as data, not as prose (KAN-19, DATA.md §2).
+--
+-- The 40/60 split of SPPG Melati lived only in `MenuPlan.notes` as Indonesian
+-- text, so `check_compliance` could not read it and split the day's portions
+-- evenly instead. A 1.500/1.500 day is judged against Rp27.000.000 where the
+-- kitchen's real allowance is Rp27.600.000, and R5 failed a plan that was
+-- inside budget.
+--
+-- Additive and nullable, so it applies to a populated database without a
+-- backfill and without a lock worth naming: a row written before this column
+-- existed reads as NULL, and R5 reports that it cannot judge that day rather
+-- than guessing. The seed fills every row it writes.
+--
+-- No default. A default would be a second place the split is decided, and the
+-- one thing this column exists to stop is a split nobody wrote down.
+ALTER TABLE "MenuPlan" ADD COLUMN "portionGroups" JSONB;

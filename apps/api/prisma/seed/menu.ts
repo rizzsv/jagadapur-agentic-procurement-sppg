@@ -10,6 +10,10 @@
  * a non-KG line with `MENU_ITEM_CONVERSION_MISSING` rather than guessing a
  * density, so the two cannot be mixed up here either.
  *
+ * Portions per group are written to `portionGroups` as data (R5 reads that) and
+ * repeated in `notes` as prose (a human at a psql prompt reads that). Only the
+ * first is ever computed from; see DATA.md §2.
+ *
  * **No nutrition claim is made anywhere.** These are procurement quantities for
  * a demo, not a dietary plan, and nothing in the data set says otherwise.
  *
@@ -19,6 +23,8 @@
  * it fail, so a menu that sat at the budget edge would turn every ordinary
  * price movement into a rule violation and the demo would prove nothing.
  */
+
+import { splitPortionsByShare, totalPortionsOf } from '@dapurjaga/shared';
 
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
 
@@ -331,6 +337,28 @@ const PORTION_SPLIT_NOTE =
   `Kelompok B (Rp10.000): ${String(PORTIONS_GROUP_B)} porsi. ` +
   'Tanpa klaim gizi.';
 
+/**
+ * The same split, as the data R5 actually reads (`MenuPlan.portionGroups`).
+ *
+ * The note above stays, because a human reading the row in psql is a real
+ * reader — but nothing computes from it any more. This is what computes.
+ *
+ * Derived rather than written as `[1200, 1800]`: `splitPortionsByShare` floors
+ * every group but the last and gives the last the remainder, so the parts add
+ * up to `PORTIONS_PER_DAY` by construction instead of by two literals that
+ * happen to agree today. The assertion below is the belt to that braces — a
+ * seed that writes a split the rule will refuse is worse than a seed that
+ * refuses to run.
+ */
+const PORTION_GROUPS = splitPortionsByShare(PORTIONS_PER_DAY, [
+  { groupCode: 'kelompokA', share: 0.4 },
+  { groupCode: 'kelompokB', share: 0.6 },
+]);
+
+if (totalPortionsOf(PORTION_GROUPS) !== PORTIONS_PER_DAY) {
+  throw new Error('Pembagian porsi seed tidak berjumlah sama dengan porsi harian');
+}
+
 export async function seedMenu(
   prisma: PrismaClient,
   options: {
@@ -361,7 +389,12 @@ export async function seedMenu(
       };
     });
 
-    const data = { portions: PORTIONS_PER_DAY, items, notes: PORTION_SPLIT_NOTE };
+    const data = {
+      portions: PORTIONS_PER_DAY,
+      items,
+      portionGroups: PORTION_GROUPS,
+      notes: PORTION_SPLIT_NOTE,
+    };
     await prisma.menuPlan.upsert({
       where: {
         periodId_serviceDate: { periodId: options.periodId, serviceDate: utcDate(serviceDate) },

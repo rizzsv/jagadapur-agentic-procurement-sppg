@@ -247,6 +247,12 @@ model MenuPlan {
   portions    Int
   /// [{ ingredientId, gramsPerPortion, portionGroupRupiah, dish }]
   items       Json
+  /// [{ groupCode, portions }] — how `portions` splits between the budget
+  /// groups R5 judges against (DATA.md §2). Nullable because the column is
+  /// additive: a row written before it existed has no split, and R5 reports
+  /// that it cannot judge the day rather than inventing an even one. The
+  /// budget per portion is NOT here; it stays versioned in `RuleConfig`.
+  portionGroups Json?
   notes       String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

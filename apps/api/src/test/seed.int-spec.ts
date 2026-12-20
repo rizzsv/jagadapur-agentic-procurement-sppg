@@ -1,7 +1,7 @@
 import { realAudit } from '../modules/audit/test-doubles.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 
-import type { PurchaseOrderLine } from '@dapurjaga/shared';
+import { parsePortionGroups, totalPortionsOf, type PurchaseOrderLine } from '@dapurjaga/shared';
 
 import type { PrismaClient } from '../generated/prisma/client.js';
 import type { PrismaService } from '../prisma/prisma.service.js';
@@ -36,6 +36,8 @@ import {
   CHILLI_ABOVE_HAP_RUPIAH,
   INGREDIENTS,
   MINYAKITA_LISTING_NAME,
+  PORTIONS_GROUP_A,
+  PORTIONS_GROUP_B,
   PORTIONS_PER_DAY,
   PREVIOUS_PERIOD_SEQUENCE,
   SHORTFALL_INVOICE_NUMBER,
@@ -234,7 +236,7 @@ describe('synthetic seed against Postgres', () => {
   it('should plan ten service days at the portion cap for two budget groups', async () => {
     const days = await prisma.menuPlan.findMany({
       orderBy: { serviceDate: 'asc' },
-      select: { serviceDate: true, portions: true, items: true },
+      select: { serviceDate: true, portions: true, items: true, portionGroups: true },
     });
 
     expect(days).toHaveLength(10);
@@ -250,6 +252,37 @@ describe('synthetic seed against Postgres', () => {
         ),
       );
       expect([...groups].sort()).toStrictEqual(['10000', '8000']);
+    }
+  });
+
+  it('should record the 40/60 portion split as data on every menu day', async () => {
+    // R5 reads this column and nothing else. Before KAN-19 the split existed
+    // only in `notes` as prose, so `check_compliance` divided the day evenly
+    // and judged a 1.200/1.800 day against a budget Rp600.000 too small.
+    const days = await prisma.menuPlan.findMany({
+      orderBy: { serviceDate: 'asc' },
+      select: { serviceDate: true, portions: true, portionGroups: true, notes: true },
+    });
+
+    expect(days).toHaveLength(10);
+    for (const day of days) {
+      // Parsed with the shared schema rather than read field by field: the seed
+      // that writes the split and the rule that reads it have to agree, and
+      // this is the one function that decides what agreement means.
+      const groups = parsePortionGroups(day.portionGroups, {
+        portions: day.portions,
+        maxPortionsPerDay: PORTIONS_PER_DAY,
+      });
+
+      expect(groups).toStrictEqual([
+        { groupCode: 'kelompokA', portions: Number(PORTIONS_GROUP_A) },
+        { groupCode: 'kelompokB', portions: Number(PORTIONS_GROUP_B) },
+      ]);
+      expect(totalPortionsOf(groups)).toBe(day.portions);
+
+      // The prose stays for whoever reads the row at a psql prompt, but it is
+      // no longer the only place the split exists.
+      expect(day.notes).toContain('Kelompok A');
     }
   });
 
