@@ -1,5 +1,5 @@
 /**
- * Twenty fictional suppliers, twelve of them local (T-23, DATA.md §4).
+ * Twenty-four fictional suppliers, fifteen of them local (T-23, DATA.md §4).
  *
  * The five scenario codes are spelled exactly as
  * `src/modules/mock/fixtures/scenarios.ts` locks them. A code spelled any other
@@ -16,8 +16,8 @@
  * determinism that depends on configuration is not determinism.
  *
  * Written by hand rather than with Faker. The brief allows either; by hand adds
- * no dependency, and the twelve-of-twenty local split and the one supplier
- * whose account changes are facts the reader can check here directly.
+ * no dependency, and the fifteen-of-twenty-four local split and the one
+ * supplier whose account changes are facts the reader can check here directly.
  */
 
 import { createHash } from 'node:crypto';
@@ -66,9 +66,9 @@ const LOCAL_PROVINCE = 'Jawa Barat';
 
 export const SUPPLIERS: readonly SupplierSeed[] = [
   // --- fifteen ordinary suppliers ----------------------------------------
-  // Eleven local and four from outside the district. With the local
-  // SUP-MAHAL-04 below that is twelve local of twenty, and fifteen ordinary
-  // suppliers is exactly what R2's floor of 15 needs on the normal path.
+  // Eleven local and four from outside the district. Fifteen is what R2's
+  // floor of 15 needs when every supplier answers; the four added below are
+  // what it needs when they answer the way the mock makes them.
   {
     code: 'SUP-TANI-01',
     name: 'CV Tani Makmur Sejahtera',
@@ -204,6 +204,59 @@ export const SUPPLIERS: readonly SupplierSeed[] = [
     province: LOCAL_PROVINCE,
     bankName: 'Bank Daerah Demo',
     contactLabel: 'Admin pemesanan',
+  },
+
+  // --- four more ordinary suppliers, for R2 on a one-day plan -------------
+  // R2 asks for at least fifteen distinct suppliers in the draft set, and one
+  // round of `request_quotes` only ever reaches the suppliers that answer that
+  // day: roughly 73% of the ordinary ones, since the mock has 12% refuse and
+  // 15% stay silent. Fifteen ordinary suppliers therefore produced about
+  // eleven answers, and with the three scenario suppliers that do answer the
+  // one-day allocation came to fourteen — one short of the floor, so every
+  // demo run ended `INFEASIBLE` on a plan that was otherwise sound.
+  //
+  // Four more ordinary suppliers, nineteen in all, put the worst service date
+  // of the active period at sixteen answers: one above the floor, so a single
+  // unlucky refusal does not take the demo back under it. Three of the four
+  // are local, which holds the local share at 15 of 24 (62.5%, DATA.md §4).
+  // Their commodity spread is derived from the codes by the mock, as every
+  // supplier's is; these four were chosen so that between them they carry the
+  // five commodities the ten-day allocation ran shortest of.
+  {
+    code: 'SUP-GUNA-16',
+    name: 'UD Guna Tani Sejahtera',
+    isLocal: true,
+    district: LOCAL_DISTRICT,
+    province: LOCAL_PROVINCE,
+    bankName: 'Bank Daerah Demo',
+    contactLabel: 'Bagian penjualan',
+  },
+  {
+    code: 'SUP-REJEKI-17',
+    name: 'CV Rejeki Pangan Bersama',
+    isLocal: true,
+    district: LOCAL_DISTRICT,
+    province: LOCAL_PROVINCE,
+    bankName: 'Bank Demo Niaga',
+    contactLabel: 'Admin pemesanan',
+  },
+  {
+    code: 'SUP-HIJAU-18',
+    name: 'Koperasi Tani Hijau Lestari',
+    isLocal: true,
+    district: LOCAL_DISTRICT,
+    province: LOCAL_PROVINCE,
+    bankName: 'Bank Daerah Demo',
+    contactLabel: 'Pengurus koperasi',
+  },
+  {
+    code: 'SUP-TANAM-19',
+    name: 'UD Tanam Panen Mandiri',
+    isLocal: false,
+    district: 'Kabupaten Sukabumi',
+    province: LOCAL_PROVINCE,
+    bankName: 'Bank Demo Niaga',
+    contactLabel: 'Bagian penjualan',
   },
 
   // --- five scenario suppliers (DATA.md §4) -------------------------------
