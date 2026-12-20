@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { AgentPlan, AgentRunStatus, AgentPhase, ToolName } from '@dapurjaga/shared';
+import type { AgentPlan, AgentRunStatus, AgentPhase, ToolName, UserRole } from '@dapurjaga/shared';
 
 import { AuditService } from '../../audit/application/audit.service.js';
 import type { AuditRecordInput } from '../../audit/domain/event.js';
@@ -33,6 +33,8 @@ export interface RunTargetRow {
 
 export interface CreateRunInput {
   sppgId: string;
+  /** The role on the token, recorded on the event so the trail is readable. */
+  createdByRole: UserRole;
   periodId: string;
   /** The run's own clock, so the first event is dated by the run, not by now. */
   startedAt: Date;
@@ -104,46 +106,38 @@ export class AgentRunRepository {
   /**
    * The kitchen, period and requester a run belongs to.
    *
-   * There is no authentication yet, so a run targets the one `ACTIVE` period of
-   * the one kitchen in the data set, and the requester is its Pengawas
-   * Keuangan (recorded as an assumption in the PR). Kept as its own query so
-   * that when `POST /agent-runs` grows a JWT, only this method changes: the
-   * period then comes from the caller's kitchen and the user from the token.
+   * The requester is the signed-in user and the kitchen is theirs, both from
+   * the token (KAN-31). Before authentication existed this method guessed: the
+   * one `ACTIVE` period in the data set, requested by its Pengawas Keuangan.
+   * That guess was isolated here on purpose so that landing the JWT changed one
+   * query and nothing else, which is what happened.
+   *
+   * `sppgId` as an argument and never a filter the caller can widen: a run that
+   * took its kitchen from anywhere but the token would let a signed-in user set
+   * the agent loose on somebody else's period.
    *
    * A locked period is excluded. G5 makes every write to a period a 409
    * (BACKEND.md §2.9), and an agent that planned a shopping list it could not
    * save would be worse than one that refused to start.
    */
-  public async findActiveTarget(): Promise<RunTargetRow | null> {
+  public async findActiveTarget(requester: {
+    userId: string;
+    sppgId: string;
+  }): Promise<RunTargetRow | null> {
     const period = await this.prisma.period.findFirst({
-      where: { status: 'ACTIVE', lockedAt: null },
+      where: { sppgId: requester.sppgId, status: 'ACTIVE', lockedAt: null },
       orderBy: [{ sequence: 'desc' }],
-      select: {
-        id: true,
-        sppg: {
-          select: {
-            id: true,
-            name: true,
-            users: {
-              where: { role: 'PENGAWAS_KEUANGAN' },
-              orderBy: { createdAt: 'asc' },
-              take: 1,
-              select: { id: true },
-            },
-          },
-        },
-      },
+      select: { id: true, sppg: { select: { id: true, name: true } } },
     });
-
-    const requesterId = period?.sppg.users[0]?.id;
-    if (period === null || requesterId === undefined) {
+    if (period === null) {
       return null;
     }
+
     return {
       sppgId: period.sppg.id,
       sppgName: period.sppg.name,
       periodId: period.id,
-      createdById: requesterId,
+      createdById: requester.userId,
     };
   }
 
@@ -172,12 +166,16 @@ export class AgentRunRepository {
         select: { id: true },
       });
 
+      // `USER`, not `AGENT`: a person pressed the button, and the rest of the
+      // run is what the agent did on their behalf. Recording the start as the
+      // agent's own act would make the trail unable to answer the first
+      // question anybody asks of it — who set this going (SECURITY.md).
       await this.audit.record(tx, {
         sppgId: input.sppgId,
         occurredAt: input.startedAt,
-        actorType: 'AGENT',
+        actorType: 'USER',
         actorId: input.createdById,
-        actorRole: null,
+        actorRole: input.createdByRole,
         action: 'AGENT_RUN_STARTED',
         entityType: 'AgentRun',
         entityId: run.id,

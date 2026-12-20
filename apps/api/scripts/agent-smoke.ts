@@ -21,6 +21,7 @@ import { Logger } from '@nestjs/common';
 import { AppModule } from '../src/app.module.js';
 import { parseEnv } from '../src/config/env.schema.js';
 import { AgentRunService } from '../src/modules/agent/application/agent-run.service.js';
+import { AuthRepository } from '../src/modules/auth/auth.repository.js';
 import { isTerminalAgentEvent } from '@dapurjaga/shared';
 
 /** How long to follow the run before giving up on it. */
@@ -48,7 +49,21 @@ async function main(): Promise<number> {
   try {
     const runs = app.get(AgentRunService);
     const goal = process.argv[2] ?? 'Siapkan belanja untuk 4 Januari 2027.';
-    const started = await runs.start({ goal });
+
+    // The smoke script bypasses HTTP, so it has no token and has to name the
+    // requester itself. It reads the seeded Pengawas Keuangan rather than
+    // inventing an id: a run attributed to a user who does not exist would
+    // write an audit event that cannot be traced back to anybody.
+    const requester = await app.get(AuthRepository).findActiveUserByRole('PENGAWAS_KEUANGAN');
+    if (requester === null) {
+      logger.error('Tidak ada pengguna PENGAWAS_KEUANGAN aktif. Jalankan seed dulu.');
+      return 1;
+    }
+
+    const started = await runs.start(
+      { goal },
+      { userId: requester.id, sppgId: requester.sppgId, role: requester.role },
+    );
     logger.log(`Run ${started.runId} dimulai dengan tujuan: ${goal}`);
 
     const finished = await watch(runs, started.runId, logger);

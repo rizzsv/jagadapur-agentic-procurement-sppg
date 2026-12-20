@@ -8,6 +8,8 @@ import {
   type StartAgentRunResponse,
 } from '@dapurjaga/shared';
 
+import { CurrentUser, Roles } from '../../../common/decorators/auth.decorators.js';
+import type { AuthenticatedUser } from '../../../common/guards/authenticated-user.js';
 import { parseRequest } from '../../../common/validation/parse-request.js';
 import { AgentHistoryReader } from '../application/agent-history.reader.js';
 import { AgentRunService } from '../application/agent-run.service.js';
@@ -20,9 +22,9 @@ import { AgentRunService } from '../application/agent-run.service.js';
  * concern — the event objects themselves come from `packages/shared` so the
  * panel (T-35) reads the same contract this writes.
  *
- * No role guard yet: authentication arrives with its own task, and a guard that
- * accepted everybody would be worse than an absent one, because it would read
- * as a control that exists. Recorded as an assumption in the PR.
+ * Reading is open to all three roles; only starting a run names one. A Mitra
+ * may watch the stream and read the trail, because a trail that describes
+ * people who cannot read it is not a control over anything.
  */
 
 /** What Nest's `@Sse` serialises: `event:` and `data:` on the wire. */
@@ -44,9 +46,13 @@ export class AgentRunController {
    * 201 with a `runId` rather than the finished run: the work takes minutes,
    * and the client follows it on the stream below.
    */
+  @Roles('PENGAWAS_KEUANGAN')
   @Post()
-  public async start(@Body() body: unknown): Promise<StartAgentRunResponse> {
-    return this.runs.start(parseRequest(StartAgentRunRequestSchema, body));
+  public async start(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: unknown,
+  ): Promise<StartAgentRunResponse> {
+    return this.runs.start(parseRequest(StartAgentRunRequestSchema, body), user);
   }
 
   @Get(':id')
