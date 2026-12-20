@@ -308,6 +308,13 @@ describe('golden run agen di atas Postgres', () => {
       await tools.runTool('allocate_suppliers', { serviceDates: [SERVICE_DATE] }, ctx),
     ) as AllocateSuppliersSummary;
 
+    const complianceData =
+      (auditEvents.find((event) => event.action === 'COMPLIANCE_CHECKED')?.data as {
+        verdict?: string;
+        failedRules?: readonly string[];
+        resultCount?: number;
+      } | null) ?? null;
+
     // Printed before the assertions on purpose. These two figures are what the
     // demo and the pull request both quote, and they are worth having in the
     // log even on the runs where an assertion below fails.
@@ -327,6 +334,10 @@ describe('golden run agen di atas Postgres', () => {
           poDraftCount: drafts.length,
         },
         run: { status: run.status, toolCallCount: run.toolCallCount, steps: run.steps.length },
+        // Read back off the trail rather than from the tool: the run's own
+        // `check_compliance` happened inside the orchestrator, and the verdict
+        // the trail recorded is the one that actually governed the run.
+        kepatuhan: complianceData,
         jejakAudit: {
           auditEventCount: auditEvents.length,
           agentStepCount: run.steps.length,
