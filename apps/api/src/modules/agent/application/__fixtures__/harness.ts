@@ -26,6 +26,7 @@ export const CTX: ToolContext = {
   periodId: 'period-1',
   asOf: new Date('2027-01-03T03:00:00.000Z'),
   ruleConfigVersion: 1,
+  runId: RUN_ID,
 };
 
 /** A model turn that calls one tool and says nothing. */
@@ -78,6 +79,10 @@ export interface RecordedStep {
   modelContent: unknown;
   isError: boolean;
   errorCode: string | null;
+  model: string | null;
+  startedAt: Date | null;
+  /** The audit event the step carried, if any (T-34). */
+  audit: Record<string, unknown> | null;
 }
 
 export interface Harness {
@@ -149,8 +154,8 @@ export function buildHarness(options: HarnessOptions): Harness {
   };
 
   const runs = {
-    savePlan: jest.fn(async (_runId: string, plan: unknown) => {
-      harness.savedPlan = plan;
+    savePlan: jest.fn(async (input: { plan: unknown }) => {
+      harness.savedPlan = input.plan;
       return Promise.resolve();
     }),
     setStatus: jest.fn(async () => Promise.resolve()),
@@ -173,6 +178,9 @@ export function buildHarness(options: HarnessOptions): Harness {
         modelContent: input.modelContent,
         isError: Boolean(input.isError),
         errorCode: (input.errorCode as string | null) ?? null,
+        model: (input.model as string | null) ?? null,
+        startedAt: (input.startedAt as Date | null) ?? null,
+        audit: (input.audit as Record<string, unknown> | null) ?? null,
       });
       return Promise.resolve();
     }),

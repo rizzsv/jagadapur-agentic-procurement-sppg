@@ -57,7 +57,9 @@ export class AgentRunService {
     const rules = await this.support.rules.getActive(asOf);
 
     const created = await this.runs.createRun({
+      sppgId: target.sppgId,
       periodId: target.periodId,
+      startedAt: asOf,
       createdById: target.createdById,
       goal: request.goal,
       promptVersion: PROMPT_VERSION,
@@ -77,6 +79,7 @@ export class AgentRunService {
         periodId: target.periodId,
         asOf,
         ruleConfigVersion: rules.version,
+        runId: created.id,
       },
     });
 
@@ -175,7 +178,12 @@ function toStep(step: AgentRunRow['steps'][number]): AgentStepSummary {
  * Derived here rather than stored, because what a step's result *means* is a
  * presentation decision and the row should stay the raw answer the tool gave.
  */
-function describeStep(step: AgentRunRow['steps'][number]): string {
+export function describeStep(step: {
+  type: string;
+  toolName: string | null;
+  isError: boolean;
+  errorCode: string | null;
+}): string {
   if (step.type === 'PLAN') {
     return step.isError ? 'Rencana ditolak' : 'Rencana tersusun';
   }

@@ -10,19 +10,37 @@ import {
 } from '@dapurjaga/shared';
 import { z } from 'zod';
 
+import { AuditService } from '../audit/application/audit.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 /**
  * Every database read `check_compliance` makes (T-29, BACKEND.md §1).
  *
  * Read only, like the read tools' repository: a tool that evaluates rules must
- * not be able to change what it is judging.
+ * not be able to change what it is judging. The one row it writes is its own
+ * audit event (T-34) — a verdict a human may be asked to act on is a thing the
+ * trail has to hold, and recording that a check happened changes nothing about
+ * what was checked.
  *
  * Prisma types stop here. `BigInt` stays a `bigint`, `Decimal` is parsed into
  * thousandths by the caller, and the two JSON columns are validated against the
  * shared schemas rather than cast — a malformed line has to fail where it is
  * read, not inside a rule (BACKEND.md §2.4).
  */
+
+/** What the trail records about one run of the rules. */
+export interface ComplianceAuditInput {
+  sppgId: string;
+  periodId: string;
+  runId: string | null;
+  occurredAt: Date;
+  phase: string;
+  verdict: string;
+  resultCount: number;
+  /** The distinct rule codes that did not pass, sorted. */
+  failedRules: readonly string[];
+  ruleConfigVersion: number;
+}
 
 export interface CompliancePurchaseOrderRow {
   id: string;
@@ -65,7 +83,42 @@ const FailedRuleSchema = z.looseObject({
 
 @Injectable()
 export class ComplianceRepository {
-  public constructor(private readonly prisma: PrismaService) {}
+  public constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  /**
+   * Records that the rules were run and what they said (decision 7).
+   *
+   * In a transaction of its own, because there is no data write to join: the
+   * check reads. The failing rule codes go in because "which rule" is the first
+   * thing anyone asks of a `BLOCKED`, and they are this system's own codes, not
+   * anybody's free text.
+   */
+  public async recordChecked(input: ComplianceAuditInput): Promise<void> {
+    await this.audit.recordAlone({
+      sppgId: input.sppgId,
+      occurredAt: input.occurredAt,
+      actorType: 'AGENT',
+      actorId: null,
+      actorRole: null,
+      action: 'COMPLIANCE_CHECKED',
+      entityType: 'Period',
+      entityId: input.periodId,
+      runId: input.runId,
+      stepId: null,
+      beforeHash: null,
+      afterHash: null,
+      data: {
+        phase: input.phase,
+        verdict: input.verdict,
+        resultCount: input.resultCount,
+        failedRules: [...input.failedRules],
+        ruleConfigVersion: input.ruleConfigVersion,
+      },
+    });
+  }
 
   /**
    * Draft purchase orders of a period, oldest first and then by id, so two

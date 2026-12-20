@@ -29,6 +29,7 @@ const CTX: ToolContext = {
   periodId: 'period-1',
   asOf: new Date('2026-12-19T03:00:00.000Z'),
   ruleConfigVersion: 1,
+  runId: null,
 };
 
 const NO_PRICE = new RuleConfigError('REFERENCE_PRICE_NOT_FOUND', 'tidak ada harga acuan');
@@ -109,6 +110,9 @@ function fakeRepository(data: FakeData): ComplianceRepository {
     findPriceZone: () => Promise.resolve(data.priceZone === undefined ? 1 : data.priceZone),
     findLocalSupplierIds: () => Promise.resolve(['sup-lokal-1']),
     findApprovedExceptions: () => Promise.resolve([]),
+    // The trail is recorded by the repository (T-34); whether the event is
+    // right has its own test, and these are about what the rules read.
+    recordChecked: () => Promise.resolve(),
   } as unknown as ComplianceRepository;
 }
 

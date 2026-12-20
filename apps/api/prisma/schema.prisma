@@ -139,6 +139,15 @@ enum AgentStepType {
   APPROVAL_WAIT
 }
 
+/// Who performed an audited action. `AGENT` covers the orchestrator and every
+/// tool it calls, `USER` a person (the approval gates, T-38), `SYSTEM`
+/// everything else.
+enum AuditActorType {
+  AGENT
+  USER
+  SYSTEM
+}
+
 enum OutboxStatus {
   PENDING
   SENT
@@ -166,6 +175,7 @@ model Sppg {
   stockItems    StockItem[]
   suppliers     Supplier[]
   rfqDispatches RfqDispatch[]
+  auditEvents   AuditEvent[]
 
   @@index([code])
 }
@@ -635,7 +645,19 @@ model AgentStep {
   isError      Boolean  @default(false)
   errorCode    String?
   errorMessage String?
-  durationMs   Int?
+
+  /// When the turn began, as against `createdAt` (when the row was written).
+  /// A step's duration is only explainable with both (T-34 decision 8).
+  startedAt DateTime?
+  durationMs Int?
+
+  /// Which model answered this turn: the primary one or the fallback
+  /// (AI_AGENT.md §6). Null on a step no model produced.
+  model String?
+  /// Token counts when Gemini reported them; null in replay and in tests.
+  promptTokens   Int?
+  responseTokens Int?
+
   createdAt    DateTime @default(now())
 
   agentRun AgentRun @relation(fields: [agentRunId], references: [id], onDelete: Cascade)
@@ -671,28 +693,67 @@ model RuleConfig {
 
 /// Append-only audit trail (NFR-5). Nothing in the application updates or
 /// deletes a row here; a DB trigger refusing writes is an option later.
+/// The append-only trail (T-34, PRD F5/US-5, SECURITY.md).
+///
+/// Every action that changes data writes one of these in the same transaction
+/// as the change, so an event cannot outlive a rolled-back write and a write
+/// cannot happen unrecorded (BACKEND.md rule 7). Rows are never updated and
+/// never deleted: the repository has no such method, and a Postgres trigger
+/// refuses both even from psql. Verification recomputes the chain from
+/// `seq = 1` and reports the first number that does not match.
 model AuditEvent {
-  id         String  @id @default(cuid())
-  actorId    String?
-  actorRole  String?
+  id String @id @default(cuid())
+
+  /// The chain is per kitchen, so one SPPG's trail can be verified without
+  /// reading every other kitchen's events (T-34 decision 3).
+  sppgId String
+  /// 1-based, no gaps, unique within the kitchen. A missing number is a
+  /// deleted event, which is the point of counting rather than only chaining.
+  seq Int
+
+  /// The previous event's `hash`, or 64 zeroes for the first one.
+  prevHash String
+  /// sha256(prevHash + "\n" + canonicalJson(the signed fields)). Changing any
+  /// signed field, or reordering two events, breaks every hash after it.
+  hash String
+
+  /// When the action happened, from the caller's clock, as against `createdAt`
+  /// (when the row landed). Part of the hash.
+  occurredAt DateTime
+
+  actorType AuditActorType
+  actorId   String?
+  /// The human role when a person acted, free text for anything else.
+  actorRole String?
+
   action     String
   entityType String
   entityId   String
+
+  /// The agent run and step this came from, when an agent did it.
+  runId  String?
+  stepId String?
 
   /// Hashes rather than copies: the trail proves a change without duplicating
   /// the data it describes.
   beforeHash String?
   afterHash  String?
-  metadata   Json?
-  traceId    String?
+
+  /// Summary fields only: ids, counts, statuses, totals as strings. Never a
+  /// bank account, a key, Gemini content or raw supplier text (DATA.md §1).
+  data    Json?
+  traceId String?
 
   createdAt DateTime @default(now())
 
+  sppg  Sppg  @relation(fields: [sppgId], references: [id], onDelete: Restrict)
   actor User? @relation(fields: [actorId], references: [id])
 
+  @@unique([sppgId, seq])
   @@index([entityType, entityId])
   @@index([createdAt])
   @@index([actorId])
+  @@index([runId])
 }
 
 // ----------------------------------------------------------- integration

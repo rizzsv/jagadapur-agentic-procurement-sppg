@@ -48,10 +48,15 @@ export function createTestPrisma(): PrismaClient {
  *
  * `RuleConfig` is not listed and must not be: it is append-only (ADR-008), and
  * `ensureInitialRuleConfig` below is how a test gets a parameter row.
+ *
+ * `AuditEvent` *is* listed, and that is not a hole in its append-only trigger:
+ * `TRUNCATE` fires no row-level trigger and needs table ownership, which the
+ * application role does not have. Resetting a throwaway database between tests
+ * is exactly the case the distinction exists for (T-34).
  */
 export async function resetDatabase(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRawUnsafe(
-    'TRUNCATE TABLE "Payment", "Invoice", "GoodsReceipt", "PurchaseOrder", "Approval", "AgentStep", "AgentRun", "User", "RfqDispatch", "Quote", "ReferencePrice", "MenuPlan", "Period", "Supplier", "Ingredient", "Sppg" RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE "AuditEvent", "Payment", "Invoice", "GoodsReceipt", "PurchaseOrder", "Approval", "AgentStep", "AgentRun", "User", "RfqDispatch", "Quote", "ReferencePrice", "MenuPlan", "Period", "Supplier", "Ingredient", "Sppg" RESTART IDENTITY CASCADE',
   );
 }
 

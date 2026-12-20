@@ -3,14 +3,17 @@ import { map, type Observable } from 'rxjs';
 import {
   StartAgentRunRequestSchema,
   type AgentRunDetail,
+  type AgentStepList,
+  type AuditEventList,
   type StartAgentRunResponse,
 } from '@dapurjaga/shared';
 
 import { parseRequest } from '../../../common/validation/parse-request.js';
+import { AgentHistoryReader } from '../application/agent-history.reader.js';
 import { AgentRunService } from '../application/agent-run.service.js';
 
 /**
- * The run's three routes (BACKEND.md §4).
+ * The run's five routes (BACKEND.md §4).
  *
  * Thin by rule: validate, call the service, return the DTO. The one decision
  * that lives here is the shape of the SSE frame, because that is a transport
@@ -30,7 +33,10 @@ interface SseFrame {
 
 @Controller({ path: 'agent-runs', version: '1' })
 export class AgentRunController {
-  public constructor(private readonly runs: AgentRunService) {}
+  public constructor(
+    private readonly runs: AgentRunService,
+    private readonly history: AgentHistoryReader,
+  ) {}
 
   /**
    * Starts a run and answers at once with its id.
@@ -46,6 +52,24 @@ export class AgentRunController {
   @Get(':id')
   public async findOne(@Param('id') id: string): Promise<AgentRunDetail> {
     return this.runs.findOne(id);
+  }
+
+  /**
+   * Every step of the run, in order, for replay (T-34).
+   *
+   * Separate from the route above rather than fattening it: a panel wants the
+   * run's status and plan on first paint, and the arguments and answer of every
+   * turn is a heavier question with a different reader.
+   */
+  @Get(':id/steps')
+  public async findSteps(@Param('id') id: string): Promise<AgentStepList> {
+    return this.history.findSteps(id);
+  }
+
+  /** The run's audit events, in chain order, its tools' writes included. */
+  @Get(':id/audit')
+  public async findAudit(@Param('id') id: string): Promise<AuditEventList> {
+    return this.history.findAudit(id);
   }
 
   /**

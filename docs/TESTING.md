@@ -46,6 +46,21 @@
 | Golden run di Postgres | `src/test/agent-run.int-spec.ts` | Model bernaskah meniru urutan tool di prompt untuk satu tanggal layanan; mencetak dua angka demo ke log CI di antara penanda `AGENT_GOLDEN_RUN_METRICS…_END` |
 | Satu run live | `pnpm --filter @dapurjaga/api agent:smoke` | **Tidak di CI.** Memanggil Gemini sungguhan terhadap Postgres lokal yang sudah di-seed; tanpa `GEMINI_API_KEY` atau `DATABASE_URL` ia melewati dirinya sendiri dengan pesan yang menjelaskan sebabnya |
 
+**Jejak audit (T-34, sudah berjalan):**
+
+| Apa | Di mana | Caranya |
+|---|---|---|
+| JSON kanonik dan rumus hash | `modules/audit/domain/hash.spec.ts` | Urutan kunci tidak boleh berpengaruh, `bigint` jadi string desimal, satu rupiah beda = hash beda. Hash berubah kalau `seq`, `prevHash`, satu bidang payload, atau jam berubah satu milidetik. Jam disuntik, jadi hashnya reproducible |
+| Empat cara jejak bisa dirusak | `modules/audit/domain/verify.spec.ts` | (a) data satu event diubah, (b) satu event dihapus, (c) dua event ditukar urutannya, (d) `prevHash` dipalsukan — masing-masing harus `valid: false` dengan `brokenAtSeq` yang benar. Termasuk kasus tersulit: baris diubah **dan** hash-nya diperbaiki, yang tetap putus di baris berikutnya |
+| Kunci diambil sebelum rantai dibaca | `modules/audit/application/audit.service.spec.ts` | Urutan `lock → read → append` di-assert langsung. Membaca dulu lalu mengunci adalah balapan yang justru dicegah kunci itu, dan tidak ada test integrasi yang bisa menangkapnya andal — ia butuh interleaving yang persis salah |
+| Trigger append-only | `src/test/audit-chain.int-spec.ts` | `UPDATE` dan `DELETE` langsung lewat SQL ke `AuditEvent` **dan** `AgentStep` harus ditolak dengan pesan yang menyebut "append-only" |
+| Dua puluh penulisan paralel | `src/test/audit-chain.int-spec.ts` | Satu dapur, `Promise.all` dua puluh event → `seq` 1..20 tanpa celah dan tanpa duplikat, lalu verifikasi `valid` |
+| Event ikut batal saat write gagal | `src/test/audit-chain.int-spec.ts` | Event lalu `purchaseOrder.create` yang pasti gagal di transaksi yang sama → nol event. Dan rantainya lanjut dari nomor yang sama setelahnya, bukan melompat |
+| Uji tamper | `src/test/audit-chain.int-spec.ts` | Trigger dimatikan sebentar, satu baris diubah — `data`-nya, `afterHash`-nya (diganti digest lain atau dihapus), `actorRole`-nya, atau `traceId`-nya yang masih kosong — (dan di test lain: barisnya dihapus), trigger dinyalakan lagi → `valid: false` dengan `brokenAtSeq` yang benar. Ini demo juri yang ditulis di SECURITY.md §1a, diuji supaya janjinya bukan cuma janji |
+| Golden run punya jejak lengkap | `src/test/agent-run.int-spec.ts` | Satu run atas seed → `AGENT_RUN_STARTED`, `AGENT_PLAN_CREATED`, satu `AGENT_TOOL_CALLED` per panggilan tool, `RFQ_DISPATCHED`, `PO_DRAFTS_CREATED`, `COMPLIANCE_CHECKED`, `AGENT_RUN_COMPLETED`, berurutan; `seq` 1..N; `/audit/verify` valid; jumlah `AgentStep` sama seperti T-32 |
+| Tidak ada rahasia di `data` | `src/test/agent-run.int-spec.ts` | Pencarian string atas seluruh kolom `data` setelah golden run: tidak ada "rekening", "bankAccount", "AIza", "thoughtSignature", "supplierNote", tidak ada "minyakita", dan tidak ada deretan delapan digit atau lebih setelah hash dan total rupiah dikeluarkan |
+| Endpoint riwayat | `src/test/agent-run.int-spec.ts` | `/agent-runs/:id/steps` dan `/agent-runs/:id/audit` di-parse ulang dengan skema Zod bersama, jadi pergeseran skema gagal di sini dan bukan jadi kejutan di web. Juga: `steps` tidak pernah memuat `thoughtSignature`, dan run yang tidak ada → 404, bukan daftar kosong |
+
 **`check_compliance` (T-29):** kasus per aturan ada sebagai berkas JSON (§3) — minimal dua lolos dan dua gagal tiap aturan, termasuk batas tepat: harga = HAP, 15 pemasok vs 14, pangsa 20,00% vs 20,01%, porsi 3.000 vs 3.001, selisih nota 2% (WARN) vs di atasnya (HOLD), realisasi = pagu vs satu rupiah di atasnya. Selain itu:
 
 - R4 dan R10 tetap REJECT walau input membawa pengecualian G2 untuk subjek yang sama persis.
@@ -210,6 +225,7 @@ Nama berkas muncul sebagai nama test, jadi kasus yang gagal langsung menunjuk be
 - Waktu di-inject (fake clock), acak dengan seed tetap.
 - Tidak ada test yang memanggil Gemini asli di CI. Model di balik `LlmPort`, test memakai `ScriptedLlm`; run live hanya lewat `agent:smoke` yang dijalankan manual.
 - Bug yang ditemukan → tulis test yang gagal dulu, baru perbaiki.
+- Test integrasi boleh mematikan trigger append-only **di dalam satu test**, dan wajib menyalakannya lagi di test yang sama. Itu satu-satunya cara menguji bahwa merusak jejak tetap ketahuan; di luar itu `TRUNCATE` dari `resetDatabase` adalah satu-satunya cara tabel audit dikosongkan (DATA.md §1a).
 
 ## 5. QA demo (T-60)
 

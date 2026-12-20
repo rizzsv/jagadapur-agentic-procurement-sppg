@@ -31,6 +31,7 @@ const CTX: ToolContext = {
   periodId: 'period-4',
   asOf: new Date('2026-12-19T03:00:00.000Z'),
   ruleConfigVersion: 1,
+  runId: null,
 };
 
 const PERIOD: PeriodRow = {

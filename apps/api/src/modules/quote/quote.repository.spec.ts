@@ -2,6 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 import type { PrismaService } from '../../prisma/prisma.service.js';
 
+import { recordingAudit } from '../audit/test-doubles.js';
 import { QuoteRepository } from './quote.repository.js';
 
 /**
@@ -28,7 +29,7 @@ function repositoryThatThrows(error: unknown): QuoteRepository {
       throw error;
     }),
   } as unknown as PrismaService;
-  return new QuoteRepository(prisma);
+  return new QuoteRepository(prisma, recordingAudit().service);
 }
 
 const request = {
@@ -37,6 +38,8 @@ const request = {
   periodId: 'period-1',
   calendarDate: '2026-12-19',
   agentRunId: null,
+  supplierCode: 'SUP-001',
+  occurredAt: new Date('2026-12-19T03:00:00.000Z'),
   items: [{ ingredientId: 'ingredient-1', unit: 'KG' as const }],
 };
 

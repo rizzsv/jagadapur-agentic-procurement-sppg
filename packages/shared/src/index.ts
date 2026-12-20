@@ -1,5 +1,6 @@
 export * from './agent/index.js';
 export * from './app-name.js';
+export * from './audit/index.js';
 export * from './canonical-json.js';
 export * from './enums.js';
 export * from './format.js';

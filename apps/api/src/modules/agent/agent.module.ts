@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
 
+import { AuditModule } from '../audit/audit.module.js';
 import { RulesModule } from '../rules/rules.module.js';
 import { ToolsModule } from '../tools/tools.module.js';
 
+import { AgentHistoryReader } from './application/agent-history.reader.js';
 import { AgentRunSupport } from './application/agent-run-support.js';
 import { AgentRunService } from './application/agent-run.service.js';
 import { Orchestrator } from './application/orchestrator.js';
@@ -13,7 +15,7 @@ import { GeminiLlmAdapter } from './infrastructure/gemini-llm.adapter.js';
 import { AgentRunController } from './presentation/agent-run.controller.js';
 
 /**
- * The agent run (T-32, T-33).
+ * The agent run (T-32, T-33, T-34).
  *
  * The model is bound to `LLM_PORT` rather than injected as a class, which is
  * the whole reason the loop can be tested: every test in this module binds
@@ -28,7 +30,7 @@ import { AgentRunController } from './presentation/agent-run.controller.js';
 @Module({
   // ConfigModule is global (it holds the environment parsed before Nest was
   // built), so it is not imported here.
-  imports: [RulesModule, ToolsModule],
+  imports: [AuditModule, RulesModule, ToolsModule],
   controllers: [AgentRunController],
   providers: [
     AgentRunRepository,
@@ -37,6 +39,7 @@ import { AgentRunController } from './presentation/agent-run.controller.js';
     { provide: LLM_PORT, useExisting: GeminiLlmAdapter },
     AgentRuntime,
     AgentRunSupport,
+    AgentHistoryReader,
     Orchestrator,
     AgentRunService,
   ],

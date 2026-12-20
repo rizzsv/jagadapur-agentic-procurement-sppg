@@ -42,7 +42,8 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | `application/agent-run.service.ts` | memulai run di latar belakang, membaca run, menyalurkan stream |
 | `infrastructure/gemini-llm.adapter.ts` | `LlmPort` di atas `@google/genai`; suhu 0,2, `automaticFunctionCalling` dimatikan, tangga coba-ulang lalu model cadangan |
 | `infrastructure/scripted-llm.ts` | model bernaskah untuk test: tanpa jaringan, tanpa kunci, tanpa biaya |
-| `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis |
+| `application/agent-history.reader.ts` | `GET /agent-runs/:id/steps` dan `…/audit`: membaca run yang sudah selesai (T-34) |
+| `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis, dan sejak T-34 ia menulis langkah + `AGENT_TOOL_CALLED` dalam satu transaksi |
 | `infrastructure/agent-event.bus.ts` | satu `ReplaySubject` per run, supaya panel yang telat tetap melihat `plan.created` lebih dulu |
 | `prompts/system.ts` | prompt sistem v1 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
 
@@ -52,7 +53,7 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 
 **Penutup run di checkpoint ini.** `request_approval` (T-38) belum ada, jadi run berakhir `COMPLETED` setelah model berhenti memanggil tool, dengan ringkasan yang memuat status alokasi dan verdict `check_compliance` terakhir. Kalau verdict-nya `NEEDS_EXCEPTION` atau `BLOCKED`, ringkasan menyebut bahwa belanja itu belum bisa dikirim dan gerbang persetujuannya menyusul di T-38.
 
-**Yang ditunda, dan ke mana.** `AuditEvent` berantai dan endpoint riwayat penuh: T-34 (titik pasangnya `recordStep`). Gerbang persetujuan: T-38. Outbox dan pengiriman PO: T-39. Mode `replay` dan `manual`: T-54 — keduanya ditolak dengan pesan yang menyebut tugasnya, bukan diam-diam jatuh ke `live`.
+**Yang ditunda, dan ke mana.** Gerbang persetujuan: T-38. Outbox dan pengiriman PO: T-39. Mode `replay` dan `manual`: T-54 — keduanya ditolak dengan pesan yang menyebut tugasnya, bukan diam-diam jatuh ke `live`.
 
 **Event SSE** (skemanya di `packages/shared/src/agent/events.ts`, dipakai panel T-35):
 
@@ -64,6 +65,26 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | `run.completed` | model berhenti memanggil tool | `status`, `phase`, `toolCallCount`, `summary` |
 | `run.failed` | model atau run gagal | `errorCode`, `errorMessage` |
 | `run.stopped` | batas tercapai | `reason`, `toolCallCount` |
+
+### Isi `AgentStep` per giliran, dan hubungannya dengan `AuditEvent` (T-34)
+
+Satu baris per giliran, ditulis sekali dan tidak pernah direvisi — `recordStep` hanya pernah `INSERT`, dan trigger Postgres menolak `UPDATE` maupun `DELETE` (DATA.md §1a).
+
+| Kolom | Isi |
+|---|---|
+| `sequence` | Urutan giliran dalam run, unik per run |
+| `type` | `PLAN` \| `MODEL_MESSAGE` \| `TOOL_CALL` (\| `OBSERVATION`, `APPROVAL_WAIT` untuk T-38) |
+| `toolName`, `args` | Nama tool dan argumennya **setelah validasi Zod**, bukan keluaran model mentah |
+| `result` | Ringkasan hasil yang dibaca model, bukan dump tabel |
+| `isError`, `errorCode`, `errorMessage` | Error terstruktur bila gagal |
+| `startedAt`, `durationMs` | Kapan giliran mulai, dan berapa lama. `createdAt` adalah kapan barisnya mendarat — keduanya perlu untuk menjelaskan durasi |
+| `model` | Model yang menjawab giliran itu: yang utama atau yang cadangan |
+| `promptTokens`, `responseTokens` | Bila Gemini melaporkannya; null di mode bernaskah |
+| `modelContent` | Objek `content` Gemini **utuh**, thought signature termasuk. **Tidak pernah keluar lewat API** |
+
+**Hubungannya dengan jejak audit.** Tiap langkah `TOOL_CALL` menulis satu `AGENT_TOOL_CALLED` di transaksi yang sama dengan barisnya, jadi sebuah panggilan tool tidak bisa tercatat sebagai langkah tanpa tercatat di jejak. Yang masuk ke event hanyalah nama tool, `planStepId`, status, dan durasi — **bukan** argumennya dan **bukan** hasilnya: keduanya sudah ada di baris `AgentStep` yang ditunjuk event itu, dan argumen bisa membawa kode komoditas pilihan model sementara hasil bisa membawa kata-kata pemasok sendiri (§7). Langkah `PLAN` dan `MODEL_MESSAGE` tidak menulis event: percobaan rencana yang ditolak tidak mengubah apa pun, dan rencana yang sah dicatat oleh `AGENT_PLAN_CREATED` bersama penyimpanannya.
+
+`GET /agent-runs/:id/steps` menyajikan semua kolom di atas kecuali `modelContent`, dan itu permanen (§7). `GET /agent-runs/:id/audit` menyajikan event-event run itu, termasuk write domain yang dibuat tool-nya — yang bisa dicari karena `ToolContext` membawa `runId`.
 
 ## 3. Tools dan fase
 

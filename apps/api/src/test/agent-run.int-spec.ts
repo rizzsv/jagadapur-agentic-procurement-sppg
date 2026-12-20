@@ -25,7 +25,10 @@ import { ToolRegistryService } from '../modules/tools/tool-registry.service.js';
 import { ToolsRepository } from '../modules/tools/tools.repository.js';
 import { QuoteRepository } from '../modules/quote/quote.repository.js';
 import { QuoteService } from '../modules/quote/quote.service.js';
+import { AgentHistoryReader } from '../modules/agent/application/agent-history.reader.js';
 import { Orchestrator } from '../modules/agent/application/orchestrator.js';
+import type { AuditService } from '../modules/audit/application/audit.service.js';
+import { realAudit } from '../modules/audit/test-doubles.js';
 import { AgentEventBus } from '../modules/agent/infrastructure/agent-event.bus.js';
 import { AgentRunRepository } from '../modules/agent/infrastructure/agent-run.repository.js';
 import type { AgentRuntime } from '../modules/agent/infrastructure/agent-runtime.js';
@@ -110,7 +113,10 @@ describe('golden run agen di atas Postgres', () => {
   let runs: AgentRunRepository;
   let ctx: ToolContext;
   let periodId: string;
+  let sppgId: string;
   let createdById: string;
+  let audit: AuditService;
+  let history: AgentHistoryReader;
 
   beforeAll(() => {
     prisma = createTestPrisma();
@@ -126,6 +132,7 @@ describe('golden run agen di atas Postgres', () => {
     await seedAll(prisma);
 
     const asPrismaService = prisma as unknown as PrismaService;
+    audit = realAudit(asPrismaService, () => RUN_CLOCK);
     const rules = new RulesService(new RulesRepository(asPrismaService));
     const runtime = new MockRuntime(new MockStateStore(), { now: () => RUN_CLOCK });
     const mockRepository = new MockRepository(asPrismaService);
@@ -138,15 +145,18 @@ describe('golden run agen di atas Postgres', () => {
 
     tools = new ToolRegistryService([
       new ReadToolsService(new ToolsRepository(asPrismaService), rules, market),
-      new SourcingToolsService(new QuoteService(new QuoteRepository(asPrismaService), portal)),
+      new SourcingToolsService(
+        new QuoteService(new QuoteRepository(asPrismaService, audit), portal),
+      ),
       new AllocationService(
         new ToolsRepository(asPrismaService),
-        new AllocationRepository(asPrismaService),
+        new AllocationRepository(asPrismaService, audit),
         rules,
       ),
-      new ComplianceService(new ComplianceRepository(asPrismaService), rules, market),
+      new ComplianceService(new ComplianceRepository(asPrismaService, audit), rules, market),
     ]);
-    runs = new AgentRunRepository(asPrismaService);
+    runs = new AgentRunRepository(asPrismaService, audit);
+    history = new AgentHistoryReader(runs, audit);
 
     const sppg = await prisma.sppg.findUniqueOrThrow({
       where: { code: SPPG_CODE },
@@ -162,7 +172,8 @@ describe('golden run agen di atas Postgres', () => {
     });
     periodId = period.id;
     createdById = user.id;
-    ctx = { sppgId: sppg.id, periodId, asOf: RUN_CLOCK, ruleConfigVersion: 1 };
+    sppgId = sppg.id;
+    ctx = { sppgId: sppg.id, periodId, asOf: RUN_CLOCK, ruleConfigVersion: 1, runId: null };
   });
 
   /**
@@ -205,8 +216,17 @@ describe('golden run agen di atas Postgres', () => {
     };
   }
 
+  /**
+   * Creates the run row and points the tool context at it.
+   *
+   * The context carries the run id so the writes the tools make can name the
+   * run that caused them in the trail (T-34), which is what
+   * `GET /agent-runs/:id/audit` reads.
+   */
   async function startRun(): Promise<string> {
     const created = await runs.createRun({
+      sppgId,
+      startedAt: RUN_CLOCK,
       periodId,
       createdById,
       goal: `Siapkan belanja untuk ${SERVICE_DATE}.`,
@@ -215,6 +235,7 @@ describe('golden run agen di atas Postgres', () => {
       ruleConfigVersion: 1,
       mode: 'LIVE',
     });
+    ctx = { ...ctx, runId: created.id };
     return created.id;
   }
 
@@ -275,6 +296,13 @@ describe('golden run agen di atas Postgres', () => {
       select: { supplierId: true, totalRupiah: true },
     });
 
+    const auditEvents = await prisma.auditEvent.findMany({
+      where: { sppgId },
+      orderBy: { seq: 'asc' },
+      select: { seq: true, action: true, runId: true, data: true },
+    });
+    const verification = await audit.verifyActive();
+
     const allocationStep = run.steps.find((step) => step.toolName === 'allocate_suppliers');
     const allocation = payloadOf(
       await tools.runTool('allocate_suppliers', { serviceDates: [SERVICE_DATE] }, ctx),
@@ -299,6 +327,17 @@ describe('golden run agen di atas Postgres', () => {
           poDraftCount: drafts.length,
         },
         run: { status: run.status, toolCallCount: run.toolCallCount, steps: run.steps.length },
+        jejakAudit: {
+          auditEventCount: auditEvents.length,
+          agentStepCount: run.steps.length,
+          verify: {
+            valid: verification.valid,
+            eventCount: verification.eventCount,
+            lastSeq: verification.lastSeq,
+            brokenAtSeq: verification.brokenAtSeq,
+          },
+          actions: auditEvents.map((event) => event.action),
+        },
       })}AGENT_GOLDEN_RUN_METRICS_END\n`,
     );
 
@@ -333,6 +372,140 @@ describe('golden run agen di atas Postgres', () => {
     expect(drafts.length).toBe(new Set(drafts.map((draft) => draft.supplierId)).size);
     if (allocation.status !== 'INFEASIBLE') {
       expect(drafts.length).toBeGreaterThan(0);
+    }
+
+    // --- T-34: the trail the run left behind ---------------------------
+
+    const actions = auditEvents.map((event) => event.action);
+
+    // Every action the run is required to record (decision 7). Asserted by
+    // membership and relative order rather than as an exact list, because the
+    // RFQ round writes one event per supplier and that count is the mock's
+    // business, not this test's.
+    expect(actions[0]).toBe('AGENT_RUN_STARTED');
+    expect(actions[1]).toBe('AGENT_PLAN_CREATED');
+    expect(actions.at(-1)).toBe('AGENT_RUN_COMPLETED');
+    for (const action of ['RFQ_DISPATCHED', 'PO_DRAFTS_CREATED', 'COMPLIANCE_CHECKED'] as const) {
+      expect(actions).toContain(action);
+    }
+
+    // One `AGENT_TOOL_CALLED` per tool call, no more and no fewer.
+    expect(actions.filter((action) => action === 'AGENT_TOOL_CALLED')).toHaveLength(
+      run.toolCallCount,
+    );
+
+    // A tool's own write is recorded before the step that made it, because the
+    // step row is written once the tool has answered. The order is the truth
+    // about when each thing happened, so it is asserted as it is.
+    const rfqAt = actions.indexOf('RFQ_DISPATCHED');
+    const draftsAt = actions.indexOf('PO_DRAFTS_CREATED');
+    expect(rfqAt).toBeGreaterThan(actions.indexOf('AGENT_PLAN_CREATED'));
+    expect(draftsAt).toBeGreaterThan(rfqAt);
+    expect(actions.indexOf('COMPLIANCE_CHECKED')).toBeGreaterThan(draftsAt);
+
+    // Every event of this run names it, which is what the history endpoint
+    // filters on.
+    expect(auditEvents.every((event) => event.runId === runId)).toBe(true);
+
+    // The numbers are 1..N with no gap, and the chain holds.
+    expect(auditEvents.map((event) => event.seq)).toEqual(
+      Array.from({ length: auditEvents.length }, (_value, index) => index + 1),
+    );
+    expect(verification.valid).toBe(true);
+    expect(verification.eventCount).toBe(auditEvents.length);
+    expect(verification.brokenAtSeq).toBeNull();
+
+    // Nothing that must never reach the trail reached it (decision 6).
+    const payloads = JSON.stringify(auditEvents.map((event) => event.data));
+    for (const forbidden of [
+      'rekening',
+      'bankAccount',
+      // Google API keys all start this way; a leaked one would be visible here.
+      'AIza',
+      'thoughtSignature',
+      'supplierNote',
+    ]) {
+      expect(payloads).not.toContain(forbidden);
+    }
+
+    // No run of eight or more digits anywhere, which is what a bank account
+    // number looks like. The two things the trail legitimately holds that are
+    // that long are taken out first and are checked by name: a sha256 digest,
+    // and a rupiah total written as a string (BACKEND.md §2.4).
+    const withoutHashesAndMoney = payloads
+      .replace(/[0-9a-f]{64}/g, '')
+      .replace(/"totalRupiah":"\d+"/g, '');
+    expect(withoutHashesAndMoney).not.toMatch(/\d{8,}/);
+
+    // The supplier's own words stay out, Minyakita scenario included.
+    expect(payloads.toLowerCase()).not.toContain('minyakita');
+  });
+
+  it('melayani /agent-runs/:id/steps dan /agent-runs/:id/audit sesuai skema', async () => {
+    const codes = await shortfallCodes();
+    const runId = await startRun();
+    const { orchestrator, bus } = buildRun([
+      textTurn(PLAN),
+      callTurn('get_menu_plan', { startDate: SERVICE_DATE, endDate: SERVICE_DATE }),
+      callTurn('request_quotes', { ingredientCodes: codes }),
+      callTurn('allocate_suppliers', { serviceDates: [SERVICE_DATE] }),
+      callTurn('check_compliance', { phase: 'SOURCE' }),
+      textTurn('Belanja sudah disiapkan.'),
+    ]);
+
+    await orchestrator.run(
+      {
+        runId,
+        goal: `Siapkan belanja untuk ${SERVICE_DATE}.`,
+        serviceDates: [SERVICE_DATE],
+        sppgName: 'SPPG Melati',
+        ctx,
+      },
+      (event) => {
+        bus.emit(event);
+      },
+    );
+
+    // Both calls parse their response against the shared Zod schema, so a
+    // schema drift is a failure here rather than a surprise in the web app.
+    const steps = await history.findSteps(runId);
+    const trail = await history.findAudit(runId);
+
+    expect(steps.runId).toBe(runId);
+    expect(steps.steps.map((step) => step.sequence)).toEqual(
+      Array.from({ length: steps.steps.length }, (_value, index) => index),
+    );
+    const requestQuotesStep = steps.steps.find((step) => step.toolName === 'request_quotes');
+    expect(requestQuotesStep?.args).toMatchObject({ ingredientCodes: expect.any(Array) });
+    expect(requestQuotesStep?.model).toBe('scripted');
+
+    // The replay endpoint must never serve Gemini's own turn.
+    expect(JSON.stringify(steps)).not.toContain('thoughtSignature');
+
+    expect(trail.runId).toBe(runId);
+    expect(trail.events.map((event) => event.action)).toContain('AGENT_TOOL_CALLED');
+    expect(trail.events.every((event) => event.hash.length === 64)).toBe(true);
+    // The chain runs through this run's events in the order they were written.
+    expect(trail.events.map((event) => event.seq)).toEqual(
+      [...trail.events.map((event) => event.seq)].sort((left, right) => left - right),
+    );
+
+    const verification = await audit.verifyActive();
+    expect(verification.valid).toBe(true);
+  });
+
+  it('tidak melayani riwayat untuk run yang tidak ada', async () => {
+    // Asserted on the error body rather than on `message`: Nest's own message
+    // for an exception built from an object is the generic "Not Found
+    // Exception", and the code is what a client actually reads.
+    for (const read of [
+      async () => history.findSteps('run-yang-tidak-ada'),
+      async () => history.findAudit('run-yang-tidak-ada'),
+    ]) {
+      await expect(read()).rejects.toMatchObject({
+        status: 404,
+        response: { error: { code: 'AGENT_RUN_NOT_FOUND' } },
+      });
     }
   });
 

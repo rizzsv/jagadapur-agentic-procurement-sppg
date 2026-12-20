@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { type PurchaseOrderLine } from '@dapurjaga/shared';
 
+import { AuditService } from '../audit/application/audit.service.js';
+import { hashEntity } from '../audit/domain/hash.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 /**
@@ -41,7 +43,12 @@ export interface DraftPeriodRow {
 }
 
 export interface ReplaceDraftsRequest {
+  sppgId: string;
   periodId: string;
+  /** The run that planned this, or null when a script did. */
+  runId: string | null;
+  /** The run's clock, so the event is dated by the run and not by now. */
+  occurredAt: Date;
   orders: readonly DraftOrderInput[];
   /** Counts recorded on the audit event, so the trail says what changed. */
   metadata: Readonly<Record<string, string>>;
@@ -49,7 +56,10 @@ export interface ReplaceDraftsRequest {
 
 @Injectable()
 export class AllocationRepository {
-  public constructor(private readonly prisma: PrismaService) {}
+  public constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   /** The period the drafts belong to, with the G5 lock that forbids writing. */
   public async findPeriod(periodId: string): Promise<DraftPeriodRow | null> {
@@ -69,10 +79,10 @@ export class AllocationRepository {
    * `createMany` does not return them; twenty inserts in one transaction is not
    * a performance problem at this size.
    *
-   * An `AuditEvent` is written in the same transaction (BACKEND.md §2.7). The
-   * actor is null on purpose: a tool call has no user of its own, and naming
-   * the run's owner here would record an approval nobody gave. The run that
-   * made the change is named in the metadata instead.
+   * The `PO_DRAFTS_CREATED` event is written in the same transaction
+   * (BACKEND.md rule 7), with a hash per draft rather than the drafts
+   * themselves, so the trail can later prove an order was not edited without
+   * holding a second copy of it.
    */
   public async replaceDraftPurchaseOrders(request: ReplaceDraftsRequest): Promise<string[]> {
     return this.prisma.$transaction(async (tx) => {
@@ -98,13 +108,38 @@ export class AllocationRepository {
         ids.push(created.id);
       }
 
-      await tx.auditEvent.create({
+      await this.audit.record(tx, {
+        sppgId: request.sppgId,
+        occurredAt: request.occurredAt,
+        actorType: 'AGENT',
+        // Null on purpose: a tool call has no user of its own, and naming the
+        // run's owner here would record an approval nobody gave. The run that
+        // made the change is named by `runId`.
+        actorId: null,
+        actorRole: null,
+        action: 'PO_DRAFTS_CREATED',
+        entityType: 'Period',
+        entityId: request.periodId,
+        runId: request.runId,
+        stepId: null,
+        beforeHash: null,
+        afterHash: null,
         data: {
-          actorRole: 'AGENT',
-          action: 'ALLOCATION_DRAFTS_REPLACED',
-          entityType: 'Period',
-          entityId: request.periodId,
-          metadata: { ...request.metadata },
+          ...request.metadata,
+          // One hash per draft, not the drafts themselves. A line carries the
+          // supplier's own words in `listingName` (R4 needs them), and raw
+          // supplier text may not enter the trail — but its hash proves the
+          // order has not been edited since (DATA.md §1).
+          drafts: request.orders.map((order, index) => ({
+            id: ids[index] ?? '',
+            number: order.number,
+            afterHash: hashEntity({
+              supplierId: order.supplierId,
+              number: order.number,
+              totalRupiah: order.totalRupiah,
+              lines: order.lines,
+            }),
+          })),
         },
       });
 

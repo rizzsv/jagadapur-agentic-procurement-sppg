@@ -1,3 +1,4 @@
+import { realAudit } from '../audit/test-doubles.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 
 import type { PrismaClient } from '../../generated/prisma/client.js';
@@ -52,17 +53,19 @@ describe('request_quotes against Postgres', () => {
     // Wired by hand rather than through Nest: what is under test is the
     // database, and a testing module would only add a container to debug.
     const asPrismaService = prisma as unknown as PrismaService;
+    const audit = realAudit(asPrismaService, () => NOW);
     const portal = new MockSupplierPortalService(
       new MockRepository(asPrismaService),
       new MockPriceService(new RulesService(new RulesRepository(asPrismaService))),
       new MockRuntime(new MockStateStore(), { now: () => NOW }),
     );
-    service = new QuoteService(new QuoteRepository(asPrismaService), portal);
+    service = new QuoteService(new QuoteRepository(asPrismaService, audit), portal);
     ctx = {
       sppgId: fixture.sppgId,
       periodId: fixture.periodId,
       asOf: NOW,
       ruleConfigVersion: 1,
+      runId: null,
     };
   });
 

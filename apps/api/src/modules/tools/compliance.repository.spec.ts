@@ -12,6 +12,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import type { PrismaService } from '../../prisma/prisma.service.js';
 
+import { recordingAudit } from '../audit/test-doubles.js';
 import { ComplianceRepository } from './compliance.repository.js';
 
 const LINE = {
@@ -43,10 +44,21 @@ function fakePrisma(rows: Record<string, unknown>): PrismaService {
   } as unknown as PrismaService;
 }
 
+/**
+ * The repository under test.
+ *
+ * The audit double is here rather than at every call site: these tests are
+ * about what the queries read, and `recordChecked` has its own test beside the
+ * service that calls it (T-34).
+ */
+function buildRepository(prisma: PrismaService): ComplianceRepository {
+  return new ComplianceRepository(prisma, recordingAudit().service);
+}
+
 describe('ComplianceRepository', () => {
   describe('findDraftPurchaseOrders', () => {
     it('should flatten the supplier relation and validate the lines JSON', async () => {
-      const repository = new ComplianceRepository(
+      const repository = buildRepository(
         fakePrisma({
           purchaseOrders: [
             {
@@ -74,7 +86,7 @@ describe('ComplianceRepository', () => {
     });
 
     it('should refuse a line whose channel is not one of the three', async () => {
-      const repository = new ComplianceRepository(
+      const repository = buildRepository(
         fakePrisma({
           purchaseOrders: [
             {
@@ -92,7 +104,7 @@ describe('ComplianceRepository', () => {
     });
 
     it('should refuse a line whose price is a JSON number rather than a string', async () => {
-      const repository = new ComplianceRepository(
+      const repository = buildRepository(
         fakePrisma({
           purchaseOrders: [
             {
@@ -115,7 +127,7 @@ describe('ComplianceRepository', () => {
       const menuPlans = [
         { serviceDate: new Date('2026-12-16T00:00:00.000Z'), portions: 1000, items: [] },
       ];
-      const repository = new ComplianceRepository(fakePrisma({ menuPlans }));
+      const repository = buildRepository(fakePrisma({ menuPlans }));
 
       await expect(repository.findMenuDays('period-1')).resolves.toStrictEqual(menuPlans);
     });
@@ -123,7 +135,7 @@ describe('ComplianceRepository', () => {
 
   describe('findInvoices', () => {
     it('should gather the order lines and every receipt line of one invoice', async () => {
-      const repository = new ComplianceRepository(
+      const repository = buildRepository(
         fakePrisma({
           invoices: [
             {
@@ -177,7 +189,7 @@ describe('ComplianceRepository', () => {
 
   describe('findPeriodBudget', () => {
     it('should add the carry-in to the budget when computing pagu', async () => {
-      const repository = new ComplianceRepository(
+      const repository = buildRepository(
         fakePrisma({
           period: { ingredientBudgetRupiah: 300_000_000n, carryInRupiah: 12_500_000n },
           invoiceSum: { _sum: { amountRupiah: 271_500_000n } },
@@ -191,7 +203,7 @@ describe('ComplianceRepository', () => {
     });
 
     it('should report nothing spent when the period has no invoices yet', async () => {
-      const repository = new ComplianceRepository(
+      const repository = buildRepository(
         fakePrisma({ period: { ingredientBudgetRupiah: 300_000_000n, carryInRupiah: 0n } }),
       );
 
@@ -202,7 +214,7 @@ describe('ComplianceRepository', () => {
     });
 
     it('should return null when the period does not exist', async () => {
-      const repository = new ComplianceRepository(fakePrisma({}));
+      const repository = buildRepository(fakePrisma({}));
 
       await expect(repository.findPeriodBudget('tidak-ada')).resolves.toBeNull();
     });
@@ -210,7 +222,7 @@ describe('ComplianceRepository', () => {
 
   describe('findIngredientCodes', () => {
     it('should key the codes by id', async () => {
-      const repository = new ComplianceRepository(
+      const repository = buildRepository(
         fakePrisma({
           ingredients: [
             { id: 'ing-1', code: 'BERAS-PREMIUM' },
@@ -228,13 +240,13 @@ describe('ComplianceRepository', () => {
 
   describe('findPriceZone', () => {
     it('should return the zone when the kitchen exists', async () => {
-      const repository = new ComplianceRepository(fakePrisma({ sppg: { priceZone: 3 } }));
+      const repository = buildRepository(fakePrisma({ sppg: { priceZone: 3 } }));
 
       await expect(repository.findPriceZone('sppg-1')).resolves.toBe(3);
     });
 
     it('should return null when the kitchen does not exist', async () => {
-      const repository = new ComplianceRepository(fakePrisma({}));
+      const repository = buildRepository(fakePrisma({}));
 
       await expect(repository.findPriceZone('tidak-ada')).resolves.toBeNull();
     });
@@ -242,7 +254,7 @@ describe('ComplianceRepository', () => {
 
   describe('findLocalSupplierIds', () => {
     it('should return the ids alone, never a bank field', async () => {
-      const repository = new ComplianceRepository(
+      const repository = buildRepository(
         fakePrisma({ suppliers: [{ id: 'sup-1' }, { id: 'sup-2' }] }),
       );
 
@@ -255,7 +267,7 @@ describe('ComplianceRepository', () => {
 
   describe('findApprovedExceptions', () => {
     it('should turn every failed rule on an approval into one exception', async () => {
-      const repository = new ComplianceRepository(
+      const repository = buildRepository(
         fakePrisma({
           approvals: [
             {
@@ -280,7 +292,7 @@ describe('ComplianceRepository', () => {
     });
 
     it('should waive nothing when failedRules does not parse', async () => {
-      const repository = new ComplianceRepository(
+      const repository = buildRepository(
         fakePrisma({
           approvals: [
             { id: 'approval-1', failedRules: { rule: 'R1' } },

@@ -1,0 +1,28 @@
+/**
+ * Every action name the trail may carry (T-34 decision 7, BACKEND.md §1).
+ *
+ * A closed list rather than free text, because the audit page groups and
+ * filters by it and a typo would silently create a category of one. A new
+ * action is a line here and a line in BACKEND.md's table, which is the review
+ * this list exists to force.
+ */
+
+import { z } from 'zod';
+
+export const AuditActionSchema = z.enum([
+  // The run's own lifecycle (T-32).
+  'AGENT_RUN_STARTED',
+  'AGENT_PLAN_CREATED',
+  'AGENT_TOOL_CALLED',
+  'AGENT_RUN_COMPLETED',
+  'AGENT_RUN_FAILED',
+  'AGENT_RUN_STOPPED',
+  // The writes the tools make (T-28, T-29, T-31).
+  'RFQ_DISPATCHED',
+  'PO_DRAFTS_CREATED',
+  'COMPLIANCE_CHECKED',
+]);
+export type AuditAction = z.infer<typeof AuditActionSchema>;
+
+export const AuditActorTypeSchema = z.enum(['AGENT', 'USER', 'SYSTEM']);
+export type AuditActorType = z.infer<typeof AuditActorTypeSchema>;

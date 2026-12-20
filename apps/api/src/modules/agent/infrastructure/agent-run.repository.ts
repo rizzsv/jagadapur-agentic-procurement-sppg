@@ -1,6 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import type { AgentPlan, AgentRunStatus, AgentPhase, ToolName } from '@dapurjaga/shared';
 
+import { AuditService } from '../../audit/application/audit.service.js';
+import type { AuditRecordInput } from '../../audit/domain/event.js';
+import { hashEntity } from '../../audit/domain/hash.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 
@@ -13,9 +16,11 @@ import { PrismaService } from '../../../prisma/prisma.service.js';
  * verbatim. Nothing in the API serves that content to a client — it exists for
  * the audit replay and for resuming a conversation (AI_AGENT.md §6).
  *
- * The chained hashes and the full history endpoint are T-34. `recordStep` is
- * the single place a step is written, so that task has one function to extend
- * rather than a dozen call sites to find.
+ * Every method that writes also writes its `AuditEvent`, in the same
+ * transaction as the row it describes (T-34, BACKEND.md rule 7). `recordStep`
+ * is still the single place a step is written, which is why the step and its
+ * `AGENT_TOOL_CALLED` event could be made atomic by changing one function
+ * rather than a dozen call sites.
  */
 
 /** Who and what a run is for, before auth exists. */
@@ -27,7 +32,10 @@ export interface RunTargetRow {
 }
 
 export interface CreateRunInput {
+  sppgId: string;
   periodId: string;
+  /** The run's own clock, so the first event is dated by the run, not by now. */
+  startedAt: Date;
   createdById: string;
   goal: string;
   promptVersion: string;
@@ -49,10 +57,33 @@ export interface RecordStepInput {
   isError: boolean;
   errorCode: string | null;
   errorMessage: string | null;
+  /** When the turn began. Null when nothing timed it, which a fake clock can. */
+  startedAt: Date | null;
   durationMs: number;
+  /** Which model answered this turn; null on a step no model produced. */
+  model: string | null;
+  promptTokens: number | null;
+  responseTokens: number | null;
+  /**
+   * The event this step is, minus the step id it cannot know yet.
+   *
+   * The orchestrator decides which action a step amounts to (a tool call, a
+   * plan) and this method ties it to the row it just wrote, so neither the
+   * event nor the step can exist without the other.
+   */
+  audit: Omit<AuditRecordInput, 'stepId'> | null;
+}
+
+export interface SavePlanInput {
+  sppgId: string;
+  runId: string;
+  plan: AgentPlan;
+  promptVersion: string;
+  occurredAt: Date;
 }
 
 export interface FinishRunInput {
+  sppgId: string;
   runId: string;
   status: AgentRunStatus;
   phase: AgentPhase;
@@ -65,7 +96,10 @@ export interface FinishRunInput {
 
 @Injectable()
 export class AgentRunRepository {
-  public constructor(private readonly prisma: PrismaService) {}
+  public constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   /**
    * The kitchen, period and requester a run belongs to.
@@ -113,28 +147,88 @@ export class AgentRunRepository {
     };
   }
 
+  /**
+   * The run's row and its `AGENT_RUN_STARTED` event, in one transaction.
+   *
+   * The goal is recorded in the event as its length and nothing else. It is the
+   * user's own prose, it is already on `AgentRun.goal`, and copying it into the
+   * trail would put free text — the one field an attacker controls — inside a
+   * hash that the audit page then renders.
+   */
   public async createRun(input: CreateRunInput): Promise<{ id: string }> {
-    return this.prisma.agentRun.create({
-      data: {
-        periodId: input.periodId,
-        createdById: input.createdById,
-        goal: input.goal,
-        status: 'PLANNING',
-        phase: 'PLAN',
-        mode: input.mode,
-        promptVersion: input.promptVersion,
-        model: input.model,
-        ruleConfigVersion: input.ruleConfigVersion,
-      },
-      select: { id: true },
+    return this.prisma.$transaction(async (tx) => {
+      const run = await tx.agentRun.create({
+        data: {
+          periodId: input.periodId,
+          createdById: input.createdById,
+          goal: input.goal,
+          status: 'PLANNING',
+          phase: 'PLAN',
+          mode: input.mode,
+          promptVersion: input.promptVersion,
+          model: input.model,
+          ruleConfigVersion: input.ruleConfigVersion,
+        },
+        select: { id: true },
+      });
+
+      await this.audit.record(tx, {
+        sppgId: input.sppgId,
+        occurredAt: input.startedAt,
+        actorType: 'AGENT',
+        actorId: input.createdById,
+        actorRole: null,
+        action: 'AGENT_RUN_STARTED',
+        entityType: 'AgentRun',
+        entityId: run.id,
+        runId: run.id,
+        stepId: null,
+        beforeHash: null,
+        afterHash: null,
+        data: {
+          goalLength: input.goal.length,
+          promptVersion: input.promptVersion,
+          model: input.model,
+          ruleConfigVersion: input.ruleConfigVersion,
+          mode: input.mode,
+          periodId: input.periodId,
+        },
+      });
+
+      return run;
     });
   }
 
-  /** The plan, stored before the first tool runs (AI_AGENT.md §2). */
-  public async savePlan(runId: string, plan: AgentPlan): Promise<void> {
-    await this.prisma.agentRun.update({
-      where: { id: runId },
-      data: { plan: { steps: [...plan.steps] } },
+  /**
+   * The plan, stored before the first tool runs (AI_AGENT.md §2), with its
+   * event.
+   *
+   * The event carries the number of steps and a hash of the plan, not the plan
+   * itself: the plan is on the run's own row, and the hash is what proves the
+   * row still holds the plan the agent actually announced.
+   */
+  public async savePlan(input: SavePlanInput): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      await tx.agentRun.update({
+        where: { id: input.runId },
+        data: { plan: { steps: [...input.plan.steps] } },
+      });
+
+      await this.audit.record(tx, {
+        sppgId: input.sppgId,
+        occurredAt: input.occurredAt,
+        actorType: 'AGENT',
+        actorId: null,
+        actorRole: null,
+        action: 'AGENT_PLAN_CREATED',
+        entityType: 'AgentRun',
+        entityId: input.runId,
+        runId: input.runId,
+        stepId: null,
+        beforeHash: null,
+        afterHash: hashEntity({ steps: input.plan.steps }),
+        data: { stepCount: input.plan.steps.length, promptVersion: input.promptVersion },
+      });
     });
   }
 
@@ -146,18 +240,50 @@ export class AgentRunRepository {
     await this.prisma.agentRun.update({ where: { id: runId }, data: { model } });
   }
 
+  /**
+   * The run's last row update and the event that closes its trail.
+   *
+   * `stoppedReason` and `errorMessage` are recorded, because "why did this run
+   * stop" is the first question anyone asks of a finished run and both are
+   * written by this system rather than by a model or a supplier.
+   */
   public async finishRun(input: FinishRunInput): Promise<void> {
-    await this.prisma.agentRun.update({
-      where: { id: input.runId },
-      data: {
-        status: input.status,
-        phase: input.phase,
-        toolCallCount: input.toolCallCount,
-        stoppedReason: input.stoppedReason,
-        errorCode: input.errorCode,
-        errorMessage: input.errorMessage,
-        finishedAt: input.finishedAt,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      await tx.agentRun.update({
+        where: { id: input.runId },
+        data: {
+          status: input.status,
+          phase: input.phase,
+          toolCallCount: input.toolCallCount,
+          stoppedReason: input.stoppedReason,
+          errorCode: input.errorCode,
+          errorMessage: input.errorMessage,
+          finishedAt: input.finishedAt,
+        },
+      });
+
+      await this.audit.record(tx, {
+        sppgId: input.sppgId,
+        occurredAt: input.finishedAt,
+        actorType: 'AGENT',
+        actorId: null,
+        actorRole: null,
+        action: FINISH_ACTIONS[input.status] ?? 'AGENT_RUN_FAILED',
+        entityType: 'AgentRun',
+        entityId: input.runId,
+        runId: input.runId,
+        stepId: null,
+        beforeHash: null,
+        afterHash: null,
+        data: {
+          status: input.status,
+          phase: input.phase,
+          toolCallCount: input.toolCallCount,
+          stoppedReason: input.stoppedReason,
+          errorCode: input.errorCode,
+          errorMessage: input.errorMessage,
+        },
+      });
     });
   }
 
@@ -170,19 +296,70 @@ export class AgentRunRepository {
    * through the orchestrator.
    */
   public async recordStep(input: RecordStepInput): Promise<void> {
-    await this.prisma.agentStep.create({
-      data: {
-        agentRunId: input.agentRunId,
-        sequence: input.sequence,
-        type: input.type,
-        toolName: input.toolName,
-        args: toJson(input.args),
-        result: toJson(input.result),
-        modelContent: toJson(input.modelContent),
-        isError: input.isError,
-        errorCode: input.errorCode,
-        errorMessage: input.errorMessage,
-        durationMs: input.durationMs,
+    await this.prisma.$transaction(async (tx) => {
+      const step = await tx.agentStep.create({
+        data: {
+          agentRunId: input.agentRunId,
+          sequence: input.sequence,
+          type: input.type,
+          toolName: input.toolName,
+          args: toJson(input.args),
+          result: toJson(input.result),
+          modelContent: toJson(input.modelContent),
+          isError: input.isError,
+          errorCode: input.errorCode,
+          errorMessage: input.errorMessage,
+          startedAt: input.startedAt,
+          durationMs: input.durationMs,
+          model: input.model,
+          promptTokens: input.promptTokens,
+          responseTokens: input.responseTokens,
+        },
+        select: { id: true },
+      });
+
+      if (input.audit !== null) {
+        await this.audit.record(tx, { ...input.audit, stepId: step.id });
+      }
+    });
+  }
+
+  /** Whether a run exists at all, for the endpoints that only list its rows. */
+  public async exists(runId: string): Promise<boolean> {
+    const row = await this.prisma.agentRun.findUnique({
+      where: { id: runId },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
+  /**
+   * Every step of one run, in order, for replay (T-34 decision 9).
+   *
+   * `modelContent` is deliberately not selected, here as in `findRunWithSteps`:
+   * Gemini's raw turn carries its thought signature and never leaves the
+   * database (AI_AGENT.md §7). Everything else about a turn is served, because
+   * replaying a run means seeing the arguments and the answer, not a gloss.
+   */
+  public async findSteps(runId: string): Promise<AgentStepRow[]> {
+    return this.prisma.agentStep.findMany({
+      where: { agentRunId: runId },
+      orderBy: { sequence: 'asc' },
+      select: {
+        sequence: true,
+        type: true,
+        toolName: true,
+        args: true,
+        result: true,
+        isError: true,
+        errorCode: true,
+        errorMessage: true,
+        model: true,
+        promptTokens: true,
+        responseTokens: true,
+        startedAt: true,
+        durationMs: true,
+        createdAt: true,
       },
     });
   }
@@ -228,6 +405,20 @@ export class AgentRunRepository {
 }
 
 /**
+ * Which event closes a run, by the status it closed in (decision 7).
+ *
+ * A table rather than a chain of ifs, so adding `WAITING_APPROVAL` for T-38 is
+ * one line. A status with no action of its own falls back to
+ * `AGENT_RUN_FAILED`, because a run that ended in a state nobody mapped is a
+ * failure of this system and should read as one in the trail.
+ */
+const FINISH_ACTIONS: Partial<Record<AgentRunStatus, AuditRecordInput['action']>> = {
+  COMPLETED: 'AGENT_RUN_COMPLETED',
+  FAILED: 'AGENT_RUN_FAILED',
+  STOPPED: 'AGENT_RUN_STOPPED',
+};
+
+/**
  * Prisma's nullable Json column takes a value or its own null marker.
  *
  * `undefined` would mean "leave the column alone", which is wrong on an insert:
@@ -235,6 +426,23 @@ export class AgentRunRepository {
  */
 function toJson(value: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull {
   return value ?? Prisma.DbNull;
+}
+
+export interface AgentStepRow {
+  sequence: number;
+  type: string;
+  toolName: string | null;
+  args: unknown;
+  result: unknown;
+  isError: boolean;
+  errorCode: string | null;
+  errorMessage: string | null;
+  model: string | null;
+  promptTokens: number | null;
+  responseTokens: number | null;
+  startedAt: Date | null;
+  durationMs: number | null;
+  createdAt: Date;
 }
 
 export interface AgentRunStepRow {

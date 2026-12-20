@@ -7,6 +7,7 @@ import {
   type ToolName,
 } from '@dapurjaga/shared';
 
+import type { AuditRecordInput } from '../../audit/domain/event.js';
 import type { ToolContext } from '../../tools/domain/context.js';
 import { ToolRegistryService } from '../../tools/tool-registry.service.js';
 import {
@@ -146,11 +147,24 @@ export class Orchestrator {
         isError: !parsed.ok,
         errorCode: parsed.ok ? null : parsed.reason,
         errorMessage: parsed.ok ? null : parsed.message,
+        startedAt: session.lastTurnStartedAt,
         durationMs: session.lastTurnMs,
+        model: turn.model,
+        promptTokens: turn.usage?.promptTokens ?? null,
+        responseTokens: turn.usage?.responseTokens ?? null,
+        // The planning turn's own event is `AGENT_PLAN_CREATED`, written with
+        // the plan below. A rejected attempt writes no event: nothing changed.
+        audit: null,
       });
 
       if (parsed.ok) {
-        await this.runs.savePlan(session.runId, parsed.plan);
+        await this.runs.savePlan({
+          sppgId: session.ctx.sppgId,
+          runId: session.runId,
+          plan: parsed.plan,
+          promptVersion: PROMPT_VERSION,
+          occurredAt: this.runtime.clock(),
+        });
         emit({
           event: 'plan.created',
           runId: session.runId,
@@ -237,7 +251,12 @@ export class Orchestrator {
       isError: !observation.ok,
       errorCode: observation.ok ? null : readCode(observation),
       errorMessage: observation.ok ? null : readMessage(observation),
+      startedAt: new Date(startedAt),
       durationMs,
+      model: session.model,
+      promptTokens: null,
+      responseTokens: null,
+      audit: this.toolAudit({ session, call, observation, durationMs }),
     });
 
     emit({
@@ -253,6 +272,47 @@ export class Orchestrator {
     });
 
     session.push(toFunctionResponseContent(call.name, observation));
+  }
+
+  /**
+   * The audit event a tool call amounts to (T-34 decision 7).
+   *
+   * Name, outcome and duration — never the arguments and never the result. The
+   * arguments can carry commodity codes a model chose and the result can carry
+   * a supplier's own words; both are already on the `AgentStep` row this event
+   * points at, and neither belongs inside a hash the audit page renders
+   * (AI_AGENT.md §7).
+   *
+   * The event is written with the step, in the step's transaction, so a tool
+   * call cannot be recorded as a step without being recorded in the trail.
+   */
+  private toolAudit(request: {
+    session: RunSession;
+    call: LlmFunctionCall;
+    observation: ToolObservation;
+    durationMs: number;
+  }): Omit<AuditRecordInput, 'stepId'> {
+    const { session, call, observation } = request;
+    return {
+      sppgId: session.ctx.sppgId,
+      occurredAt: this.runtime.clock(),
+      actorType: 'AGENT',
+      actorId: null,
+      actorRole: null,
+      action: 'AGENT_TOOL_CALLED',
+      entityType: 'AgentRun',
+      entityId: session.runId,
+      runId: session.runId,
+      beforeHash: null,
+      afterHash: null,
+      data: {
+        tool: call.name,
+        planStepId: call.planStepId,
+        status: observation.ok ? 'OK' : readCode(observation),
+        durationMs: request.durationMs,
+        toolCallCount: session.toolCallCount,
+      },
+    };
   }
 
   /** The tool's answer, after the two checks that precede running it. */
@@ -304,6 +364,7 @@ export class Orchestrator {
 
     const summary = composeRunSummary(text, session.facts);
     await this.runs.finishRun({
+      sppgId: session.ctx.sppgId,
       runId: session.runId,
       status: transition('RUNNING', 'COMPLETED'),
       phase: WORKING_PHASE,
@@ -327,6 +388,7 @@ export class Orchestrator {
 
   private async stop(session: RunSession, reason: string, emit: Emit): Promise<RunOutcome> {
     await this.runs.finishRun({
+      sppgId: session.ctx.sppgId,
       runId: session.runId,
       status: session.acting ? transition('RUNNING', 'STOPPED') : transition('PLANNING', 'STOPPED'),
       phase: session.acting ? WORKING_PHASE : 'PLAN',
@@ -353,6 +415,7 @@ export class Orchestrator {
     this.logger.error(`Run ${session.runId} gagal: ${code} — ${message}`);
 
     await this.runs.finishRun({
+      sppgId: session.ctx.sppgId,
       runId: session.runId,
       status: session.acting ? transition('RUNNING', 'FAILED') : transition('PLANNING', 'FAILED'),
       phase: session.acting ? WORKING_PHASE : 'PLAN',
@@ -380,13 +443,14 @@ export class Orchestrator {
     session: RunSession,
     tools: readonly { name: ToolName; description: string; parameters: Record<string, unknown> }[],
   ): Promise<LlmTurnResult> {
-    const startedAt = this.runtime.clock().getTime();
+    const startedAt = this.runtime.clock();
+    session.lastTurnStartedAt = startedAt;
     const result = await this.runtime.llm.generate({
       systemInstruction: session.systemPrompt,
       contents: session.history,
       tools,
     });
-    session.lastTurnMs = Math.max(0, this.runtime.clock().getTime() - startedAt);
+    session.lastTurnMs = Math.max(0, this.runtime.clock().getTime() - startedAt.getTime());
     session.push(result.content);
 
     if (result.model !== session.model) {
@@ -410,7 +474,14 @@ export class Orchestrator {
       isError: false,
       errorCode: null,
       errorMessage: null,
+      startedAt: session.lastTurnStartedAt,
       durationMs: session.lastTurnMs,
+      model: turn.model,
+      promptTokens: turn.usage?.promptTokens ?? null,
+      responseTokens: turn.usage?.responseTokens ?? null,
+      // No event: a model message changes nothing. The run's own ending is
+      // recorded by `finishRun`.
+      audit: null,
     });
   }
 
@@ -431,6 +502,7 @@ class RunSession {
   public facts: RunFacts = { allocation: null, verdict: null };
   public toolCallCount = 0;
   public lastTurnMs = 0;
+  public lastTurnStartedAt: Date | null = null;
   public model = '';
   public acting = false;
   public summaryRequested = false;

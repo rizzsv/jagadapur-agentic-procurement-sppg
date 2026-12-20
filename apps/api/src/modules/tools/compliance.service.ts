@@ -112,7 +112,19 @@ export class ComplianceService {
         ? await this.loadSettleInput(args, ctx)
         : await this.loadSourceInput(args, ctx, config.params);
 
-    return summarizeCompliance(evaluateCompliance(input, config.params));
+    const summary = summarizeCompliance(evaluateCompliance(input, config.params));
+    await this.repository.recordChecked({
+      sppgId: ctx.sppgId,
+      periodId: ctx.periodId,
+      runId: ctx.runId,
+      occurredAt: ctx.asOf,
+      phase: args.phase,
+      verdict: summary.verdict,
+      resultCount: summary.resultCount,
+      failedRules: [...new Set(summary.findings.map((finding) => finding.rule))].sort(),
+      ruleConfigVersion: ctx.ruleConfigVersion,
+    });
+    return summary;
   }
 
   // ------------------------------------------------------------ SOURCE
