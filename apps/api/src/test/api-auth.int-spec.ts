@@ -169,6 +169,28 @@ describe('API untuk frontend (KAN-31)', () => {
         expect(profile.user.id).toBe(login.user.id);
         expect(profile.user.role).toBe(role);
         expect(profile.sppgName).toBe('SPPG Melati');
+
+        // Printed so the PR can quote a real response rather than one written
+        // by hand. The token itself is replaced by its shape: a CI log is
+        // readable by anyone who can see the run, and a string shaped like a
+        // JWT in it is both a finding for the secret scanner and an invitation
+        // to copy. Its length and segment count still prove it is one.
+        const segments = login.accessToken.split('.');
+        process.stdout.write(
+          `DEMO_LOGIN_METRICS${JSON.stringify(
+            {
+              request: { role },
+              response: {
+                accessToken: `<JWT ${String(segments.length)} bagian, ${String(login.accessToken.length)} karakter>`,
+                expiresAt: login.expiresAt,
+                user: login.user,
+              },
+              me: profile,
+            },
+            null,
+            2,
+          )}DEMO_LOGIN_METRICS_END\n`,
+        );
       }
     });
 
