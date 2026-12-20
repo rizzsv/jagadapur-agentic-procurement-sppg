@@ -11,10 +11,19 @@ import {
 import { parseRequest } from '../../../common/validation/parse-request.js';
 import { SUPPLIER_PORTAL_PORT, type SupplierPortalPort } from '../domain/ports.js';
 
+import { Public } from '../../../common/decorators/auth.decorators.js';
+
 /**
  * HTTP skin over `SupplierPortalPort` (BACKEND.md §4). Only when
  * `DEMO_MODE=true`; a 404 otherwise.
  */
+/**
+ * Public, and only in the sense that a simulated outside party has no DapurJaga
+ * login (SECURITY.md). The real gate is `DEMO_MODE`: without it this controller
+ * is not registered at all, so the route is a plain 404 in production rather
+ * than a 401 that confirms it exists.
+ */
+@Public()
 @Controller({ path: 'mock/supplier-portal', version: '1' })
 export class MockSupplierPortalController {
   public constructor(@Inject(SUPPLIER_PORTAL_PORT) private readonly portal: SupplierPortalPort) {}

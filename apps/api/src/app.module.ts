@@ -1,11 +1,17 @@
 import { Module, type DynamicModule } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { LoggerModule } from 'nestjs-pino';
 
 import { buildLoggerOptions } from './common/logger/logger.options.js';
 import { ConfigModule } from './config/config.module.js';
 import type { Env } from './config/env.schema.js';
+import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
+import { RolesGuard } from './common/guards/roles.guard.js';
 import { AgentModule } from './modules/agent/agent.module.js';
 import { AuditModule } from './modules/audit/audit.module.js';
+import { AuthModule } from './modules/auth/auth.module.js';
+import { DashboardModule } from './modules/dashboard/dashboard.module.js';
+import { DemoModule } from './modules/demo/demo.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { MockHttpModule } from './modules/mock/mock-http.module.js';
 import { MockModule } from './modules/mock/mock.module.js';
@@ -33,7 +39,9 @@ export class AppModule {
         LoggerModule.forRoot(buildLoggerOptions(env.LOG_LEVEL, env.NODE_ENV === 'production')),
         PrismaModule,
         HealthModule,
+        AuthModule,
         AuditModule,
+        DashboardModule,
         RulesModule,
         MockModule,
         ToolsModule,
@@ -44,6 +52,19 @@ export class AppModule {
         // 404 instead of a route that answers 403 and confirms it exists
         // (BACKEND.md §2.10).
         ...(env.DEMO_MODE ? [MockHttpModule] : []),
+        // Same reasoning as MockHttpModule above, for a different switch: the
+        // replayed run stream is a route that pretends to be a live agent, so
+        // it is absent rather than forbidden when it is off (BACKEND.md §4).
+        ...(env.DEMO_ENDPOINTS ? [DemoModule] : []),
+      ],
+      providers: [
+        // Order matters and is the reason these are listed rather than applied
+        // with `app.useGlobalGuards`: Nest runs APP_GUARD providers in the
+        // order declared, so authentication establishes who the caller is
+        // before the role check reads it. Reversed, every @Roles() route would
+        // answer 403 to a caller who simply had not signed in yet.
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+        { provide: APP_GUARD, useClass: RolesGuard },
       ],
     };
   }

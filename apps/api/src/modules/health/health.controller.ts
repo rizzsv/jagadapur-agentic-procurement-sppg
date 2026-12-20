@@ -1,6 +1,8 @@
 import { Controller, Get, Header } from '@nestjs/common';
 import type { HealthResponse } from '@dapurjaga/shared';
 
+import { Public } from '../../common/decorators/auth.decorators.js';
+
 import { HealthService } from './health.service.js';
 
 /**
@@ -16,6 +18,7 @@ export class HealthController {
    * so this is also the endpoint used to warm the stack before a demo
    * (INFRA.md §5).
    */
+  @Public()
   @Get()
   @Header('cache-control', 'no-store')
   public async check(): Promise<HealthResponse> {
