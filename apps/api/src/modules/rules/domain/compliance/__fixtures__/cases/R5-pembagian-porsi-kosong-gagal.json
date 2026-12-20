@@ -1,0 +1,28 @@
+{
+  "name": "Pembagian porsi ada tapi daftarnya kosong",
+  "rule": "R5",
+  "description": "Daftar kosong bukan pembagian: jumlah pagunya nol, dan melaporkan 'melebihi pagu nol' akan menyesatkan. Diperlakukan sama dengan pembagian yang tidak tersedia.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2027-01-04",
+        "portions": "3000",
+        "groups": [],
+        "ingredientCosts": [
+          {
+            "ingredientCode": "BERAS-PREMIUM",
+            "costRupiah": "1000000"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R5",
+      "outcome": "BLOCK",
+      "code": "PORTION_SPLIT_UNAVAILABLE"
+    }
+  ]
+}

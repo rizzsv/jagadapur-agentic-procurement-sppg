@@ -1,0 +1,28 @@
+{
+  "name": "Pembagian porsi tidak tersedia",
+  "rule": "R5",
+  "description": "MenuPlan.portionGroups kosong (null) sementara belanja hari itu ada. Tanpa pembagian tidak ada pagu, jadi R5 melaporkan bahwa ia tidak bisa menilai hari itu — bukan membagi rata diam-diam, yang justru cacat yang diperbaiki KAN-19.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2027-01-04",
+        "portions": "3000",
+        "ingredientCosts": [
+          {
+            "ingredientCode": "BERAS-PREMIUM",
+            "costRupiah": "1000000"
+          }
+        ],
+        "groups": null
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R5",
+      "outcome": "BLOCK",
+      "code": "PORTION_SPLIT_UNAVAILABLE"
+    }
+  ]
+}

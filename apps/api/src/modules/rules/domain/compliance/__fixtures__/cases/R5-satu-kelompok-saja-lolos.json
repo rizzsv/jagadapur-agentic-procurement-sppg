@@ -1,0 +1,41 @@
+{
+  "name": "Hari yang hanya melayani satu kelompok",
+  "rule": "R5",
+  "description": "Pembagian boleh menaruh nol porsi di satu kelompok selama totalnya tetap porsi hari itu. Pagu = 3.000 x Rp10.000 = Rp30.000.000.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2027-01-04",
+        "portions": "3000",
+        "ingredientCosts": [
+          {
+            "ingredientCode": "BERAS-PREMIUM",
+            "costRupiah": "20000000"
+          },
+          {
+            "ingredientCode": "AYAM-KARKAS",
+            "costRupiah": "9000000"
+          }
+        ],
+        "groups": [
+          {
+            "portionGroup": "kelompokA",
+            "portions": "0"
+          },
+          {
+            "portionGroup": "kelompokB",
+            "portions": "3000"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R5",
+      "outcome": "PASS",
+      "code": "INGREDIENT_COST_WITHIN_BUDGET"
+    }
+  ]
+}

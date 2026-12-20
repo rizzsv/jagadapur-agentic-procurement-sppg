@@ -83,13 +83,23 @@ const IngredientCostSchema = z.strictObject({
 const PortionGroupEntrySchema = z.strictObject({
   portionGroup: PortionGroupSchema,
   portions: CountStringSchema,
-  ingredientCosts: z.array(IngredientCostSchema).default([]),
 });
 
 const ServiceDaySchema = z.strictObject({
   serviceDate: z.iso.date(),
   portions: CountStringSchema,
-  groups: z.array(PortionGroupEntrySchema).default([]),
+  /**
+   * The day's portion split (R5).
+   *
+   * `null` is a case in its own right and not a shorthand for "none": it is
+   * what `MenuPlan.portionGroups` reads as when the menu does not record the
+   * split, and R5 has to report that it cannot judge the day rather than
+   * assuming an even division. The default is `null` so a fixture for another
+   * rule need not think about it.
+   */
+  groups: z.array(PortionGroupEntrySchema).nullable().default(null),
+  /** The day's whole ingredient cost from the drafts, per commodity (R5). */
+  ingredientCosts: z.array(IngredientCostSchema).default([]),
   /** Null means not recorded, which R6 reports as no result at all. */
   operationalCostRupiah: RupiahStringSchema.nullable().default(null),
 });
@@ -262,13 +272,16 @@ export function toComplianceInput(parsed: ComplianceCase): ComplianceInput {
     serviceDays: input.serviceDays.map((day) => ({
       serviceDate: day.serviceDate,
       portions: BigInt(day.portions),
-      groups: day.groups.map((group) => ({
-        portionGroup: group.portionGroup,
-        portions: BigInt(group.portions),
-        ingredientCosts: group.ingredientCosts.map((cost) => ({
-          ingredientCode: cost.ingredientCode,
-          costRupiah: parseRupiah(cost.costRupiah),
-        })),
+      groups:
+        day.groups === null
+          ? null
+          : day.groups.map((group) => ({
+              portionGroup: group.portionGroup,
+              portions: BigInt(group.portions),
+            })),
+      ingredientCosts: day.ingredientCosts.map((cost) => ({
+        ingredientCode: cost.ingredientCode,
+        costRupiah: parseRupiah(cost.costRupiah),
       })),
       operationalCostRupiah:
         day.operationalCostRupiah === null ? null : parseRupiah(day.operationalCostRupiah),

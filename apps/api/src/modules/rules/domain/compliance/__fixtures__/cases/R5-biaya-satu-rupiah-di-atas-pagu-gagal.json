@@ -1,23 +1,31 @@
 {
-  "name": "Biaya bahan satu rupiah di atas pagu",
+  "name": "Belanja satu rupiah di atas pagu",
   "rule": "R5",
-  "description": "Batas tepat dari sisi gagal: perbandingan mengalikan pagu dengan porsi, jadi kelebihan satu rupiah tidak hilang oleh pembulatan rata-rata per porsi.",
+  "description": "Batas tepat dari sisi sebaliknya: Rp27.600.001 gagal. Satu rupiah harus cukup, karena pagu yang bisa dilewati satu rupiah tanpa ketahuan bukan pagu.",
   "input": {
     "phase": "SOURCE",
     "serviceDays": [
       {
-        "serviceDate": "2026-12-16",
-        "portions": "1000",
+        "serviceDate": "2027-01-04",
+        "portions": "3000",
+        "ingredientCosts": [
+          {
+            "ingredientCode": "BERAS-PREMIUM",
+            "costRupiah": "17600001"
+          },
+          {
+            "ingredientCode": "AYAM-KARKAS",
+            "costRupiah": "10000000"
+          }
+        ],
         "groups": [
           {
             "portionGroup": "kelompokA",
-            "portions": "1000",
-            "ingredientCosts": [
-              {
-                "ingredientCode": "BERAS-PREMIUM",
-                "costRupiah": "8000001"
-              }
-            ]
+            "portions": "1200"
+          },
+          {
+            "portionGroup": "kelompokB",
+            "portions": "1800"
           }
         ]
       }

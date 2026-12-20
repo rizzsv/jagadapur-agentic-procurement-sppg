@@ -84,7 +84,8 @@ function day(overrides: Partial<ComplianceServiceDay> = {}): ComplianceServiceDa
   return {
     serviceDate: '2026-12-16',
     portions: 1_000n,
-    groups: [],
+    groups: [{ portionGroup: 'kelompokA', portions: 1_000n }],
+    ingredientCosts: [],
     operationalCostRupiah: null,
     ...overrides,
   };
@@ -295,15 +296,10 @@ describe('evaluateCompliance', () => {
           serviceDays: [
             day({
               portions: 1_000n,
-              groups: [
-                {
-                  portionGroup: 'kelompokA',
-                  portions: 1_000n,
-                  ingredientCosts: [
-                    { ingredientCode: 'TELUR-AYAM', costRupiah: 5_000_000n },
-                    { ingredientCode: 'AYAM-BROILER', costRupiah: 5_000_000n },
-                  ],
-                },
+              groups: [{ portionGroup: 'kelompokA', portions: 1_000n }],
+              ingredientCosts: [
+                { ingredientCode: 'TELUR-AYAM', costRupiah: 5_000_000n },
+                { ingredientCode: 'AYAM-BROILER', costRupiah: 5_000_000n },
               ],
             }),
           ],
@@ -373,13 +369,9 @@ describe('evaluateCompliance', () => {
         sourceInput({
           serviceDays: [
             day({
-              groups: [
-                {
-                  portionGroup: 'kelompokA',
-                  portions: 0n,
-                  ingredientCosts: [{ ingredientCode: 'BERAS-PREMIUM', costRupiah: 1_000n }],
-                },
-              ],
+              portions: 0n,
+              groups: [{ portionGroup: 'kelompokA', portions: 0n }],
+              ingredientCosts: [],
             }),
           ],
         }),

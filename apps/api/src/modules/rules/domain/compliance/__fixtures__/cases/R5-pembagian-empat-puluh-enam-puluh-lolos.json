@@ -1,0 +1,45 @@
+{
+  "name": "Pembagian 40/60, belanja di bawah pagu hari itu",
+  "rule": "R5",
+  "description": "Pagu hari = 1.200 x Rp8.000 + 1.800 x Rp10.000 = Rp27.600.000. Belanja Rp27.300.000 lolos. Pasangan dari kasus pembagian rata: biaya yang sama persis, pembagian yang berbeda, hasil yang berbeda.",
+  "input": {
+    "phase": "SOURCE",
+    "serviceDays": [
+      {
+        "serviceDate": "2027-01-04",
+        "portions": "3000",
+        "ingredientCosts": [
+          {
+            "ingredientCode": "BERAS-PREMIUM",
+            "costRupiah": "11000000"
+          },
+          {
+            "ingredientCode": "AYAM-KARKAS",
+            "costRupiah": "10300000"
+          },
+          {
+            "ingredientCode": "SAYUR-CAMPUR",
+            "costRupiah": "6000000"
+          }
+        ],
+        "groups": [
+          {
+            "portionGroup": "kelompokA",
+            "portions": "1200"
+          },
+          {
+            "portionGroup": "kelompokB",
+            "portions": "1800"
+          }
+        ]
+      }
+    ]
+  },
+  "expected": [
+    {
+      "rule": "R5",
+      "outcome": "PASS",
+      "code": "INGREDIENT_COST_WITHIN_BUDGET"
+    }
+  ]
+}

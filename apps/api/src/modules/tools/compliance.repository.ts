@@ -54,6 +54,8 @@ export interface ComplianceMenuDayRow {
   serviceDate: Date;
   portions: number;
   items: unknown;
+  /** `[{ groupCode, portions }]`, or null on a row written before KAN-19. */
+  portionGroups: unknown;
 }
 
 export interface ComplianceInvoiceRow {
@@ -158,7 +160,7 @@ export class ComplianceRepository {
     return this.prisma.menuPlan.findMany({
       where: { periodId },
       orderBy: { serviceDate: 'asc' },
-      select: { serviceDate: true, portions: true, items: true },
+      select: { serviceDate: true, portions: true, items: true, portionGroups: true },
     });
   }
 

@@ -1,9 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import {
   buildFunctionDeclaration,
   checkComplianceTool,
   parseQuantity,
   multiplyRupiahByQuantity,
+  parsePortionGroups,
+  PortionGroupsError,
   type AgentPhase,
   type ToolFunctionDeclaration,
   type CheckComplianceArgs,
@@ -16,18 +18,16 @@ import {
   evaluateCompliance,
   summarizeCompliance,
   type ComplianceInput,
-  type ComplianceIngredientCost,
   type CompliancePortionGroup,
   type CompliancePurchaseOrder,
   type CompliancePurchaseOrderLine,
   type ComplianceServiceDay,
-  type PortionGroup,
 } from '../rules/domain/compliance/index.js';
 import { RuleConfigError } from '../rules/domain/errors.js';
 import type { RuleParams } from '../rules/domain/rule-params.js';
 import { RulesService } from '../rules/rules.service.js';
 
-import { ComplianceRepository } from './compliance.repository.js';
+import { ComplianceRepository, type ComplianceMenuDayRow } from './compliance.repository.js';
 import {
   defineTool,
   runFromRegistry,
@@ -57,6 +57,9 @@ import { SourcingDataService } from './sourcing-data.service.js';
  */
 @Injectable()
 export class ComplianceService {
+  /** Why a day's portion split could not be read, for whoever has to fix it. */
+  private readonly logger = new Logger(ComplianceService.name);
+
   public constructor(
     private readonly repository: ComplianceRepository,
     private readonly rules: RulesService,
@@ -243,49 +246,31 @@ export class ComplianceService {
   }
 
   /**
-   * Which portion group a menu item belongs to (R5).
-   *
-   * `MenuPlan.items` names the group by its per-portion budget — "8000" — and
-   * the groups are named in `RuleConfig`. Matching one against the other is
-   * what keeps the figure in one versioned place; a line whose budget matches
-   * neither group belongs to no group and is left out of R5 rather than
-   * assigned to a default.
-   */
-  private toPortionGroup(item: MenuItem, params: RuleParams): PortionGroup | null {
-    if (item.portionGroupRupiah === undefined) {
-      return null;
-    }
-    const budget = BigInt(item.portionGroupRupiah);
-    if (budget === params.ingredientBudgetPerPortion.kelompokA) {
-      return 'kelompokA';
-    }
-    if (budget === params.ingredientBudgetPerPortion.kelompokB) {
-      return 'kelompokB';
-    }
-    return null;
-  }
-
-  /**
    * The menu as R5, R6 and R10 read it.
    *
-   * Portions per group are split in proportion to how many menu items each
-   * group has on that day, and a commodity's cost is attributed to the groups
-   * whose items use it. Both are assumptions recorded in the pull request: the
-   * menu does not yet record portions per group, and nothing records the
-   * operational cost at all, which is why `operationalCostRupiah` stays null
-   * and R6 produces nothing.
+   * Portions per group come from `MenuPlan.portionGroups` and from nowhere
+   * else. Before KAN-19 the menu did not record them at all — the split lived
+   * in `notes` as prose — so this method divided the day's portions evenly
+   * between whichever groups the menu items mentioned. That judged SPPG
+   * Melati's 1.200/1.800 day as 1.500/1.500 and understated the allowance by
+   * Rp600.000. A split that cannot be read is now reported as unreadable
+   * (`groups: null`) rather than replaced with one nobody wrote.
    *
-   * A day whose PO lines are not dated gets no groups, so R5 produces nothing
-   * for it. Reporting "within budget" for a cost nobody has attributed would be
-   * a rule reporting what it has not measured.
+   * `operationalCostRupiah` stays null: nothing records the operational cost
+   * yet, and inventing a zero would make every day pass a rule nobody measured.
+   * R6 therefore produces nothing, which is still recorded as an assumption.
+   *
+   * A day whose PO lines are not dated gets no ingredient costs, so R5 produces
+   * nothing for it. Reporting "within budget" for a cost nobody has attributed
+   * would be a rule reporting what it has not measured.
    */
   private toServiceDays(request: {
-    menuDays: readonly { serviceDate: Date; portions: number; items: unknown }[];
+    menuDays: readonly ComplianceMenuDayRow[];
     poDrafts: readonly CompliancePurchaseOrder[];
     codeById: Map<string, string>;
     params: RuleParams;
   }): ComplianceServiceDay[] {
-    const { menuDays, poDrafts, codeById, params } = request;
+    const { menuDays, poDrafts, params } = request;
     const costByDateAndCode = new Map<string, Map<string, bigint>>();
     for (const draft of poDrafts) {
       for (const line of draft.lines) {
@@ -303,85 +288,54 @@ export class ComplianceService {
 
     return menuDays.map((day) => {
       const serviceDate = toServiceDate(day.serviceDate);
-      const items = this.readMenuItems(day.items);
-      const portions = BigInt(day.portions);
       const byCode = costByDateAndCode.get(serviceDate);
 
       return {
         serviceDate,
-        portions,
-        groups:
+        portions: BigInt(day.portions),
+        groups: this.readPortionGroups(day, params),
+        ingredientCosts:
           byCode === undefined
             ? []
-            : this.toGroups({ items, portions, costByCode: byCode, codeById, params }),
+            : [...byCode.entries()]
+                .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+                .map(([ingredientCode, costRupiah]) => ({ ingredientCode, costRupiah }))
+                .filter((cost) => cost.costRupiah !== 0n),
         operationalCostRupiah: null,
       };
     });
   }
 
-  private toGroups(request: {
-    items: readonly MenuItem[];
-    portions: bigint;
-    costByCode: Map<string, bigint>;
-    codeById: Map<string, string>;
-    params: RuleParams;
-  }): CompliancePortionGroup[] {
-    const { items, portions, costByCode, codeById, params } = request;
-    const codesByGroup = new Map<PortionGroup, Set<string>>();
-    for (const item of items) {
-      const group = this.toPortionGroup(item, params);
-      if (group === null) {
-        continue;
-      }
-      const codes = codesByGroup.get(group) ?? new Set<string>();
-      codes.add(codeById.get(item.ingredientId) ?? item.ingredientId);
-      codesByGroup.set(group, codes);
-    }
-    if (codesByGroup.size === 0) {
-      return [];
-    }
-
-    // Portions split evenly between the groups present, the remainder landing
-    // on the first: the menu does not record portions per group yet, and an
-    // even split is the assumption that is easiest to replace.
-    const groups = [...codesByGroup.keys()].sort();
-    const share = portions / BigInt(groups.length);
-    const remainder = portions % BigInt(groups.length);
-
-    return groups.map((group, index) => ({
-      portionGroup: group,
-      portions: share + (index === 0 ? remainder : 0n),
-      ingredientCosts: this.toIngredientCosts({
-        codes: codesByGroup.get(group) ?? new Set<string>(),
-        costByCode,
-        codesByGroup,
-      }),
-    }));
-  }
-
   /**
-   * A commodity's cost for one group: its whole cost when only that group uses
-   * it, an even split when several do.
+   * The day's portion split, or null when it cannot be read.
+   *
+   * Null and not a fallback: R5 turns it into a finding that names the problem,
+   * and a rule that says "I cannot judge this day" is worth more to whoever has
+   * to fix it than a rule that quietly judges it against a budget the kitchen
+   * never had. The validation lives in `@dapurjaga/shared` so the seed that
+   * writes the split and the rule that reads it agree by construction.
    */
-  private toIngredientCosts(request: {
-    codes: ReadonlySet<string>;
-    costByCode: ReadonlyMap<string, bigint>;
-    codesByGroup: ReadonlyMap<PortionGroup, Set<string>>;
-  }): ComplianceIngredientCost[] {
-    const { codes, costByCode, codesByGroup } = request;
-    return [...codes]
-      .sort()
-      .map((ingredientCode) => {
-        const total = costByCode.get(ingredientCode) ?? 0n;
-        const users = [...codesByGroup.values()].filter((group) =>
-          group.has(ingredientCode),
-        ).length;
-        return {
-          ingredientCode,
-          costRupiah: users <= 1 ? total : total / BigInt(users),
-        };
-      })
-      .filter((cost) => cost.costRupiah !== 0n);
+  private readPortionGroups(
+    day: ComplianceMenuDayRow,
+    params: RuleParams,
+  ): CompliancePortionGroup[] | null {
+    try {
+      return parsePortionGroups(day.portionGroups, {
+        portions: day.portions,
+        maxPortionsPerDay: params.maxPortionsPerDay,
+      }).map((group): CompliancePortionGroup => ({
+        portionGroup: group.groupCode,
+        portions: BigInt(group.portions),
+      }));
+    } catch (error) {
+      if (error instanceof PortionGroupsError) {
+        this.logger.warn(
+          `Pembagian porsi ${toServiceDate(day.serviceDate)} tidak terbaca (${error.code}): ${error.message}. R5 melaporkannya, bukan menebak.`,
+        );
+        return null;
+      }
+      throw error;
+    }
   }
 
   /**

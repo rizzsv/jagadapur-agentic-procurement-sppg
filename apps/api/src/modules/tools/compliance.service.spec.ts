@@ -77,7 +77,7 @@ interface FakeData {
     totalRupiah: bigint;
     lines: PurchaseOrderLine[];
   }[];
-  menuDays?: { serviceDate: Date; portions: number; items: unknown }[];
+  menuDays?: { serviceDate: Date; portions: number; items: unknown; portionGroups?: unknown }[];
   invoices?: {
     id: string;
     purchaseOrderId: string;
@@ -349,7 +349,7 @@ describe('ComplianceService', () => {
     expect(r7?.code).toBe('INVOICE_ABOVE_RECEIPT');
   });
 
-  it('should attribute a dated line to the portion group whose menu items use it', async () => {
+  it("should budget a day from the menu's recorded portion split", async () => {
     const rules = {
       getByVersion: () => Promise.resolve(ruleConfig(1)),
       getReferencePrice: () => Promise.reject(NO_PRICE),
@@ -379,6 +379,10 @@ describe('ComplianceService', () => {
             items: [
               { ingredientId: 'ing-1', gramsPerPortion: '75.000', portionGroupRupiah: '8000' },
             ],
+            portionGroups: [
+              { groupCode: 'kelompokA', portions: 600 },
+              { groupCode: 'kelompokB', portions: 400 },
+            ],
           },
         ],
       }),
@@ -389,10 +393,111 @@ describe('ComplianceService', () => {
     const summary = await service.check({ phase: 'SOURCE' }, CTX);
     const r5 = summary.findings.find((finding) => finding.rule === 'R5');
 
-    // 1.000 portions x Rp8.000 = Rp8.000.000 allowed; Rp9.000.000 spent.
+    // 600 x Rp8.000 + 400 x Rp10.000 = Rp8.800.000 allowed; Rp9.000.000 spent.
+    // The split is the menu's, not an even division of 1.000 — which would
+    // have allowed Rp9.000.000 and passed this day (KAN-19).
     expect(r5?.code).toBe('INGREDIENT_COST_ABOVE_BUDGET');
-    expect(r5?.facts.portionGroup).toBe('kelompokA');
-    expect(r5?.facts.excessRupiah).toBe('1000000');
+    expect(r5?.facts.portionGroups).toBe('kelompokA=600+kelompokB=400');
+    expect(r5?.facts.budgetRupiah).toBe('8800000');
+    expect(r5?.facts.excessRupiah).toBe('200000');
+  });
+
+  it('should refuse to judge a day whose menu records no portion split', async () => {
+    const rules = {
+      getByVersion: () => Promise.resolve(ruleConfig(1)),
+      getReferencePrice: () => Promise.reject(NO_PRICE),
+    } as unknown as RulesService;
+    const service = new ComplianceService(
+      fakeRepository({
+        drafts: [
+          {
+            id: 'po-1',
+            supplierId: 'sup-1',
+            supplierIsLocal: true,
+            totalRupiah: 9_000_000n,
+            lines: [
+              poLine({
+                lineId: 'line-1',
+                ingredientId: 'ing-1',
+                lineTotalRupiah: '9000000',
+                serviceDate: '2026-12-16',
+              }),
+            ],
+          },
+        ],
+        menuDays: [
+          {
+            serviceDate: new Date('2026-12-16T00:00:00.000Z'),
+            portions: 1000,
+            items: [
+              { ingredientId: 'ing-1', gramsPerPortion: '75.000', portionGroupRupiah: '8000' },
+            ],
+            portionGroups: null,
+          },
+        ],
+      }),
+      rules,
+      fakeMarket(),
+    );
+
+    const summary = await service.check({ phase: 'SOURCE' }, CTX);
+    const r5 = summary.findings.find((finding) => finding.rule === 'R5');
+
+    // Not a pass, and not an even split: without the split there is no budget,
+    // and a rule that invents one reports a verdict it did not measure.
+    expect(r5?.code).toBe('PORTION_SPLIT_UNAVAILABLE');
+    expect(r5?.outcome).toBe('BLOCK');
+    expect(r5?.facts.reason).toContain('Pembagian porsi tidak tersedia');
+  });
+
+  it('should refuse to judge a day whose split does not add up to its portions', async () => {
+    const rules = {
+      getByVersion: () => Promise.resolve(ruleConfig(1)),
+      getReferencePrice: () => Promise.reject(NO_PRICE),
+    } as unknown as RulesService;
+    const service = new ComplianceService(
+      fakeRepository({
+        drafts: [
+          {
+            id: 'po-1',
+            supplierId: 'sup-1',
+            supplierIsLocal: true,
+            totalRupiah: 1_000_000n,
+            lines: [
+              poLine({
+                lineId: 'line-1',
+                ingredientId: 'ing-1',
+                lineTotalRupiah: '1000000',
+                serviceDate: '2026-12-16',
+              }),
+            ],
+          },
+        ],
+        menuDays: [
+          {
+            serviceDate: new Date('2026-12-16T00:00:00.000Z'),
+            portions: 1000,
+            items: [
+              { ingredientId: 'ing-1', gramsPerPortion: '75.000', portionGroupRupiah: '8000' },
+            ],
+            // 600 + 300 is not 1.000: a split that does not add up is a budget
+            // nobody agreed to, so it is refused rather than summed anyway.
+            portionGroups: [
+              { groupCode: 'kelompokA', portions: 600 },
+              { groupCode: 'kelompokB', portions: 300 },
+            ],
+          },
+        ],
+      }),
+      rules,
+      fakeMarket(),
+    );
+
+    const summary = await service.check({ phase: 'SOURCE' }, CTX);
+
+    expect(summary.findings.find((finding) => finding.rule === 'R5')?.code).toBe(
+      'PORTION_SPLIT_UNAVAILABLE',
+    );
   });
 
   it('should produce no R5 finding when the drafts carry no service date', async () => {
