@@ -39,6 +39,7 @@ export interface AuditEventRow {
   stepId: string | null;
   beforeHash: string | null;
   afterHash: string | null;
+  traceId: string | null;
   data: unknown;
   sppgId: string;
 }
@@ -96,6 +97,7 @@ export class AuditRepository {
         stepId: link.stepId,
         beforeHash: link.beforeHash,
         afterHash: link.afterHash,
+        traceId: link.traceId ?? null,
         data: toJson(link.data),
       },
       select: { id: true },
@@ -153,6 +155,7 @@ const SELECTION = {
   stepId: true,
   beforeHash: true,
   afterHash: true,
+  traceId: true,
   data: true,
   sppgId: true,
 } as const;
@@ -162,7 +165,14 @@ function toJson(value: AuditData | null): Prisma.InputJsonValue | typeof Prisma.
   return value === null ? Prisma.DbNull : { ...value };
 }
 
-/** A stored row as the domain's chain functions want it. */
+/**
+ * A stored row as the domain's chain functions want it.
+ *
+ * Every signed column is selected above and carried through here. A signed
+ * column left out of `SELECTION` would be worse than an unsigned one: the
+ * verifier would rebuild it as `null`, match the writer's `null`, and report a
+ * tampered row as valid.
+ */
 export function toChainLink(row: AuditEventRow): AuditChainLink {
   return {
     seq: row.seq,
@@ -180,6 +190,7 @@ export function toChainLink(row: AuditEventRow): AuditChainLink {
     stepId: row.stepId,
     beforeHash: row.beforeHash,
     afterHash: row.afterHash,
+    traceId: row.traceId,
     data: readData(row.data),
   };
 }

@@ -73,6 +73,7 @@ describe('hashChainLink', () => {
     const signed = toSignedFields({ ...INPUT, seq: 1 });
     const reordered = {
       data: signed.data,
+      traceId: signed.traceId,
       afterHash: signed.afterHash,
       beforeHash: signed.beforeHash,
       stepId: signed.stepId,
@@ -80,6 +81,7 @@ describe('hashChainLink', () => {
       entityId: signed.entityId,
       entityType: signed.entityType,
       action: signed.action,
+      actorRole: signed.actorRole,
       actorId: signed.actorId,
       actorType: signed.actorType,
       occurredAt: signed.occurredAt,
@@ -138,8 +140,58 @@ describe('hashChainLink', () => {
     // was deleted must not serialise to the same bytes.
     const payload = canonicalJson({ ...toSignedFields({ ...INPUT, seq: 1 }) });
 
-    expect(payload).toContain('"beforeHash":null');
-    expect(payload).toContain('"afterHash":null');
+    for (const field of ['beforeHash', 'afterHash', 'actorRole', 'traceId'] as const) {
+      expect(payload).toContain(`"${field}":null`);
+    }
+  });
+
+  it('should cover every column of AuditEvent that is not the row id or the hash itself', () => {
+    // The guard against the next field being added to the table and quietly
+    // left outside the payload. `id` and `createdAt` are outside on purpose
+    // (DATA.md §1a): a surrogate key proves nothing, and the moment a row
+    // landed is not the moment the action happened. `prevHash` and `hash` are
+    // the formula rather than the payload.
+    const signed = toSignedFields({ ...INPUT, seq: 1 });
+
+    expect(Object.keys(signed).sort()).toEqual(
+      [
+        'action',
+        'actorId',
+        'actorRole',
+        'actorType',
+        'afterHash',
+        'beforeHash',
+        'data',
+        'entityId',
+        'entityType',
+        'occurredAt',
+        'runId',
+        'seq',
+        'sppgId',
+        'stepId',
+        'traceId',
+      ].sort(),
+    );
+  });
+
+  it('should change when actorRole changes, so an authority cannot be rewritten', () => {
+    // The role on the `User` row is today's role. The trail is the only record
+    // of the role somebody held when they acted, so it has to stand behind it.
+    const supervisor = link({
+      actorType: 'USER',
+      actorId: 'user-1',
+      actorRole: 'PENGAWAS_KEUANGAN',
+    });
+    const promoted = link({ actorType: 'USER', actorId: 'user-1', actorRole: 'KEPALA_SPPG' });
+
+    expect(promoted.hash).not.toBe(supervisor.hash);
+  });
+
+  it('should change when traceId changes', () => {
+    const traced = link({ traceId: 'trace-1' });
+    const forged = link({ traceId: 'trace-2' });
+
+    expect(forged.hash).not.toBe(traced.hash);
   });
 
   it('should change when the clock changes by one millisecond', () => {

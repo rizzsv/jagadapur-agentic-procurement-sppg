@@ -56,6 +56,28 @@ function buildChain(
   return events;
 }
 
+/**
+ * Recomputes `prevHash` and `hash` down a chain whose fields were just changed.
+ *
+ * For tests that start from `buildChain` and then set a field on every event:
+ * the events have to be legitimately re-signed before one of them is tampered
+ * with, otherwise the chain would already be broken at event 1 and the test
+ * would pass without proving anything.
+ */
+function rechain(events: readonly AuditChainLink[]): AuditChainLink[] {
+  const rechained: AuditChainLink[] = [];
+  let prevHash = GENESIS_HASH;
+
+  for (const event of events) {
+    const base = { ...event, prevHash };
+    const hash = hashChainLink(prevHash, toSignedFields(base));
+    rechained.push({ ...base, hash });
+    prevHash = hash;
+  }
+
+  return rechained;
+}
+
 describe('verifyChain', () => {
   it('should accept an empty trail', () => {
     const result = verifyChain([]);
@@ -219,6 +241,44 @@ describe('verifyChain, atas hash entitas', () => {
     const events = buildChain(5, draftHash);
     const tampered = events.map((event, index) =>
       index === 1 ? { ...event, beforeHash: hashEntity({ status: 'DRAFT' }) } : event,
+    );
+
+    const result = verifyChain(tampered);
+
+    expect(result.valid).toBe(false);
+    expect(result.brokenAtSeq).toBe(2);
+    expect(result.reason).toContain('sudah diubah');
+  });
+
+  it("should detect one event's actorRole being rewritten, and name that event", () => {
+    // An approval recorded under one authority, reread under another. Nothing
+    // else about the row changes, which is what makes it the quiet edit.
+    const events = rechain(
+      buildChain(5).map((event) => ({
+        ...event,
+        actorType: 'USER' as const,
+        actorId: 'user-1',
+        actorRole: 'PENGAWAS_KEUANGAN',
+      })),
+    );
+    const tampered = events.map((event, index) =>
+      index === 2 ? { ...event, actorRole: 'KEPALA_SPPG' } : event,
+    );
+
+    const result = verifyChain(tampered);
+
+    expect(result.valid).toBe(false);
+    expect(result.brokenAtSeq).toBe(3);
+    expect(result.reason).toContain('sudah diubah');
+    expect(result.lastSeq).toBe(2);
+  });
+
+  it("should detect one event's traceId being forged", () => {
+    const events = rechain(
+      buildChain(4).map((event) => ({ ...event, traceId: `trace-${String(event.seq)}` })),
+    );
+    const tampered = events.map((event, index) =>
+      index === 1 ? { ...event, traceId: 'trace-yang-lain' } : event,
     );
 
     const result = verifyChain(tampered);

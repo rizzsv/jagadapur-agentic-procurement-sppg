@@ -120,7 +120,7 @@ Kontrak final diturunkan ke OpenAPI (`@nestjs/swagger` atau `zod-openapi`) di `/
 Jejak audit adalah rantai hash **per SPPG**. Tiap `AuditEvent` punya `seq` (naik satu-satu, tanpa celah, unik per dapur), `prevHash` (hash event sebelumnya; event pertama memakai 64 nol), dan
 
 ```
-hash = sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorType, actorId, action, entityType, entityId, runId, stepId, beforeHash, afterHash, data }))
+hash = sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorType, actorId, actorRole, action, entityType, entityId, runId, stepId, beforeHash, afterHash, traceId, data }))
 ```
 
 `canonicalJson` adalah satu-satunya bentuk kanonik di repo ini (`packages/shared/src/canonical-json.ts`, ADR-003) — yang sama dipakai hash persetujuan, jadi bidang yang ditulis di sini dan bidang yang disetujui di T-38 diserialisasi oleh satu implementasi, bukan dua yang kebetulan sepakat hari ini.

@@ -92,6 +92,23 @@ describe('rantai AuditEvent di atas Postgres', () => {
   }
 
   /**
+   * The one event in these chains a person performed rather than the agent.
+   *
+   * `actorRole` is null on an agent's events, and a column tampered from null
+   * to null proves nothing, so the role has to be there to begin with.
+   */
+  function userEvent(index: number): AuditRecordInput {
+    return {
+      ...event(index),
+      actorType: 'USER',
+      actorId: null,
+      actorRole: 'PENGAWAS_KEUANGAN',
+      action: 'COMPLIANCE_CHECKED',
+      data: { verdict: 'PASS' },
+    };
+  }
+
+  /**
    * Runs the statement and gives back what Postgres said, or null on success.
    *
    * The message rather than the SQLSTATE: a trigger's own text is what tells a
@@ -267,6 +284,65 @@ describe('rantai AuditEvent di atas Postgres', () => {
       'ALTER TABLE "AuditEvent" DISABLE TRIGGER "AuditEvent_append_only"',
     );
     await prisma.$executeRawUnsafe(`UPDATE "AuditEvent" SET "afterHash" = NULL WHERE "seq" = 2`);
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "AuditEvent" ENABLE TRIGGER "AuditEvent_append_only"',
+    );
+
+    const verification = await audit.verifyActive();
+
+    expect(verification.valid).toBe(false);
+    expect(verification.brokenAtSeq).toBe(2);
+    expect(verification.reason).toContain('sudah diubah');
+  });
+
+  it('mengembalikan valid:false setelah actorRole satu event diubah lewat SQL', async () => {
+    // The quiet edit: an action recorded under one authority, reread under
+    // another. `User.role` is today's role; the trail is the only record of the
+    // role somebody held when they acted, so the chain has to stand behind it.
+    for (let index = 1; index <= 5; index += 1) {
+      await audit.recordAlone(index === 3 ? userEvent(index) : event(index));
+    }
+    expect((await audit.verifyActive()).valid).toBe(true);
+
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "AuditEvent" DISABLE TRIGGER "AuditEvent_append_only"',
+    );
+    await prisma.$executeRawUnsafe(
+      `UPDATE "AuditEvent" SET "actorRole" = 'KEPALA_SPPG' WHERE "seq" = 3`,
+    );
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "AuditEvent" ENABLE TRIGGER "AuditEvent_append_only"',
+    );
+
+    const row = await prisma.auditEvent.findFirstOrThrow({
+      where: { seq: 3 },
+      select: { actorRole: true },
+    });
+    expect(row.actorRole).toBe('KEPALA_SPPG');
+
+    const verification = await audit.verifyActive();
+
+    expect(verification.valid).toBe(false);
+    expect(verification.brokenAtSeq).toBe(3);
+    expect(verification.lastSeq).toBe(2);
+    expect(verification.reason).toContain('sudah diubah');
+  });
+
+  it('mengembalikan valid:false setelah traceId satu event diisi lewat SQL', async () => {
+    // Nothing writes a `traceId` yet, so every row holds NULL — and an
+    // unsigned NULL column is a free field for anyone with the table, good for
+    // pointing an investigation at the wrong request. It is signed as `null`,
+    // so filling it in breaks the row.
+    for (let index = 1; index <= 4; index += 1) {
+      await audit.recordAlone(event(index));
+    }
+
+    await prisma.$executeRawUnsafe(
+      'ALTER TABLE "AuditEvent" DISABLE TRIGGER "AuditEvent_append_only"',
+    );
+    await prisma.$executeRawUnsafe(
+      `UPDATE "AuditEvent" SET "traceId" = 'jejak-palsu' WHERE "seq" = 2`,
+    );
     await prisma.$executeRawUnsafe(
       'ALTER TABLE "AuditEvent" ENABLE TRIGGER "AuditEvent_append_only"',
     );

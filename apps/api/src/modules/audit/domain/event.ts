@@ -44,6 +44,13 @@ export interface AuditRecordInput {
   stepId: string | null;
   beforeHash: string | null;
   afterHash: string | null;
+  /**
+   * The request this came from, for lining an event up against the server log
+   * (INFRA.md §log). Optional on the way in and normalised to `null`, because
+   * nothing supplies one yet and eleven call sites writing `traceId: null`
+   * would say less than this sentence does. Signed either way — see below.
+   */
+  traceId?: string | null;
   data: AuditData | null;
 }
 
@@ -61,6 +68,17 @@ export interface SignedAuditFields {
   occurredAt: Date;
   actorType: AuditActorType;
   actorId: string | null;
+  /**
+   * Signed, not merely stored.
+   *
+   * It is the answer to "under what authority", and it is the field an audit
+   * reads when it asks whether the right person approved something. Unsigned,
+   * a `PENGAWAS_KEUANGAN` on an event could be rewritten to `KEPALA_SPPG` with
+   * one UPDATE and the chain would still verify — the role on the `User` row
+   * is today's role, not the role held when the action happened, so the trail
+   * is the only record of the latter and has to stand behind it.
+   */
+  actorRole: string | null;
   action: AuditAction;
   entityType: string;
   entityId: string;
@@ -79,6 +97,17 @@ export interface SignedAuditFields {
    */
   beforeHash: string | null;
   afterHash: string | null;
+  /**
+   * Signed, and `null` until something writes one.
+   *
+   * A forged `traceId` is not a forged amount, but it points an investigation
+   * at the wrong request, and a column that SQL can reach while the hash
+   * cannot is exactly the kind of gap this chain exists to refuse. Every column
+   * of `AuditEvent` is now either inside the payload, part of the formula
+   * (`prevHash`, `hash`), or deliberately outside it with a reason written
+   * down (`id`, `createdAt` — see DATA.md §1a).
+   */
+  traceId: string | null;
   data: AuditData | null;
 }
 
@@ -92,6 +121,7 @@ export function toSignedFields(
     occurredAt: event.occurredAt,
     actorType: event.actorType,
     actorId: event.actorId,
+    actorRole: event.actorRole,
     action: event.action,
     entityType: event.entityType,
     entityId: event.entityId,
@@ -99,6 +129,7 @@ export function toSignedFields(
     stepId: event.stepId,
     beforeHash: event.beforeHash,
     afterHash: event.afterHash,
+    traceId: event.traceId ?? null,
     data: event.data,
   };
 }

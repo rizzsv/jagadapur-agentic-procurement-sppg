@@ -23,17 +23,20 @@
 | `sppgId` | Dapur pemilik rantai. Rantai dihitung per dapur, jadi satu dapur bisa diverifikasi tanpa membaca event dapur lain |
 | `seq` | 1-based, naik satu-satu, tanpa celah, unik `(sppgId, seq)`. Nomor yang hilang = event yang dihapus |
 | `prevHash` | `hash` event sebelumnya; event pertama memakai 64 nol |
-| `hash` | `sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorType, actorId, action, entityType, entityId, runId, stepId, beforeHash, afterHash, data }))` |
+| `hash` | `sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorType, actorId, actorRole, action, entityType, entityId, runId, stepId, beforeHash, afterHash, traceId, data }))` |
 | `occurredAt` | Waktu aksi, dari clock pemanggil (bukan `Date.now()` di domain). Bagian dari hash |
 | `createdAt` | Waktu baris mendarat. Bukan bagian dari hash |
 | `actorType` | `AGENT` \| `USER` \| `SYSTEM` |
-| `actorId`, `actorRole` | Siapa, bila ada orangnya |
+| `actorId`, `actorRole` | Siapa, bila ada orangnya. Keduanya **ikut di-hash**: `User.role` adalah peran hari ini, jejak inilah satu-satunya catatan peran yang dipegang saat aksi terjadi |
 | `action`, `entityType`, `entityId` | Apa, atas entitas mana. Daftar `action` tertutup (BACKEND.md §4) |
 | `runId`, `stepId` | Run agen dan baris langkah penyebabnya, bila agen yang melakukannya |
 | `beforeHash`, `afterHash` | Hash JSON kanonik entitasnya — bukti perubahan tanpa menyalin datanya. **Ikut di-hash**, dan yang kosong ikut sebagai `null` |
+| `traceId` | Request penyebabnya, untuk menjajarkan event dengan log server (INFRA.md). Belum ada yang mengisinya — **tetap ikut di-hash** sebagai `null` |
 | `data` | Ringkasan saja. Lihat di bawah |
 
 **Kenapa `beforeHash` dan `afterHash` ikut di-hash.** Keduanya adalah cara jejak menjamin entitas yang tidak ia salin. Kalau mereka di luar payload yang di-hash, merekalah satu-satunya bagian event yang bisa ditulis ulang gratis: siapa pun yang mengubah sebuah `PurchaseOrder` di basis data tinggal menyelaraskan digest-nya di sini, dan `GET /audit/verify` tetap menjawab `valid: true` — atas jejak yang kini justru menjamin hasil penyuntingannya. Bidang yang kosong ikut sebagai `null`, bukan dibuang (`canonicalJson` membuang `undefined`, menyimpan `null`), supaya bentuk payload tetap dan event yang memang tidak punya hash entitas tidak menghasilkan byte yang sama dengan event yang hash-nya dihapus.
+
+**Kolom mana yang di luar payload, dan kenapa.** Setiap kolom `AuditEvent` sekarang salah satu dari tiga: di dalam payload yang di-hash (15 kolom di rumus atas), bagian dari rumusnya sendiri (`prevHash`, `hash`), atau sengaja di luar dengan alasan — `id` (kunci surrogate, tidak membuktikan apa pun) dan `createdAt` (saat baris mendarat, bukan saat aksi terjadi; `occurredAt` yang itu, dan itu di-hash). Tidak ada kolom keempat. `hash.spec.ts` menguncinya: ada test yang membandingkan kunci `toSignedFields()` dengan daftar lengkapnya, jadi kolom baru yang ditambahkan ke tabel tanpa diputuskan masuk atau tidak akan menggagalkan test, bukan diam-diam lolos tak terlindungi.
 
 **Isi `data` yang boleh:** id, nama tool, status, verdict, jumlah baris, total sebagai string, hash, kode aturan, versi parameter. **Yang dilarang:** nomor rekening atau digit rekening, kunci API, isi `content` Gemini, teks `supplierNote` mentah, dan prosa pengguna (goal dicatat sebagai panjangnya saja — ia sudah ada di `AgentRun.goal`, dan menyalin satu-satunya bidang yang bisa dikendalikan penyerang ke dalam hash yang lalu dirender halaman audit tidak ada untungnya).
 
