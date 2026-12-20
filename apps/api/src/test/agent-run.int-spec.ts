@@ -1,3 +1,4 @@
+import { realAudit } from '../modules/audit/test-doubles.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 
 import type { AllocateSuppliersSummary, ToolName } from '@dapurjaga/shared';
@@ -110,6 +111,7 @@ describe('golden run agen di atas Postgres', () => {
   let runs: AgentRunRepository;
   let ctx: ToolContext;
   let periodId: string;
+  let sppgId: string;
   let createdById: string;
 
   beforeAll(() => {
@@ -126,6 +128,7 @@ describe('golden run agen di atas Postgres', () => {
     await seedAll(prisma);
 
     const asPrismaService = prisma as unknown as PrismaService;
+    const audit = realAudit(asPrismaService, () => RUN_CLOCK);
     const rules = new RulesService(new RulesRepository(asPrismaService));
     const runtime = new MockRuntime(new MockStateStore(), { now: () => RUN_CLOCK });
     const mockRepository = new MockRepository(asPrismaService);
@@ -138,15 +141,15 @@ describe('golden run agen di atas Postgres', () => {
 
     tools = new ToolRegistryService([
       new ReadToolsService(new ToolsRepository(asPrismaService), rules, market),
-      new SourcingToolsService(new QuoteService(new QuoteRepository(asPrismaService), portal)),
+      new SourcingToolsService(new QuoteService(new QuoteRepository(asPrismaService, audit), portal)),
       new AllocationService(
         new ToolsRepository(asPrismaService),
-        new AllocationRepository(asPrismaService),
+        new AllocationRepository(asPrismaService, audit),
         rules,
       ),
-      new ComplianceService(new ComplianceRepository(asPrismaService), rules, market),
+      new ComplianceService(new ComplianceRepository(asPrismaService, audit), rules, market),
     ]);
-    runs = new AgentRunRepository(asPrismaService);
+    runs = new AgentRunRepository(asPrismaService, audit);
 
     const sppg = await prisma.sppg.findUniqueOrThrow({
       where: { code: SPPG_CODE },
@@ -162,7 +165,8 @@ describe('golden run agen di atas Postgres', () => {
     });
     periodId = period.id;
     createdById = user.id;
-    ctx = { sppgId: sppg.id, periodId, asOf: RUN_CLOCK, ruleConfigVersion: 1 };
+    sppgId = sppg.id;
+    ctx = { sppgId: sppg.id, periodId, asOf: RUN_CLOCK, ruleConfigVersion: 1, runId: null };
   });
 
   /**
@@ -205,8 +209,17 @@ describe('golden run agen di atas Postgres', () => {
     };
   }
 
+  /**
+   * Creates the run row and points the tool context at it.
+   *
+   * The context carries the run id so the writes the tools make can name the
+   * run that caused them in the trail (T-34), which is what
+   * `GET /agent-runs/:id/audit` reads.
+   */
   async function startRun(): Promise<string> {
     const created = await runs.createRun({
+      sppgId,
+      startedAt: RUN_CLOCK,
       periodId,
       createdById,
       goal: `Siapkan belanja untuk ${SERVICE_DATE}.`,
@@ -215,6 +228,7 @@ describe('golden run agen di atas Postgres', () => {
       ruleConfigVersion: 1,
       mode: 'LIVE',
     });
+    ctx = { ...ctx, runId: created.id };
     return created.id;
   }
 

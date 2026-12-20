@@ -1,3 +1,4 @@
+import { realAudit } from '../modules/audit/test-doubles.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 
 import type { PurchaseOrderLine } from '@dapurjaga/shared';
@@ -143,6 +144,7 @@ describe('synthetic seed against Postgres', () => {
     await seedAll(prisma);
 
     const asPrismaService = prisma as unknown as PrismaService;
+    const audit = realAudit(asPrismaService, () => NOW);
     const rules = new RulesService(new RulesRepository(asPrismaService));
     const runtime = new MockRuntime(new MockStateStore(), { now: () => NOW });
     const mockRepository = new MockRepository(asPrismaService);
@@ -155,16 +157,16 @@ describe('synthetic seed against Postgres', () => {
     const readTools = new ReadToolsService(new ToolsRepository(asPrismaService), rules, market);
     const portal = new MockSupplierPortalService(mockRepository, prices, runtime);
     const sourcingTools = new SourcingToolsService(
-      new QuoteService(new QuoteRepository(asPrismaService), portal),
+      new QuoteService(new QuoteRepository(asPrismaService, audit), portal),
     );
     const compliance = new ComplianceService(
-      new ComplianceRepository(asPrismaService),
+      new ComplianceRepository(asPrismaService, audit),
       rules,
       market,
     );
     const allocation = new AllocationService(
       new ToolsRepository(asPrismaService),
-      new AllocationRepository(asPrismaService),
+      new AllocationRepository(asPrismaService, audit),
       rules,
     );
     tools = new ToolRegistryService([readTools, sourcingTools, allocation, compliance]);
@@ -182,7 +184,13 @@ describe('synthetic seed against Postgres', () => {
       select: { id: true },
     });
     previousPeriodId = previous.id;
-    ctx = { sppgId: sppg.id, periodId: period.id, asOf: NOW, ruleConfigVersion: 1 };
+    ctx = {
+      sppgId: sppg.id,
+      periodId: period.id,
+      asOf: NOW,
+      ruleConfigVersion: 1,
+      runId: null,
+    };
   });
 
   // --- idempotency ------------------------------------------------------

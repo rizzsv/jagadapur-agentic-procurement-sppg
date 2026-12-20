@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { AuditModule } from '../audit/audit.module.js';
 import { MockModule } from '../mock/mock.module.js';
 
 import { QuoteRepository } from './quote.repository.js';
@@ -11,7 +12,7 @@ import { QuoteService } from './quote.service.js';
  * `recordQuoteResponse`, which already exists for that reason.
  */
 @Module({
-  imports: [MockModule],
+  imports: [AuditModule, MockModule],
   providers: [QuoteRepository, QuoteService],
   exports: [QuoteService],
 })

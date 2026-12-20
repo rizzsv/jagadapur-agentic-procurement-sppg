@@ -204,7 +204,11 @@ export class QuoteService {
       periodId: ctx.periodId,
       supplierId: supplier.id,
       calendarDate: rfqDate,
-      agentRunId: null,
+      // The run that asked, so `GET /agent-runs/:id/audit` can find the RFQs it
+      // sent (T-34). Null when a script or a human called the tool.
+      agentRunId: ctx.runId,
+      supplierCode: supplier.code,
+      occurredAt: ctx.asOf,
       items: items.map((ingredient) => ({ ingredientId: ingredient.id, unit: ingredient.unit })),
     });
 

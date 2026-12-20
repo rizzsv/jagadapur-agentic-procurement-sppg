@@ -1,3 +1,4 @@
+import { realAudit } from '../modules/audit/test-doubles.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 
 import type { AllocateSuppliersSummary, PurchaseOrderLine } from '@dapurjaga/shared';
@@ -114,6 +115,7 @@ describe('allocate_suppliers against Postgres', () => {
     await seedAll(prisma);
 
     const asPrismaService = prisma as unknown as PrismaService;
+    const audit = realAudit(asPrismaService, () => DAY_ONE);
     now = DAY_ONE;
     const rules = new RulesService(new RulesRepository(asPrismaService));
     const runtime = new MockRuntime(new MockStateStore(), { now: () => now });
@@ -127,13 +129,13 @@ describe('allocate_suppliers against Postgres', () => {
 
     tools = new ToolRegistryService([
       new ReadToolsService(new ToolsRepository(asPrismaService), rules, market),
-      new SourcingToolsService(new QuoteService(new QuoteRepository(asPrismaService), portal)),
+      new SourcingToolsService(new QuoteService(new QuoteRepository(asPrismaService, audit), portal)),
       new AllocationService(
         new ToolsRepository(asPrismaService),
-        new AllocationRepository(asPrismaService),
+        new AllocationRepository(asPrismaService, audit),
         rules,
       ),
-      new ComplianceService(new ComplianceRepository(asPrismaService), rules, market),
+      new ComplianceService(new ComplianceRepository(asPrismaService, audit), rules, market),
     ]);
 
     const sppg = await prisma.sppg.findUniqueOrThrow({
@@ -144,7 +146,13 @@ describe('allocate_suppliers against Postgres', () => {
       where: { sppgId_sequence: { sppgId: sppg.id, sequence: ACTIVE_PERIOD_SEQUENCE } },
       select: { id: true },
     });
-    dayOneCtx = { sppgId: sppg.id, periodId: period.id, asOf: DAY_ONE, ruleConfigVersion: 1 };
+    dayOneCtx = {
+      sppgId: sppg.id,
+      periodId: period.id,
+      asOf: DAY_ONE,
+      ruleConfigVersion: 1,
+      runId: null,
+    };
     // The allocation itself happens on the second morning, after both rounds.
     ctx = { ...dayOneCtx, asOf: DAY_TWO };
 

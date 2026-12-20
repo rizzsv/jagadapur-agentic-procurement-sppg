@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { serializeQuantity, type Unit } from '@dapurjaga/shared';
 
+import { AuditService } from '../audit/application/audit.service.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 import { toDispatchDate } from './domain/rfq-day.js';
@@ -14,6 +15,13 @@ import { toDispatchDate } from './domain/rfq-day.js';
  * Prisma types stop at this boundary: a quantity arrives and leaves as a
  * bigint of thousandths, never a `Decimal` and never a `number`
  * (BACKEND.md §2.4).
+ *
+ * `claimRfq` writes its `RFQ_DISPATCHED` event inside the same transaction as
+ * the claim (T-34 decision 7). One event per supplier rather than one per
+ * `request_quotes` call, because the claim is the write and the claim is per
+ * supplier: a round that reached fourteen suppliers and was rate-limited on a
+ * fifteenth should say exactly that, and an aggregate event would have to be
+ * written outside the transaction that decided it.
  */
 
 /** Postgres' unique-violation code, as Prisma reports it. */
@@ -32,6 +40,10 @@ export interface RfqClaimRequest {
   /** Jakarta calendar day, `YYYY-MM-DD`. */
   calendarDate: string;
   agentRunId: string | null;
+  /** Readable in the trail, where a cuid says nothing to a reviewer. */
+  supplierCode: string;
+  /** The run's clock, so the event is dated by the run and not by now. */
+  occurredAt: Date;
   items: readonly { ingredientId: string; unit: Unit }[];
 }
 
@@ -59,7 +71,10 @@ export interface IngredientRow {
 
 @Injectable()
 export class QuoteRepository {
-  public constructor(private readonly prisma: PrismaService) {}
+  public constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
   /** Active suppliers of one kitchen. No bank column is selected. */
   public async findActiveSuppliers(sppgId: string): Promise<SupplierCandidateRow[]> {
@@ -136,6 +151,29 @@ export class QuoteRepository {
             ingredientId: { in: request.items.map((item) => item.ingredientId) },
           },
           select: { id: true, ingredientId: true },
+        });
+
+        await this.audit.record(tx, {
+          sppgId: request.sppgId,
+          occurredAt: request.occurredAt,
+          actorType: 'AGENT',
+          actorId: null,
+          actorRole: null,
+          action: 'RFQ_DISPATCHED',
+          entityType: 'RfqDispatch',
+          entityId: dispatch.rfqId,
+          runId: request.agentRunId,
+          stepId: null,
+          beforeHash: null,
+          afterHash: null,
+          data: {
+            supplierId: request.supplierId,
+            supplierCode: request.supplierCode,
+            dispatchDate: request.calendarDate,
+            periodId: request.periodId,
+            quoteCount: quotes.length,
+            ingredientCount: request.items.length,
+          },
         });
 
         return {

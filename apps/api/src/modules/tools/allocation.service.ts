@@ -321,7 +321,10 @@ export class AllocationService {
     }));
 
     return this.drafts.replaceDraftPurchaseOrders({
+      sppgId: request.ctx.sppgId,
       periodId: request.ctx.periodId,
+      runId: request.ctx.runId,
+      occurredAt: request.ctx.asOf,
       orders,
       metadata: {
         status: request.result.status,

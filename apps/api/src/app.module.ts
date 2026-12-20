@@ -5,6 +5,7 @@ import { buildLoggerOptions } from './common/logger/logger.options.js';
 import { ConfigModule } from './config/config.module.js';
 import type { Env } from './config/env.schema.js';
 import { AgentModule } from './modules/agent/agent.module.js';
+import { AuditModule } from './modules/audit/audit.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { MockHttpModule } from './modules/mock/mock-http.module.js';
 import { MockModule } from './modules/mock/mock.module.js';
@@ -32,6 +33,7 @@ export class AppModule {
         LoggerModule.forRoot(buildLoggerOptions(env.LOG_LEVEL, env.NODE_ENV === 'production')),
         PrismaModule,
         HealthModule,
+        AuditModule,
         RulesModule,
         MockModule,
         ToolsModule,

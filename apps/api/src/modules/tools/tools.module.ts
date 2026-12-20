@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { AuditModule } from '../audit/audit.module.js';
 import { MockModule } from '../mock/mock.module.js';
 import { QuoteModule } from '../quote/quote.module.js';
 import { RulesModule } from '../rules/rules.module.js';
@@ -29,7 +30,7 @@ import { ToolsRepository } from './tools.repository.js';
  * order drafts.
  */
 @Module({
-  imports: [RulesModule, MockModule, QuoteModule],
+  imports: [AuditModule, RulesModule, MockModule, QuoteModule],
   providers: [
     ToolsRepository,
     AllocationRepository,

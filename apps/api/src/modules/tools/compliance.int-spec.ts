@@ -1,3 +1,4 @@
+import { realAudit } from '../audit/test-doubles.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 
 import type { PurchaseOrderLine } from '@dapurjaga/shared';
@@ -77,6 +78,7 @@ describe('check_compliance against Postgres', () => {
     // Wired by hand rather than through Nest: what is under test is the
     // database, and a testing module would only add a container to debug.
     const asPrismaService = prisma as unknown as PrismaService;
+    const audit = realAudit(asPrismaService, () => NOW);
     const rules = new RulesService(new RulesRepository(asPrismaService));
     const runtime = new MockRuntime(new MockStateStore(), { now: () => NOW });
     const repository = new MockRepository(asPrismaService);
@@ -85,12 +87,13 @@ describe('check_compliance against Postgres', () => {
       new MockMarketplaceService(repository, prices),
       new MockSupplierPortalService(repository, prices, runtime),
     );
-    service = new ComplianceService(new ComplianceRepository(asPrismaService), rules, market);
+    service = new ComplianceService(new ComplianceRepository(asPrismaService, audit), rules, market);
     ctx = {
       sppgId: fixture.sppgId,
       periodId: fixture.periodId,
       asOf: NOW,
       ruleConfigVersion: 1,
+      runId: null,
     };
   });
 

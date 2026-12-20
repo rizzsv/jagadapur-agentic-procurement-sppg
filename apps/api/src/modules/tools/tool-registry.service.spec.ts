@@ -60,6 +60,7 @@ const CTX = {
   periodId: 'period-4',
   asOf: new Date('2026-12-19T03:00:00.000Z'),
   ruleConfigVersion: 1,
+  runId: null,
 };
 
 /**
@@ -78,6 +79,7 @@ function fakeCompliance(): ComplianceService {
       findLocalSupplierIds: () => Promise.resolve([]),
       findInvoices: () => Promise.resolve([]),
       findPeriodBudget: () => Promise.resolve({ paguRupiah: 0n, realisasiRupiah: 0n }),
+      recordChecked: () => Promise.resolve(),
     } as unknown as ComplianceRepository,
     {
       getByVersion: () =>
@@ -218,6 +220,7 @@ describe('ToolRegistryService', () => {
         periodId: 'period-4',
         asOf: new Date('2026-12-19T03:00:00.000Z'),
         ruleConfigVersion: 1,
+        runId: null,
       },
     );
 
@@ -237,6 +240,7 @@ describe('ToolRegistryService', () => {
         periodId: 'period-4',
         asOf: new Date('2026-12-19T03:00:00.000Z'),
         ruleConfigVersion: 1,
+        runId: null,
       },
     );
 
@@ -255,6 +259,7 @@ describe('ToolRegistryService', () => {
         periodId: 'period-4',
         asOf: new Date('2026-12-19T03:00:00.000Z'),
         ruleConfigVersion: 1,
+        runId: null,
       },
     );
 
