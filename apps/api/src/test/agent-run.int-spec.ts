@@ -308,6 +308,19 @@ describe('golden run agen di atas Postgres', () => {
       await tools.runTool('allocate_suppliers', { serviceDates: [SERVICE_DATE] }, ctx),
     ) as AllocateSuppliersSummary;
 
+    // R5's own arithmetic, for the CI log (KAN-19).
+    //
+    // The run's `check_compliance` happened inside the orchestrator and only
+    // its verdict reaches the trail, so the facts behind R5 — portions per
+    // group, the budget, the spend compared — are invisible from outside. The
+    // rule is a pure function of drafts that no longer change, so asking again
+    // here gets the same answer the run got, with the facts attached.
+    const r5Findings = (
+      payloadOf(await tools.runTool('check_compliance', { phase: 'SOURCE' }, ctx)) as {
+        findings: readonly { rule: string; outcome: string; code: string; facts: unknown }[];
+      }
+    ).findings.filter((finding) => finding.rule === 'R5');
+
     const complianceData =
       (auditEvents.find((event) => event.action === 'COMPLIANCE_CHECKED')?.data as {
         verdict?: string;
@@ -338,6 +351,7 @@ describe('golden run agen di atas Postgres', () => {
         // `check_compliance` happened inside the orchestrator, and the verdict
         // the trail recorded is the one that actually governed the run.
         kepatuhan: complianceData,
+        r5: r5Findings,
         jejakAudit: {
           auditEventCount: auditEvents.length,
           agentStepCount: run.steps.length,
