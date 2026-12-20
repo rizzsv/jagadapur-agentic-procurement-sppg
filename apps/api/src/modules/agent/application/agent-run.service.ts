@@ -1,0 +1,191 @@
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  AgentPlanSchema,
+  AgentRunDetailSchema,
+  type AgentEvent,
+  type AgentRunDetail,
+  type AgentStepSummary,
+  type StartAgentRunRequest,
+  type StartAgentRunResponse,
+  type ToolName,
+} from '@dapurjaga/shared';
+import type { Observable } from 'rxjs';
+
+import {
+  AgentRunRepository,
+  type AgentRunRow,
+  type RunTargetRow,
+} from '../infrastructure/agent-run.repository.js';
+import { PROMPT_VERSION } from '../prompts/system.js';
+
+import { AgentRunSupport } from './agent-run-support.js';
+import { Orchestrator } from './orchestrator.js';
+
+/**
+ * Starting, reading and streaming a run (T-32, BACKEND.md §4).
+ *
+ * `start` answers as soon as the row exists and lets the loop run in the
+ * background. That is not an optimisation: a run takes minutes, and an HTTP
+ * request that waited for it would time out at the load balancer long before
+ * the agent finished, with no way to tell the user what had already happened.
+ * The stream is how the work is followed, and `GET /agent-runs/:id` is how it
+ * is read afterwards.
+ */
+
+@Injectable()
+export class AgentRunService {
+  private readonly logger = new Logger(AgentRunService.name);
+
+  public constructor(
+    private readonly runs: AgentRunRepository,
+    private readonly orchestrator: Orchestrator,
+    private readonly support: AgentRunSupport,
+  ) {}
+
+  /**
+   * Creates the run and sets it going.
+   *
+   * The rule config version is resolved *here*, once, and handed to the run:
+   * from this moment the run is judged against that version even if a newer one
+   * becomes effective while it is working (ADR-008). A run that re-read "the
+   * active version" per tool call could allocate under one set of numbers and
+   * be checked under another.
+   */
+  public async start(request: StartAgentRunRequest): Promise<StartAgentRunResponse> {
+    const target = await this.resolveTarget();
+    const asOf = this.support.runtime.clock();
+    const rules = await this.support.rules.getActive(asOf);
+
+    const created = await this.runs.createRun({
+      periodId: target.periodId,
+      createdById: target.createdById,
+      goal: request.goal,
+      promptVersion: PROMPT_VERSION,
+      model: this.support.runtime.model,
+      ruleConfigVersion: rules.version,
+      mode: 'LIVE',
+    });
+
+    const serviceDates = request.serviceDates ?? [];
+    void this.execute({
+      runId: created.id,
+      goal: request.goal,
+      serviceDates,
+      sppgName: target.sppgName,
+      ctx: {
+        sppgId: target.sppgId,
+        periodId: target.periodId,
+        asOf,
+        ruleConfigVersion: rules.version,
+      },
+    });
+
+    return { runId: created.id, status: 'PLANNING' };
+  }
+
+  /**
+   * The background run.
+   *
+   * Nothing awaits this, so it must never reject: the orchestrator already
+   * turns a failure into a `FAILED` row and a `run.failed` event, and this
+   * catch is the last fence in case something outside the loop throws. An
+   * unhandled rejection here would take the whole process down in Node.
+   */
+  private async execute(input: Parameters<Orchestrator['run']>[0]): Promise<void> {
+    try {
+      await this.orchestrator.run(input, (event: AgentEvent) => {
+        this.support.events.emit(event);
+      });
+    } catch (error) {
+      this.logger.error(
+        `Run ${input.runId} berhenti di luar loop: ${error instanceof Error ? error.message : 'sebab tidak diketahui'}`,
+      );
+    }
+  }
+
+  /** The run and its steps, without a byte of Gemini's raw content. */
+  public async findOne(runId: string): Promise<AgentRunDetail> {
+    const row = await this.runs.findRunWithSteps(runId);
+    if (row === null) {
+      throw new NotFoundException({
+        error: { code: 'AGENT_RUN_NOT_FOUND', message: `Run ${runId} tidak ada`, details: {} },
+      });
+    }
+    return AgentRunDetailSchema.parse(toDetail(row));
+  }
+
+  public stream(runId: string): Observable<AgentEvent> {
+    return this.support.events.stream(runId);
+  }
+
+  private async resolveTarget(): Promise<RunTargetRow> {
+    const target = await this.runs.findActiveTarget();
+    if (target === null) {
+      throw new NotFoundException({
+        error: {
+          code: 'ACTIVE_PERIOD_NOT_FOUND',
+          message: 'Tidak ada periode aktif yang bisa dijalankan agen.',
+          details: {},
+        },
+      });
+    }
+    return target;
+  }
+}
+
+function toDetail(row: AgentRunRow): unknown {
+  const plan = AgentPlanSchema.safeParse(row.plan);
+  return {
+    runId: row.id,
+    periodId: row.periodId,
+    goal: row.goal,
+    status: row.status,
+    phase: row.phase,
+    mode: row.mode.toLowerCase(),
+    promptVersion: row.promptVersion,
+    model: row.model,
+    ruleConfigVersion: row.ruleConfigVersion,
+    plan: plan.success ? plan.data : null,
+    toolCallCount: row.toolCallCount,
+    stoppedReason: row.stoppedReason,
+    errorCode: row.errorCode,
+    errorMessage: row.errorMessage,
+    startedAt: row.startedAt.toISOString(),
+    finishedAt: row.finishedAt?.toISOString() ?? null,
+    steps: row.steps.map((step) => toStep(step)),
+  };
+}
+
+function toStep(step: AgentRunRow['steps'][number]): AgentStepSummary {
+  return {
+    sequence: step.sequence,
+    type: step.type as AgentStepSummary['type'],
+    toolName: (step.toolName as ToolName | null) ?? null,
+    ok: !step.isError,
+    errorCode: step.errorCode,
+    durationMs: step.durationMs,
+    at: step.createdAt.toISOString(),
+    summary: describeStep(step),
+  };
+}
+
+/**
+ * One line per step for the history view.
+ *
+ * Derived here rather than stored, because what a step's result *means* is a
+ * presentation decision and the row should stay the raw answer the tool gave.
+ */
+function describeStep(step: AgentRunRow['steps'][number]): string {
+  if (step.type === 'PLAN') {
+    return step.isError ? 'Rencana ditolak' : 'Rencana tersusun';
+  }
+  if (step.type === 'MODEL_MESSAGE') {
+    return 'Ringkasan dari model';
+  }
+  if (step.toolName === null) {
+    return step.isError ? 'Langkah gagal' : 'Langkah selesai';
+  }
+  return step.isError
+    ? `${step.toolName} ditolak: ${step.errorCode ?? 'tanpa kode'}`
+    : `${step.toolName} selesai`;
+}

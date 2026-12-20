@@ -23,3 +23,7 @@ allowBuilds:
   # Backs `nest start --watch` only, ships prebuilt binaries, and is absent
   # from the Cloud Run image.
   '@parcel/watcher': false
+  # Comes with @google/genai. Its install script only sets up protobufjs' own
+  # CLI, which nothing here calls: the library parses at runtime from the
+  # generated code it ships.
+  protobufjs: false

@@ -12,17 +12,26 @@
 
 import { z } from 'zod';
 
-/** Tool names are snake_case (AI_AGENT.md §4). */
-export type ToolName =
-  | 'get_menu_plan'
-  | 'compute_requirements'
-  | 'get_inventory'
-  | 'search_catalog'
-  | 'get_reference_price'
-  | 'list_suppliers'
-  | 'request_quotes'
-  | 'check_compliance'
-  | 'collect_quotes';
+/**
+ * Tool names are snake_case (AI_AGENT.md §4).
+ *
+ * A Zod enum rather than a bare union, because the step plan the model writes
+ * names tools (T-33) and that plan is validated: a plan step may point at a
+ * tool that exists or at none, never at one the model invented.
+ */
+export const ToolNameSchema = z.enum([
+  'get_menu_plan',
+  'compute_requirements',
+  'get_inventory',
+  'search_catalog',
+  'get_reference_price',
+  'list_suppliers',
+  'request_quotes',
+  'allocate_suppliers',
+  'check_compliance',
+  'collect_quotes',
+]);
+export type ToolName = z.infer<typeof ToolNameSchema>;
 
 /**
  * What a tool declares: its name, when to use it and when not to, and the

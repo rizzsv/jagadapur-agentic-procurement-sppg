@@ -1,54 +1,57 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
 import {
   buildFunctionDeclaration,
+  TOOL_SCHEMAS,
   type AgentPhase,
   type ToolFunctionDeclaration,
 } from '@dapurjaga/shared';
 
-import { ComplianceService } from './compliance.service.js';
 import type { ToolContext } from './domain/context.js';
-import { ReadToolsService } from './read-tools.service.js';
-import { SourcingToolsService } from './sourcing-tools.service.js';
 import { runFromRegistry, type ToolOutcome, type ToolRegistryEntry } from './tool-registry.js';
+
+/** Anything that contributes tools: one service per group of handlers. */
+export interface ToolRegistrySource {
+  getRegistry(): readonly ToolRegistryEntry[];
+}
+
+/** The services the registry is composed from, in no particular order. */
+export const TOOL_REGISTRY_SOURCES = Symbol('TOOL_REGISTRY_SOURCES');
+
+/** Where a tool sits in the declared order; unknown names sort to the end. */
+function declaredIndex(name: string): number {
+  const index = TOOL_SCHEMAS.findIndex((schema) => schema.name === name);
+  return index < 0 ? TOOL_SCHEMAS.length : index;
+}
 
 /**
  * The single registry the orchestrator and the executor look a tool up in
  * (BACKEND.md §5, step 1).
  *
- * Composed rather than written out: the read tools know their own handlers, so
- * do the sourcing tools and so does the compliance loader, and a
- * hand-maintained master list would be one more place to forget a tool. The order is the order of AI_AGENT.md §3, because
- * that order is what the model sees and it reads as a workflow.
+ * Composed rather than written out: each service knows its own handlers, and a
+ * hand-maintained master list would be one more place to forget a tool. The
+ * services arrive as one list rather than one constructor parameter each, so
+ * that adding a group of handlers is a change to the module and not to this
+ * class.
  */
 @Injectable()
 export class ToolRegistryService {
   public constructor(
-    private readonly readTools: ReadToolsService,
-    private readonly sourcingTools: SourcingToolsService,
-    private readonly compliance: ComplianceService,
+    @Inject(TOOL_REGISTRY_SOURCES) private readonly sources: readonly ToolRegistrySource[],
   ) {}
 
-  /** Every tool declared so far, in declaration order. */
+  /**
+   * Every tool declared so far, in the order of AI_AGENT.md §3.
+   *
+   * Sorted by where the tool sits in `TOOL_SCHEMAS` rather than by which
+   * service contributed it: that order is what the model sees and it reads as a
+   * workflow, so it belongs to the contract in `packages/shared` and not to the
+   * accident of how the handlers are grouped across services here. Adding a
+   * tool is then one edit in the shared list, not two that can disagree.
+   */
   public getRegistry(): readonly ToolRegistryEntry[] {
-    const read = this.readTools.getRegistry();
-    const sourcing = this.sourcingTools.getRegistry();
-    // check_compliance comes after collect_quotes, which is where it sits in
-    // AI_AGENT.md §3 and where the workflow puts it: gather, then judge.
-    const compliance = this.compliance.getRegistry();
-
-    // request_quotes sits between list_suppliers and collect_quotes: ask, then
-    // collect. Splicing rather than appending keeps the declared order the
-    // same as the documented one.
-    const collectIndex = read.findIndex((entry) => entry.name === 'collect_quotes');
-    if (collectIndex < 0) {
-      return [...read, ...sourcing, ...compliance];
-    }
-    return [
-      ...read.slice(0, collectIndex),
-      ...sourcing,
-      ...read.slice(collectIndex),
-      ...compliance,
-    ];
+    return this.sources
+      .flatMap((source) => source.getRegistry())
+      .sort((left, right) => declaredIndex(left.name) - declaredIndex(right.name));
   }
 
   /**

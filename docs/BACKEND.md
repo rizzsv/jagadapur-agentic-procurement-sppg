@@ -17,13 +17,16 @@ apps/api/src/
     supplier/  quote/  purchase-order/  receipt/  invoice/  payment/
     approval/              # hash, maker-checker, expiry, decision
     agent/                 # orchestrator, prompts, run/step repo, SSE
+                           #   (T-32/T-33: domain/ murni, LlmPort + adapter Gemini,
+                           #    ScriptedLlm untuk test, bus event per run)
     tools/                 # 17 tool handler + registry + executor
                            #   (T-27: 7 tool baca, domain/ murni, repository baca saja)
                            #   (T-28: request_quotes + ToolRegistryService)
                            #   (T-29: check_compliance + loader-nya)
+                           #   (T-31: allocate_suppliers + penulis draf PO-nya)
     quote/                 # RFQ, Quote, recordQuoteResponse (T-28)
     rules/                 # R1–R10 (domain murni) + RuleConfig berversi (ADR-008)
-    allocation/            # solver pemasok (domain murni)
+    allocation/            # solver pemasok (domain murni, T-31)
     report/                # draft_period_report, G5
     outbox/                # OutboxMessage, dispatcher, retry
     audit/                 # AuditEvent append-only
@@ -78,8 +81,8 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | POST | `/auth/demo-login` | publik | `{ role }` → JWT 12 jam |
 | GET | `/me` | semua | profil + peran |
 | GET | `/periods/:id/dashboard` | semua | porsi, pagu, sisa dana, status run |
-| POST | `/agent-runs` | PENGAWAS_KEUANGAN | `{ periodId, goal }` → `runId` |
-| GET | `/agent-runs/:id` | semua | run + steps |
+| POST | `/agent-runs` | PENGAWAS_KEUANGAN | `{ goal, serviceDates? }` → `{ runId, status }`; run jalan di latar belakang (T-32) |
+| GET | `/agent-runs/:id` | semua | run + langkah ringkas, tanpa `content` Gemini mentah (T-32) |
 | GET | `/agent-runs/:id/stream` | semua | SSE: plan, step, approval, selesai; melanjutkan run `RESUMABLE` |
 | GET | `/rules/active` | semua | parameter aturan versi aktif (baca saja, T-26) |
 | GET | `/approvals?status=PENDING` | penyetuju | antrean |
@@ -94,6 +97,16 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | POST | `/demo/judge-test/unauthorized-po` | demo | uji juri: kirim PO tanpa/dengan hash salah → harus ditolak |
 | GET | `/health` | publik | status + ping DB |
 | * | `/mock/supplier-portal/*`, `/mock/marketplace/*`, `/mock/payments/*` | internal | layanan tiruan |
+
+### Modul agent (T-32, T-33)
+
+`POST /agent-runs` menjawab begitu barisnya ada dan membiarkan loop jalan di latar belakang. Itu bukan optimasi: satu run makan menit, dan permintaan HTTP yang menunggunya akan putus di load balancer jauh sebelum agennya selesai — tanpa cara memberi tahu apa yang sudah terjadi. Yang mengikutinya adalah `GET /agent-runs/:id/stream`, dan `GET /agent-runs/:id` yang membacanya setelahnya.
+
+Stream memutar ulang event yang sudah lewat sebelum mengikuti yang baru, karena urutan nyatanya memang begitu: panel membuka stream sesaat *setelah* `POST` dijawab, jadi tanpa pemutaran ulang `plan.created` akan selalu terlewat justru pada satu-satunya situasi yang terjadi di praktik. Skema event ada di `packages/shared/src/agent/events.ts`; daftarnya di AI_AGENT.md §2.
+
+Dua hal yang tidak pernah keluar lewat API ini: `AgentStep.modelContent` (giliran Gemini mentah — ia ada untuk replay audit dan untuk melanjutkan percakapan, bukan untuk klien) dan kunci API, yang tidak pernah masuk log.
+
+**Belum ada autentikasi**, jadi run menyasar satu-satunya periode `ACTIVE` yang belum dikunci di data set, dan peminta­nya Pengawas Keuangan dapur itu (`AgentRunRepository.findActiveTarget()`). Dibuat sebagai kueri tersendiri supaya ketika `POST /agent-runs` dapat JWT, hanya metode itu yang berubah. Tidak ada guard yang menerima semua orang: guard yang mengizinkan siapa saja lebih buruk daripada guard yang belum ada, karena ia terbaca sebagai kontrol yang sudah berjalan.
 
 Kontrak final diturunkan ke OpenAPI (`@nestjs/swagger` atau `zod-openapi`) di `/api/docs` **[Usulan]**.
 
@@ -127,6 +140,37 @@ Urutan wajib setiap tool call:
 | Kontrak | `packages/shared/src/rules/` | `RuleResult`, `ComplianceSummary`, `ruleSubjectKey` |
 
 Tidak ada `number` untuk uang, jumlah, atau persen di mana pun di jalur ini: rupiah `bigint`, jumlah per-seribu, persen basis poin. Perbandingan batas memakai perkalian silang, bukan pembagian yang membulatkan, supaya pangsa tepat 20,00% lolos dan 20,01% tidak.
+
+### Modul allocation (T-31)
+
+| Lapis | Berkas | Isi |
+|---|---|---|
+| Domain murni | `allocation/domain/screening.ts` | buang penawaran yang pasti ditolak: R4 (nama barang) dan R9 (kanal) |
+| Domain murni | `allocation/domain/candidates.ts` | urutan kandidat per bahan: ≤ acuan, lokal, termurah, kode pemasok |
+| Domain murni | `allocation/domain/fill.ts` | isi kebutuhan per bahan dalam tiga tahap, hormati kapasitas dan pangsa |
+| Domain murni | `allocation/domain/repair.ts` | perbaikan: jumlah pemasok, pangsa lokal, pangsa maksimum — hanya memindahkan |
+| Domain murni | `allocation/domain/allocate.ts` | `allocate(input, params)` — satu fungsi, tanpa I/O, tanpa jam |
+| Loader | `tools/allocation.service.ts` | baca kebutuhan dan penawaran, selesaikan HET/HAP, panggil domain, tulis draf |
+| Penulis | `tools/allocation.repository.ts` | ganti draf PO periode dalam satu transaksi + `AuditEvent` |
+| Kontrak | `packages/shared/src/tools/allocate-suppliers.ts` | argumen dan bentuk ringkasan hasil |
+
+Alurnya, dan urutan ini yang juga dipakai test integrasinya:
+
+```
+compute_requirements   kebutuhan per bahan (kotor − stok), dari MenuPlan
+        ↓
+request_quotes         RFQ ke pemasok, 1 per pemasok per hari
+        ↓
+collect_quotes         penawaran RECEIVED yang masih berlaku
+        ↓
+allocate_suppliers     solver → PurchaseOrder DRAFT per pemasok
+        ↓
+check_compliance       R1–R10 atas draf itu, fase SOURCE
+```
+
+Loader alokasi memakai fungsi baca yang sama persis dengan dua tool pertama (`computeRequirements`, `findQuotes`, `isActionableQuote`), bukan kueri kedua: dua bacaan atas "apa yang perlu dibeli" berarti dua jawaban yang harus dipilih agen, dan draf yang dinilai `check_compliance` harus berasal dari angka yang sama.
+
+Batas pangsa (R2) melingkar — pangsa dihitung dari total yang belum ada sebelum alokasinya ada — jadi batas rupiahnya dihitung dari alokasi percobaan tanpa batas, lalu ditegakkan dengan perbandingan pangsa yang sebenarnya lewat perbaikan yang hanya memindahkan volume. Batas yang tidak bisa dipenuhi menjadi `INFEASIBLE` beserta alasannya, bukan pesanan yang dipangkas diam-diam.
 
 **Pemetaan outcome ke HTTP**, untuk endpoint yang nanti menolak aksi karena aturan:
 

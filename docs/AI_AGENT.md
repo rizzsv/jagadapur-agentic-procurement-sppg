@@ -27,6 +27,44 @@ terima goal
 
 **Batas** [Asumsi, diuji]: ≤40 tool call/tugas, ≤5 menit/tugas, retry jaringan ≤2 dengan backoff, re-plan setelah penolakan ≤2.
 
+### Orkestrator (T-32, T-33)
+
+Loop di atas hidup di `apps/api/src/modules/agent/`:
+
+| Berkas | Isi |
+|---|---|
+| `domain/run-state.ts` | mesin status `AgentRun` (ARCHITECTURE.md §4): transisi sah, status terminal, `transition()` yang melempar |
+| `domain/limits.ts` | `findLimitBreach()` atas progres yang dikirim pemanggil — batas panggilan tool dan batas waktu, dari konfigurasi |
+| `domain/llm-port.ts` | `LlmPort`: satu giliran model, tanpa satu pun tipe SDK. `parts` sengaja `unknown[]` supaya giliran model tidak bisa disusun ulang |
+| `domain/observation.ts` | tiga bentuk observation: hasil tool, error terstruktur, penolakan (`TOOL_NOT_ALLOWED`, `TOOL_RETRY_EXHAUSTED`) |
+| `domain/run-summary.ts` | status alokasi dan verdict terakhir dibaca dari hasil tool, bukan dari ingatan model |
+| `application/orchestrator.ts` | loop PLAN → ACT/OBSERVE, deklarasi per fase, batas, ringkasan penutup, event |
+| `application/agent-run.service.ts` | memulai run di latar belakang, membaca run, menyalurkan stream |
+| `infrastructure/gemini-llm.adapter.ts` | `LlmPort` di atas `@google/genai`; suhu 0,2, `automaticFunctionCalling` dimatikan, tangga coba-ulang lalu model cadangan |
+| `infrastructure/scripted-llm.ts` | model bernaskah untuk test: tanpa jaringan, tanpa kunci, tanpa biaya |
+| `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis |
+| `infrastructure/agent-event.bus.ts` | satu `ReplaySubject` per run, supaya panel yang telat tetap melihat `plan.created` lebih dulu |
+| `prompts/system.ts` | prompt sistem v1 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
+
+**Rencana keluar sebelum tool pertama.** Rencana disimpan di `AgentRun.plan` dan dikirim sebagai `plan.created` sebelum satu pun tool dijalankan; rencana yang tidak bisa dibaca diminta ulang maksimal dua kali, lalu run `FAILED` dengan alasannya.
+
+**Fase.** Run mulai di `PLAN` dan pindah ke `SOURCE` setelah rencana sah. Hanya tool fase itu yang dideklarasikan; tool di luarnya yang tetap dipanggil dijawab observation `TOOL_NOT_ALLOWED` tanpa pernah mencapai handler.
+
+**Penutup run di checkpoint ini.** `request_approval` (T-38) belum ada, jadi run berakhir `COMPLETED` setelah model berhenti memanggil tool, dengan ringkasan yang memuat status alokasi dan verdict `check_compliance` terakhir. Kalau verdict-nya `NEEDS_EXCEPTION` atau `BLOCKED`, ringkasan menyebut bahwa belanja itu belum bisa dikirim dan gerbang persetujuannya menyusul di T-38.
+
+**Yang ditunda, dan ke mana.** `AuditEvent` berantai dan endpoint riwayat penuh: T-34 (titik pasangnya `recordStep`). Gerbang persetujuan: T-38. Outbox dan pengiriman PO: T-39. Mode `replay` dan `manual`: T-54 — keduanya ditolak dengan pesan yang menyebut tugasnya, bukan diam-diam jatuh ke `live`.
+
+**Event SSE** (skemanya di `packages/shared/src/agent/events.ts`, dipakai panel T-35):
+
+| Event | Kapan | Isi penting |
+|---|---|---|
+| `plan.created` | setelah rencana sah, sebelum tool pertama | `plan`, `promptVersion` |
+| `step.started` | sebelum satu tool dijalankan | `sequence`, `toolName`, `planStepId` |
+| `step.completed` | setelah tool menjawab atau ditolak | `ok`, `summary`, `errorCode`, `durationMs` |
+| `run.completed` | model berhenti memanggil tool | `status`, `phase`, `toolCallCount`, `summary` |
+| `run.failed` | model atau run gagal | `errorCode`, `errorMessage` |
+| `run.stopped` | batas tercapai | `reason`, `toolCallCount` |
+
 ## 3. Tools dan fase
 
 | # | Tool | Kelas | Gerbang | Fase |
@@ -60,7 +98,7 @@ Fase menentukan daftar tool yang **dikirim ke model**. Tool di luar fase tidak d
 - Hasil tool **ringkas** (ringkasan + id), bukan dump tabel. Maksimal 50 baris; bila dipotong, hasilnya memuat `truncated: true`. Uang sebagai string rupiah, jumlah sebagai string 3 desimal.
 - Function calling mode manual; `automaticFunctionCalling` dimatikan.
 
-### Registry (T-27, T-28)
+### Registry (T-27, T-28, T-31)
 
 Handler dan registry ada di `apps/api/src/modules/tools/`:
 
@@ -71,14 +109,40 @@ Handler dan registry ada di `apps/api/src/modules/tools/`:
 | `sourcing-tools.service.ts` | `request_quotes` — menulis Quote dan mengirim RFQ, jadi terpisah dari yang di atas |
 | `tool-registry.service.ts` | registry tunggal: `getRegistry()`, `getDeclarations(phase?)`, `runTool(name, rawArgs, ctx)` |
 | `sourcing-data.service.ts` | dua pertanyaan yang tool baca ajukan ke mock: harga lokapasar termurah, dan apakah pemasok menjual bahan ini |
+| `allocation.service.ts` | `allocate_suppliers` — loader + registry-nya sendiri (T-31); satu-satunya tool yang menulis draf PO |
+| `allocation.repository.ts` | kueri Prisma untuk `allocate_suppliers` (satu-satunya yang menulis) |
 | `compliance.service.ts` | `check_compliance` — loader + registry-nya sendiri (T-29) |
 | `compliance.repository.ts` | kueri Prisma untuk `check_compliance` (baca saja) |
 | `tools.repository.ts` | kueri Prisma untuk tool baca (baca saja) |
 | `domain/` | fungsi murni: `requirements.ts`, `quotes.ts`, `result.ts`, skema `menu-item.ts` |
 
+Solvernya sendiri tidak ada di tabel itu: ia domain murni di `apps/api/src/modules/allocation/domain/` (BACKEND.md §1), tanpa I/O, tanpa jam, dan tanpa LLM.
+
+Urutan registry mengikuti `TOOL_SCHEMAS` di `packages/shared`, satu-satunya tempat urutan tool dideklarasikan. Urutan itulah yang dilihat model dan dibaca sebagai alur kerja, jadi ia milik kontrak di `packages/shared`, bukan milik kebetulan bagaimana handler dikelompokkan antar service.
+
 `runTool` tidak pernah melempar untuk kesalahan model: tool tak dikenal (`TOOL_NOT_FOUND`) dan argumen gagal Zod (`INVALID_ARGUMENTS`) dikembalikan sebagai hasil terstruktur, supaya orkestrator bisa mengumpankannya balik sebagai observation (§7). Cek fase dan gerbang **belum** di sini — itu T-32 dan T-38 — tetapi `phases` dan `toolClass` sudah tersedia di registry untuk keduanya.
 
 **`request_quotes`** (T-28) berkelas `external_nonbinding`: ia keluar dari proses tetapi tidak mengikat siapa pun, jadi tidak membuka gerbang. Yang menahan agen yang berputar adalah batas laju, ditegakkan indeks unik di database (BACKEND.md §6c). Argumennya `ingredientCodes` (maks 20) dan `supplierIds` opsional; hasilnya ringkasan — dihubungi, `RATE_LIMITED`, menjawab, menolak, belum menjawab, plus id RFQ — **tanpa harga sama sekali**. Harga dibaca lewat `collect_quotes`, supaya tidak ada dua tempat membaca angka yang sama dan dua kesempatan membaca yang basi.
+
+**`allocate_suppliers`** (T-31) berkelas `internal`: ia menulis baris di dalam sistem ini dan tidak menyentuh apa pun di luarnya, jadi ia tidak membuka gerbang — yang ditulisnya *draf*, dan G1-lah yang membuat draf boleh keluar (`send_purchase_orders`, T-39). Argumennya cuma `serviceDates` opsional; `sppgId`, `periodId`, dan `ruleConfigVersion` datang dari ctx.
+
+Solvernya domain murni (`modules/allocation/domain/`): greedy deterministik dengan perbaikan, bukan LP. Penawaran yang pasti ditolak disaring lebih dulu (R4 lewat pencocokan nama yang sama persis dengan R4, dan R9 untuk kanal yang salah), lalu kandidat per bahan diurutkan harga ≤ HET/HAP dulu (R1), lokal dulu (R3), termurah, lalu kode pemasok sebagai pemutus seri yang stabil. Setelah terisi, hasilnya diperbaiki sampai jumlah pemasok ≥ 15 (R2), pangsa lokal ≥ target (R3), dan tidak ada pemasok di atas pangsa maksimum (R2). Perbaikan hanya **memindahkan** volume, tidak pernah memangkas kebutuhan, dan tidak pernah memindahkan nilai ke pemasok di atas harga acuan.
+
+Loadernya membaca kebutuhan lewat jalur yang sama dengan `compute_requirements` dan penawaran lewat jalur yang sama dengan `collect_quotes`: dua bacaan atas "apa yang perlu dibeli" berarti dua jawaban yang harus dipilih agen. Hasil alokasi ditulis sebagai `PurchaseOrder` berstatus DRAFT, satu per pemasok, dalam satu transaksi beserta satu `AuditEvent`. **Menjalankan ulang mengganti draf periode itu, bukan menambah**, karena `check_compliance` membaca *semua* DRAFT periode dan sisa rencana lama akan ikut dinilai. PO yang statusnya bukan DRAFT tidak pernah disentuh.
+
+Hasil tool ringkas: `status`, `metrics` (jumlah pemasok, pangsa maksimum dan pangsa lokal dalam basis poin, total rupiah, jumlah baris), `poDraftCount` + `poDraftIds`, `needsExceptionCount`, `unmet`, dan maksimal 20 `reasons` dengan `truncated`. Barisnya tidak ikut: barisnya ada di draf PO yang baru ditulis, dan `check_compliance` yang menilainya.
+
+#### Arti status untuk agen
+
+| Status | Artinya | Langkah berikutnya |
+|---|---|---|
+| `OK` | Rencana lengkap, semua batas terpenuhi | Lanjut `check_compliance` fase SOURCE, lalu G1 |
+| `OK_WITH_EXCEPTIONS` | Lengkap, tetapi ada baris di atas HET/HAP karena tidak ada penawaran yang lebih murah | `check_compliance` dulu; kalau R1 memang muncul, baru `request_approval` G2 dengan alasan tertulis. Jangan minta G2 sebelum diperiksa |
+| `INFEASIBLE` | Ada batas yang tidak bisa dipenuhi dari penawaran yang ada — pemasok kurang dari 15, kapasitas kurang, atau pangsa tidak bisa ditekan | **Jangan minta approval.** Tidak ada gerbang yang bisa memperbaikinya. Minta penawaran lagi (`request_quotes` untuk bahan yang `unmet`), atau laporkan ke manusia dengan `reasons` apa adanya |
+
+`unmet` dan `reasons` selalu diisi untuk `INFEASIBLE`, dan alokasi terbaik yang ketemu tetap ditulis sebagai draf: laporan "tidak bisa" yang tidak menyebut apa yang kurang tidak bisa ditindaklanjuti siapa pun.
+
+**`create_po_drafts`** (T-39) tidak perlu penulis kedua: ia fungsi penulisan yang sama (`AllocationRepository.replaceDraftPurchaseOrders`) dengan baris yang diberikan kepadanya. Agen yang sampai ke sana lewat nama tool lain tidak membuat penulisannya jadi penulisan yang berbeda.
 
 **`check_compliance`** (T-29) berkelas `read`: ia menilai aturan atas data yang ia baca dan tidak menulis apa pun, jadi tidak membuka gerbang. Aturan R1–R10 ada sebagai domain murni di `apps/api/src/modules/rules/domain/compliance/` (satu berkas per aturan, `(input, params) => RuleResult[]`, tanpa I/O dan tanpa jam); `ComplianceService` yang membaca database, menyelesaikan HET/HAP per tanggal layanan, dan menanyakan pemasok lokal ke portal. Parameter aturan diambil dari `ctx.ruleConfigVersion`, **bukan** versi terbaru.
 
@@ -88,7 +152,7 @@ Argumennya `phase` (`SOURCE` atau `SETTLE`) plus `poDraftIds`/`invoiceIds` opsio
 
 | Verdict | Artinya | Langkah berikutnya |
 |---|---|---|
-| `NOTHING_TO_CHECK` | Tidak ada subjek yang bisa dinilai — biasanya belum ada draf PO | **Bukan** lolos. Buat draf dulu (`create_po_drafts`), baru periksa lagi |
+| `NOTHING_TO_CHECK` | Tidak ada subjek yang bisa dinilai — biasanya belum ada draf PO | **Bukan** lolos. Buat draf dulu (`allocate_suppliers`, atau `create_po_drafts`), baru periksa lagi |
 | `PASS` | Semua aturan lolos | Lanjut ke `request_approval` G1 |
 | `PASS_WITH_WARNINGS` | Hanya peringatan (R3, R6), atau temuan yang pengecualian G2-nya sudah ada | Lanjut ke G1; peringatan tetap dibawa ke kartu |
 | `NEEDS_EXCEPTION` | Semua yang masih gagal **bisa** lewat G2 (R1, R5, R7) | Baru di sini `request_approval` G2 boleh dipanggil, dengan alasan tertulis |
@@ -124,6 +188,8 @@ Prompt disimpan di `apps/api/src/modules/agent/prompts/*.ts`, diberi versi (`PRO
 - Suhu ±0,2 **[Asumsi]**; seed tetap bila didukung.
 - Tangani `429`/`5xx`: backoff eksponensial, lalu model cadangan via env, lalu mode manual.
 
+Ketiganya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteruskan apa adanya ke `AgentStep` dan ke giliran berikutnya, suhu dipatok 0,2, dan tangga coba-ulangnya dua percobaan per model (backoff 500 ms lalu 1 s) sebelum pindah ke `GEMINI_FALLBACK_MODEL` dan baru kemudian menggagalkan run dengan alasan yang menyebut model mana yang menyerah. Panggilan ke SDK sengaja satu metode `send()` tersendiri supaya test bisa membuatnya gagal tanpa jaringan dan tanpa kunci.
+
 ## 7. Guardrail
 
 | Ancaman | Kontrol |
@@ -138,7 +204,7 @@ Prompt disimpan di `apps/api/src/modules/agent/prompts/*.ts`, diberi versi (`PRO
 
 - **Mode rekaman:** simpan respons model per langkah dari run sukses; tombol "Putar ulang run" memakai respons rekaman, tool tetap jalan sungguhan.
 - **Mode manual:** formulir + rule engine + approval tetap jalan tanpa LLM.
-- Diaktifkan lewat env `AGENT_MODE=live|replay|manual`.
+- Diaktifkan lewat env `AGENT_MODE=live|replay|manual`. Per T-32 baru `live` yang jalan; `replay` dan `manual` ditolak `AgentRuntime.assertModeSupported()` dengan pesan yang menyebut T-54. Penolakan bernama, bukan jatuh diam-diam ke `live`: itu akan memanggil API berbayar karena satu variabel lingkungan salah ketik.
 
 ## 9. Evaluasi agen (T-30, T-45, T-61)
 

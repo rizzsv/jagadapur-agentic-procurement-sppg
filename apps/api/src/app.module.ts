@@ -4,6 +4,7 @@ import { LoggerModule } from 'nestjs-pino';
 import { buildLoggerOptions } from './common/logger/logger.options.js';
 import { ConfigModule } from './config/config.module.js';
 import type { Env } from './config/env.schema.js';
+import { AgentModule } from './modules/agent/agent.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { MockHttpModule } from './modules/mock/mock-http.module.js';
 import { MockModule } from './modules/mock/mock.module.js';
@@ -14,8 +15,9 @@ import { PrismaModule } from './prisma/prisma.module.js';
 /**
  * Root module. Feature modules arrive per phase (BACKEND.md §1); the
  * foundation carries configuration, logging, Prisma, health, the rule
- * parameters every later module reads its numbers from (T-26) and the mock
- * services the sourcing tools call (T-28).
+ * parameters every later module reads its numbers from (T-26), the mock
+ * services the sourcing tools call (T-28), and the agent run that drives the
+ * tools (T-32).
  *
  * Takes the validated environment as an argument so configuration cannot fail
  * halfway through Nest's construction.
@@ -33,6 +35,7 @@ export class AppModule {
         RulesModule,
         MockModule,
         ToolsModule,
+        AgentModule,
         // The mock services themselves are always registered: a tool calls
         // their ports in process. What DEMO_MODE gates is their HTTP skin, and
         // gating it by not importing the module is what makes /mock/* a plain

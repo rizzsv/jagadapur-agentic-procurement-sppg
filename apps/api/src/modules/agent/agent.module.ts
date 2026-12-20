@@ -1,0 +1,45 @@
+import { Module } from '@nestjs/common';
+
+import { RulesModule } from '../rules/rules.module.js';
+import { ToolsModule } from '../tools/tools.module.js';
+
+import { AgentRunSupport } from './application/agent-run-support.js';
+import { AgentRunService } from './application/agent-run.service.js';
+import { Orchestrator } from './application/orchestrator.js';
+import { AgentEventBus } from './infrastructure/agent-event.bus.js';
+import { AgentRunRepository } from './infrastructure/agent-run.repository.js';
+import { AgentRuntime, LLM_PORT } from './infrastructure/agent-runtime.js';
+import { GeminiLlmAdapter } from './infrastructure/gemini-llm.adapter.js';
+import { AgentRunController } from './presentation/agent-run.controller.js';
+
+/**
+ * The agent run (T-32, T-33).
+ *
+ * The model is bound to `LLM_PORT` rather than injected as a class, which is
+ * the whole reason the loop can be tested: every test in this module binds
+ * `ScriptedLlm` to the same token and drives the orchestrator with answers
+ * written by hand, so no test needs a key, a network, or money.
+ *
+ * Tools come from `ToolsModule`'s registry — this module adds no handler of its
+ * own. An orchestrator that could run a tool the registry does not know would
+ * be an orchestrator that bypasses argument validation and the phase check
+ * (BACKEND.md §5).
+ */
+@Module({
+  // ConfigModule is global (it holds the environment parsed before Nest was
+  // built), so it is not imported here.
+  imports: [RulesModule, ToolsModule],
+  controllers: [AgentRunController],
+  providers: [
+    AgentRunRepository,
+    AgentEventBus,
+    GeminiLlmAdapter,
+    { provide: LLM_PORT, useExisting: GeminiLlmAdapter },
+    AgentRuntime,
+    AgentRunSupport,
+    Orchestrator,
+    AgentRunService,
+  ],
+  exports: [AgentRunService, Orchestrator, AgentEventBus],
+})
+export class AgentModule {}

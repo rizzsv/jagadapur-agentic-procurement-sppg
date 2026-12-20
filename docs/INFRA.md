@@ -24,7 +24,9 @@
 | `GEMINI_API_KEY` | api | ya | |
 | `GEMINI_MODEL` | api | tidak | `gemini-3.8-flash` |
 | `GEMINI_FALLBACK_MODEL` | api | tidak | `gemini-3.5-flash-lite` |
-| `AGENT_MODE` | api | tidak | `live` / `replay` / `manual` |
+| `AGENT_MODE` | api | tidak | `live` / `replay` / `manual`; per T-32 baru `live` yang jalan, dua lainnya ditolak dengan pesan yang menyebut T-54 |
+| `AGENT_MAX_TOOL_CALLS` | api | tidak | `40` — batas panggilan tool per run |
+| `AGENT_MAX_RUN_SECONDS` | api | tidak | `300` — batas waktu per run |
 | `JWT_SECRET` | api | ya | ≥ 32 byte acak |
 | `CORS_ORIGINS` | api | tidak | domain Vercel produksi |
 | `DEMO_MODE` | api | tidak | `true` di live demo |
@@ -85,6 +87,7 @@ Auth GitHub → GCP: Workload Identity Federation **[Usulan]**; jangan simpan JS
 
 - **Tidak ada cron per menit ke DB** (Neon jadi nyala terus, CU-jam habis).
 - Uji agen di dev pakai `gemini-3.5-flash-lite` atau `AGENT_MODE=replay`.
+- Satu run live di mesin sendiri: `pnpm --filter @dapurjaga/api agent:smoke`. Tanpa `GEMINI_API_KEY` atau `DATABASE_URL` skripnya melewati dirinya sendiri dengan pesan, bukan stack trace. CI tidak pernah memanggil Gemini.
 - Batas tool call per run dan rate limit endpoint `POST /agent-runs`.
 
 ## 9. Runbook singkat

@@ -72,6 +72,14 @@ export const EnvSchema = z
     MOCK_PAYMENT_FAILURE_RATE: z.coerce.number().min(0).max(1).default(0),
 
     AGENT_MODE: z.enum(['live', 'replay', 'manual']).default('live'),
+    /**
+     * The two limits that stop a runaway agent (AI_AGENT.md §2). Configurable
+     * because a demo on a slow network wants them raised and a judge's laptop
+     * wants them lowered, and because a limit nobody can change is a limit
+     * somebody comments out.
+     */
+    AGENT_MAX_TOOL_CALLS: z.coerce.number().int().min(1).max(200).default(40),
+    AGENT_MAX_RUN_SECONDS: z.coerce.number().int().min(10).max(1_800).default(300),
     GEMINI_MODEL: z.string().min(1).default('gemini-3.8-flash'),
     GEMINI_FALLBACK_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
     GEMINI_API_KEY: z.string().min(1).optional(),

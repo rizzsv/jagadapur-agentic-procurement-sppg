@@ -7,6 +7,7 @@
  * when it may run and what it does.
  */
 
+export * from './allocate-suppliers.js';
 export * from './check-compliance.js';
 export * from './collect-quotes.js';
 export * from './common.js';
@@ -19,6 +20,7 @@ export * from './request-quotes.js';
 export * from './search-catalog.js';
 export * from './tool-declaration.js';
 
+import { allocateSuppliersTool } from './allocate-suppliers.js';
 import { checkComplianceTool } from './check-compliance.js';
 import { collectQuotesTool } from './collect-quotes.js';
 import { computeRequirementsTool } from './compute-requirements.js';
@@ -49,9 +51,10 @@ export const READ_TOOL_SCHEMAS: readonly ToolSchemaDefinition[] = [
 ];
 
 /**
- * Every tool declared so far, read tools plus `request_quotes` (T-28), in the
- * order of AI_AGENT.md §3. `request_quotes` is not a read tool — it sends an
- * RFQ — so it is listed here rather than folded into `READ_TOOL_SCHEMAS`.
+ * Every tool declared so far, in the order of AI_AGENT.md §3. Two of them are
+ * not read tools and so are listed here rather than folded into
+ * `READ_TOOL_SCHEMAS`: `request_quotes` (T-28) sends an RFQ, and
+ * `allocate_suppliers` (T-31) writes the draft purchase orders it plans.
  */
 export const TOOL_SCHEMAS: readonly ToolSchemaDefinition[] = [
   getMenuPlanTool,
@@ -62,5 +65,6 @@ export const TOOL_SCHEMAS: readonly ToolSchemaDefinition[] = [
   listSuppliersTool,
   requestQuotesTool,
   collectQuotesTool,
+  allocateSuppliersTool,
   checkComplianceTool,
 ];

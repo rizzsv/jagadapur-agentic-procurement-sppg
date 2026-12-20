@@ -61,8 +61,15 @@ export interface QuoteSummary {
   offers: QuoteOffer[];
 }
 
-/** A received quote with a price, still valid at `asOf`. */
-function isActionable(quote: QuoteInput, asOf: Date): boolean {
+/**
+ * A received quote with a price, still valid at `asOf`.
+ *
+ * Exported because the supplier solver's loader (T-31) needs the very same
+ * answer: the offers it allocates against are exactly the offers
+ * `collect_quotes` would list, and a second definition of "still actionable"
+ * would let the solver plan on a price the agent was never shown.
+ */
+export function isActionableQuote(quote: QuoteInput, asOf: Date): boolean {
   if (quote.status !== 'RECEIVED' || quote.unitPriceRupiah === null) {
     return false;
   }
@@ -127,7 +134,7 @@ export function summarizeQuotes(quotes: readonly QuoteInput[], asOf: Date): Quot
 
   for (const quote of quotes) {
     const tally = talliesByIngredient.get(quote.ingredientId) ?? emptyTally(quote);
-    const actionable = isActionable(quote, asOf);
+    const actionable = isActionableQuote(quote, asOf);
     countInto(tally, quote, actionable);
     talliesByIngredient.set(quote.ingredientId, tally);
 

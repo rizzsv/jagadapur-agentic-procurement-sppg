@@ -10,5 +10,10 @@
 export { evaluateCompliance } from './evaluate.js';
 export { summarizeCompliance } from './verdict.js';
 export { computeCarryover, type CarryoverResult } from './r8-carryover.js';
+// Exported for the supplier solver (T-31), which screens out the offers R4 and
+// R9 would refuse *before* planning them. It has to decide "is this Minyakita"
+// exactly the way R4 decides it, and a second matcher would be a second
+// opinion: the day they disagree the solver plans a line the engine rejects.
+export { findMatchingLabel, labelMatchesAny, normalizeLabel } from './matching.js';
 export { RULE_EXCEPTION_ALLOWED } from './result-builder.js';
 export type * from './types.js';

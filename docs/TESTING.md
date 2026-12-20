@@ -34,6 +34,18 @@
 - Gemini error → retry 2x, lalu FAILED + bisa lanjut mode manual.
 - Teks injeksi di data pemasok tidak mengubah alur **[Usulan]**.
 
+**Agen (T-32, sudah berjalan):**
+
+| Apa | Di mana | Caranya |
+|---|---|---|
+| Mesin status dan dua batas run | `modules/agent/domain/*.spec.ts` | Jam dan waktu berjalan disuntik, bukan `Date.now()`: test "lima menit" selesai dalam mikrodetik |
+| Loop plan → act → observe | `modules/agent/application/orchestrator.spec.ts` | `ScriptedLlm` — jawaban model ditulis tangan, tanpa jaringan dan tanpa kunci. Yang diuji: rencana keluar sebelum tool pertama, rencana tidak sah diulang lalu `FAILED`, argumen salah kembali sebagai observation lalu benar, tool di luar fase tidak dideklarasikan dan ditolak kalau tetap dipanggil, `content` model dikirim balik persis (`toStrictEqual`), dan kedua batas berakhir `STOPPED` |
+| Tangga coba-ulang 429/5xx | `modules/agent/infrastructure/gemini-llm.adapter.spec.ts` | Panggilan SDK-nya satu metode `send()` yang di-override subclass test: dua 429 lalu sukses, 429 terus → model cadangan → gagal dengan alasan yang menyebut model mana |
+| Urutan event SSE | `modules/agent/infrastructure/agent-event.bus.spec.ts` | Termasuk pelanggan yang telat — rencana sudah lewat sebelum panel membuka stream, dan tetap harus terlihat lebih dulu |
+| Contoh rencana dan prompt | `modules/agent/prompts/system.spec.ts` | Lima pasangan goal → rencana di `__fixtures__/goal-plans.json` harus lolos skema, enam rencana rusak harus ditolak; prompt diperiksa tidak memuat angka berjumlah tiga digit, persen, atau kata rupiah |
+| Golden run di Postgres | `src/test/agent-run.int-spec.ts` | Model bernaskah meniru urutan tool di prompt untuk satu tanggal layanan; mencetak dua angka demo ke log CI di antara penanda `AGENT_GOLDEN_RUN_METRICS…_END` |
+| Satu run live | `pnpm --filter @dapurjaga/api agent:smoke` | **Tidak di CI.** Memanggil Gemini sungguhan terhadap Postgres lokal yang sudah di-seed; tanpa `GEMINI_API_KEY` atau `DATABASE_URL` ia melewati dirinya sendiri dengan pesan yang menjelaskan sebabnya |
+
 **`check_compliance` (T-29):** kasus per aturan ada sebagai berkas JSON (§3) — minimal dua lolos dan dua gagal tiap aturan, termasuk batas tepat: harga = HAP, 15 pemasok vs 14, pangsa 20,00% vs 20,01%, porsi 3.000 vs 3.001, selisih nota 2% (WARN) vs di atasnya (HOLD), realisasi = pagu vs satu rupiah di atasnya. Selain itu:
 
 - R4 dan R10 tetap REJECT walau input membawa pengecualian G2 untuk subjek yang sama persis.
@@ -47,6 +59,22 @@
 - Parameter aturan diambil dari versi di `ctx`, bukan versi terbaru.
 - Integrasi Postgres: draf PO, `RuleConfig`, `ReferencePrice`, dan Approval G2 yang sungguhan.
 
+**`allocate_suppliers` (T-31):** solvernya domain murni, jadi batasnya diuji tanpa database di `modules/allocation/domain/allocate.spec.ts`:
+
+- Kebutuhan terpenuhi tepat, tidak kurang dan tidak lebih; total = jumlah baris.
+- Tidak ada pemasok di atas pangsa maksimum, dan pangsa **tepat 20,00%** lolos.
+- Alokasi dipecah sampai jumlah pemasok ≥ 15 selama kandidatnya cukup.
+- Pangsa lokal naik ke target bila bisa; bila tidak, kekurangannya dilaporkan sebagai alasan, bukan dipaksakan dengan harga di atas acuan.
+- R4 dan R9 tidak pernah lolos ke hasil — termasuk Minyakita yang termurah, yang hanya ketahuan dari nama barangnya.
+- Harga di atas HET/HAP hanya dipakai kalau tidak ada kandidat lain, dan barisnya ditandai `needsException: 'R1'` supaya agen tahu harus minta G2.
+- Batas yang tidak bisa dipenuhi → `INFEASIBLE` beserta `unmet` dan alasan terstruktur, bukan exception dan bukan pesanan yang dipangkas.
+
+Empat invarian diuji sebagai properti atas 50 input acak berseed di `allocate.property.spec.ts` (`fast-check` belum terpasang; generatornya mulberry32 delapan baris, dan seed yang gagal menyebut dirinya sendiri): alokasi per bahan = min(kebutuhan, total kapasitas), tidak ada nilai negatif, total = jumlah baris, dan tidak pernah melebihi kapasitas penawaran. Determinisme diuji dengan cara yang sama: input yang sama dengan urutan baris diacak → hasil identik byte per byte, karena urutan baris dari loader adalah urutan kueri dan rencana yang berubah mengikutinya tidak bisa diputar ulang (NFR-3).
+
+Lapisan toolnya diuji di `tool-registry.service.spec.ts`: kelasnya `internal`, hanya dideklarasikan di fase SOURCE, argumen salah → `INVALID_ARGUMENTS` terstruktur dari registry (termasuk saat model mengirim `periodId` sebagai argumen), dan periode yang dibaca loader adalah periode milik run, bukan yang dikirim model.
+
+Integrasi Postgres ada di `src/test/allocation.int-spec.ts`, di atas seed T-23, dengan rantai yang sebenarnya — `request_quotes` → `allocate_suppliers` → `check_compliance` fase SOURCE: draf PO benar-benar tertulis satu per pemasok dengan alasannya, R2 dan R3 lolos, R4 tidak muncul sama sekali karena solver sudah membuang Minyakita, cabai Rp67.100 dari `SUP-MAHAL-04` tidak terpilih selama ada kandidat ≤ HAP, menjalankan `allocate_suppliers` dua kali tidak menambah jumlah draf, PO yang statusnya bukan DRAFT tidak tersentuh, dan tanggal layanan yang tidak punya hari menu ditolak `SERVICE_DATE_NOT_FOUND` tanpa menghapus draf apa pun.
+
 **Seed sintetis (T-23, T-46):** `src/test/seed.int-spec.ts` menjalankan seed dua kali dan membandingkan jumlah baris **tiap tabel**, lalu memastikan `RuleConfig` versi 1 tidak berubah. Di atas data itu: `compute_requirements` menghasilkan kebutuhan > 0 tanpa error satuan, `get_reference_price` menjawab Rp55.000 untuk cabai merah keriting Zona 1 dan "tidak ada harga acuan" untuk ikan, `list_suppliers` tidak pernah mengembalikan field rekening (diuji pada payload terserialisasi, supaya field yang ditambahkan nanti ikut tertangkap), dan `check_compliance` memblokir draf cabai (R1) serta menolak draf Minyakita (R4). Tiga skenario seed juga ada sebagai fixture JSON (§3): `R1-seed-cabai-sup-mahal-gagal.json`, `R4-seed-minyakita-nama-listing-gagal.json`, dan `R7-seed-ayam-kurang-delapan-kg-gagal.json` — angkanya persis angka seed, jadi fixture dan database menceritakan hal yang sama.
 
 **Layanan tiruan (T-28):**
@@ -57,7 +85,7 @@
 - `request_quotes`: pemasok kedua kali di hari yang sama → `RATE_LIMITED`; dua panggilan bersamaan → hanya satu `RfqDispatch` tersimpan (integrasi); pemasok yang diam → Quote tetap `REQUESTED`.
 - `DEMO_MODE=false` → `/api/v1/mock/*` 404; `true` → 200 dan respons lolos skema (integrasi).
 
-### Jalur integrasi (T-28; dipakai juga T-29 dan T-38)
+### Jalur integrasi (T-28; dipakai juga T-29, T-31 dan T-38)
 
 Config terpisah, bukan flag: jalur unit harus tetap bisa jalan tanpa database.
 
@@ -180,7 +208,7 @@ Nama berkas muncul sebagai nama test, jadi kasus yang gagal langsung menunjuk be
 - Nama: `should <hasil> when <kondisi>`.
 - Data uji dari factory bersama, bukan copy-paste.
 - Waktu di-inject (fake clock), acak dengan seed tetap.
-- Tidak ada test yang memanggil Gemini asli di CI.
+- Tidak ada test yang memanggil Gemini asli di CI. Model di balik `LlmPort`, test memakai `ScriptedLlm`; run live hanya lewat `agent:smoke` yang dijalankan manual.
 - Bug yang ditemukan → tulis test yang gagal dulu, baru perbaiki.
 
 ## 5. QA demo (T-60)
