@@ -495,8 +495,18 @@ describe('golden run agen di atas Postgres', () => {
   });
 
   it('tidak melayani riwayat untuk run yang tidak ada', async () => {
-    await expect(history.findSteps('run-yang-tidak-ada')).rejects.toThrow('tidak ada');
-    await expect(history.findAudit('run-yang-tidak-ada')).rejects.toThrow('tidak ada');
+    // Asserted on the error body rather than on `message`: Nest's own message
+    // for an exception built from an object is the generic "Not Found
+    // Exception", and the code is what a client actually reads.
+    for (const read of [
+      async () => history.findSteps('run-yang-tidak-ada'),
+      async () => history.findAudit('run-yang-tidak-ada'),
+    ]) {
+      await expect(read()).rejects.toMatchObject({
+        status: 404,
+        response: { error: { code: 'AGENT_RUN_NOT_FOUND' } },
+      });
+    }
   });
 
   it('mengirim rencana sebelum event tool pertama', async () => {
