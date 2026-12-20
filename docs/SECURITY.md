@@ -51,9 +51,33 @@ Ketiga langkah ini ada sebagai test integrasi (`src/test/audit-chain.int-spec.ts
 ## 2. Autentikasi dan otorisasi
 
 - Akun demo hasil seed (Rina, Dimas, Mitra), login lewat `POST /auth/demo-login`.
-- JWT HS256, umur pendek (mis. 8 jam), dikirim lewat header `Authorization: Bearer`. Tidak pakai cookie → tidak perlu CSRF token.
+- JWT HS256 berumur **12 jam** (ADR-006), dikirim lewat header `Authorization: Bearer`. Tidak pakai cookie → tidak perlu CSRF token.
 - Otorisasi per role di guard NestJS **dan** di service (defense in depth).
 - Kredensial demo boleh ditulis di README (wajib guidebook) karena **hanya** membuka data sintetis.
+
+### Yang dikunci di KAN-31
+
+**Ini bukan autentikasi produksi, dan itu disebut keras-keras.** Tidak ada kata sandi: meminta sebuah peran berarti diberi akun seed peran itu. Batasan ini ada di Bab G guidebook, bukan disembunyikan.
+
+**Token hanya lewat header.** Tidak ada cookie, dan tidak ada query parameter — yang terakhir adalah cara ternyaman mengautentikasi `EventSource`, sekaligus cara token berakhir di access log, log proxy, dan riwayat browser. Panel memakai `fetch` streaming yang bisa menyetel header (ADR-005), dan ada test integrasi yang memastikan token di query parameter dijawab 401.
+
+**Isi token: `sub`, `sppgId`, `role`, `iat`, `exp`. Tidak ada nama atau email.** JWT bisa dibaca siapa pun yang memegangnya dan berakhir di penyimpanan browser; nama satu kueri saja dari satu-satunya route yang menampilkannya. Ada unit test yang mengunci daftar klaim itu.
+
+**`sppgId` selalu dari token.** Itu satu-satunya kontrol akses antar dapur yang ada. `GET /periods/:id/dashboard` menaruhnya di dalam `where`, jadi "bukan milikmu" dan "tidak ada" sama-sama 404; membedakannya akan mengkonfirmasi bahwa sebuah id itu ada kepada orang yang belum tentu boleh melihatnya.
+
+**Semua kegagalan token dijawab sama.** Hilang, palsu, atau kedaluwarsa → satu 401 dengan satu pesan. Menyebutkan yang mana akan memberi tahu penyerang apakah token yang ia pegang pernah sah. Alasannya dicatat di log level debug.
+
+**Verifikasi tidak membaca `alg` dari header.** Header itu dikendalikan penyerang, dan menghormatinya adalah lubang `alg: none`. Verifier ini hanya tahu HS256. Tanda tangan dibandingkan dengan `timingSafeEqual`, panjangnya dicek lebih dulu karena fungsi itu melempar pada panjang berbeda.
+
+**`JWT_SECRET` di luar production boleh kosong**, dan API memakai kunci pengembangan yang **ada di dalam kode** (`INSECURE_DEV_JWT_SECRET`). Itu disengaja: kunci lemah yang tidak disebut siapa pun persis begitulah cara ia sampai ke production. `git grep` menemukannya, namanya mengatakan apa adanya, API memperingatkan di log saat memakainya, dan `parseEnv` menolak start production tanpa `JWT_SECRET`.
+
+**Token yang kedaluwarsa karena akunnya dinonaktifkan ditolak di route yang bertindak.** JWT itu stateless — itulah yang membuatnya murah — jadi menonaktifkan akun atau menurunkan peran seseorang tidak berpengaruh sampai token mereka habis, hingga dua belas jam kemudian. Untuk membaca, jendela itu biaya yang diterima. Untuk `POST /agent-runs` tidak: ia satu-satunya panggilan yang melepas agen ke sebuah periode, dan dua belas jam itu lama untuk tidak bisa menghentikan seseorang. `ActiveUserGuard` membaca ulang pengguna di route itu saja dan membandingkan peran serta dapurnya dengan klaim token, karena pengguna yang diturunkan perannya masih memegang token yang mengatakan ia Pengawas Keuangan. Dipasang per route, bukan global: secara global ia satu kueri di setiap request, koneksi SSE termasuk, untuk menutup jendela yang hanya penting di tempat sesuatu dimulai. Write berhak lain (persetujuan T-38) memasang guard yang sama, bukan menyalin ceknya. `GET /me` membaca ulang karena alasan yang sama.
+
+**CORS tidak pernah `*`.** Origin dari `WEB_ORIGINS`. API yang membaca bearer token dengan origin wildcard mengundang halaman mana pun membelanjakan token yang pernah diberikan kepadanya. Test integrasi memastikan preflight dari origin asing tidak mendapat header `Access-Control-Allow-Origin`.
+
+**Endpoint demo mati secara bawaan dan 404 saat mati.** `GET /demo/agent-run-sample/stream` `@Public()` karena gunanya justru bisa dipanggil sebelum login bekerja — tetapi modulnya tidak di-import kecuali `DEMO_ENDPOINTS=true`, jadi di production ia route yang **tidak ada**, bukan route terbuka yang harus diingat untuk dijaga. Ia menyajikan berkas yang di-commit: tidak ada run id, dapur, atau pengguna di dalamnya, jadi tidak ada yang bisa dipelajari pemanggil anonim. **Di production biarkan `false`**, kecuali sengaja dinyalakan selama jendela penjurian dan dimatikan lagi sesudahnya.
+
+`/mock/*` juga `@Public()`, dengan alasan yang sama bentuknya: pihak luar tiruan tidak punya login DapurJaga. Gerbang sesungguhnya tetap `DEMO_MODE`, yang membuatnya 404 di production.
 
 ## 3. Aturan wajib
 

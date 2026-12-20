@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Sse } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Sse, UseGuards } from '@nestjs/common';
 import { map, type Observable } from 'rxjs';
 import {
   StartAgentRunRequestSchema,
@@ -9,6 +9,7 @@ import {
 } from '@dapurjaga/shared';
 
 import { CurrentUser, Roles } from '../../../common/decorators/auth.decorators.js';
+import { ActiveUserGuard } from '../../../common/guards/active-user.guard.js';
 import type { AuthenticatedUser } from '../../../common/guards/authenticated-user.js';
 import { parseRequest } from '../../../common/validation/parse-request.js';
 import { AgentHistoryReader } from '../application/agent-history.reader.js';
@@ -47,6 +48,10 @@ export class AgentRunController {
    * and the client follows it on the stream below.
    */
   @Roles('PENGAWAS_KEUANGAN')
+  // Re-reads the user before acting. The role check above reads the token, and
+  // a token outlives a deactivation by up to twelve hours; on the one route
+  // that sets the agent loose, that window is not worth keeping (SECURITY.md).
+  @UseGuards(ActiveUserGuard)
   @Post()
   public async start(
     @CurrentUser() user: AuthenticatedUser,
