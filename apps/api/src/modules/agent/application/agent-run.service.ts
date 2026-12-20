@@ -197,4 +197,3 @@ export function describeStep(step: {
     ? `${step.toolName} ditolak: ${step.errorCode ?? 'tanpa kode'}`
     : `${step.toolName} selesai`;
 }
-

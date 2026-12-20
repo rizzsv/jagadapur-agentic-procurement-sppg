@@ -87,7 +87,11 @@ describe('check_compliance against Postgres', () => {
       new MockMarketplaceService(repository, prices),
       new MockSupplierPortalService(repository, prices, runtime),
     );
-    service = new ComplianceService(new ComplianceRepository(asPrismaService, audit), rules, market);
+    service = new ComplianceService(
+      new ComplianceRepository(asPrismaService, audit),
+      rules,
+      market,
+    );
     ctx = {
       sppgId: fixture.sppgId,
       periodId: fixture.periodId,

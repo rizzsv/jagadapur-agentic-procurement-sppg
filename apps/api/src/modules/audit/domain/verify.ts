@@ -67,7 +67,11 @@ interface ChainFailure {
 }
 
 /** What is wrong with this event, or null when nothing is. */
-function inspect(event: AuditChainLink, expectedSeq: number, prevHash: string): ChainFailure | null {
+function inspect(
+  event: AuditChainLink,
+  expectedSeq: number,
+  prevHash: string,
+): ChainFailure | null {
   if (event.seq !== expectedSeq) {
     return {
       seq: expectedSeq,

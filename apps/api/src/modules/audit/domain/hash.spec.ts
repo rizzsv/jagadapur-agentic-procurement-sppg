@@ -1,0 +1,153 @@
+import { describe, expect, it } from '@jest/globals';
+
+import { canonicalJson } from '@dapurjaga/shared';
+
+import { toSignedFields, type AuditChainLink, type AuditRecordInput } from './event.js';
+import { GENESIS_HASH, hashChainLink, hashEntity, recomputeHash, sppgLockKey } from './hash.js';
+
+/**
+ * The chain hash (T-34 decision 3).
+ *
+ * If any of these can be made to pass with a weaker formula, the trail can be
+ * rewritten without `GET /audit/verify` noticing, and PRD F5 is decoration.
+ */
+
+const AT = new Date('2027-01-04T03:00:00.000Z');
+
+const INPUT: AuditRecordInput = {
+  sppgId: 'sppg-1',
+  occurredAt: AT,
+  actorType: 'AGENT',
+  actorId: null,
+  actorRole: null,
+  action: 'PO_DRAFTS_CREATED',
+  entityType: 'Period',
+  entityId: 'period-1',
+  runId: 'run-1',
+  stepId: null,
+  beforeHash: null,
+  afterHash: null,
+  data: { poDraftCount: 14, status: 'INFEASIBLE', totalRupiah: '27612000' },
+};
+
+function link(overrides: Partial<AuditChainLink> = {}): AuditChainLink {
+  const seq = overrides.seq ?? 1;
+  const prevHash = overrides.prevHash ?? GENESIS_HASH;
+  const base: AuditChainLink = {
+    ...INPUT,
+    ...overrides,
+    seq,
+    prevHash,
+    hash: '',
+  };
+  return { ...base, hash: overrides.hash ?? hashChainLink(prevHash, toSignedFields(base)) };
+}
+
+describe('canonicalJson, as the chain uses it', () => {
+  it('should produce the same bytes whichever order the keys are written in', () => {
+    const left = canonicalJson({ seq: 1, sppgId: 'a', action: 'X' });
+    const right = canonicalJson({ action: 'X', sppgId: 'a', seq: 1 });
+
+    expect(left).toBe(right);
+  });
+
+  it('should write a bigint as a decimal string, so money never becomes a float', () => {
+    expect(canonicalJson({ totalRupiah: 27_612_000n })).toBe('{"totalRupiah":"27612000"}');
+  });
+
+  it('should change when one rupiah changes', () => {
+    expect(canonicalJson({ total: 27_612_000n })).not.toBe(canonicalJson({ total: 27_612_001n }));
+  });
+});
+
+describe('hashChainLink', () => {
+  it('should be a 64 character hex digest', () => {
+    expect(link().hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('should be the same for the same event and the same predecessor', () => {
+    expect(link().hash).toBe(link().hash);
+  });
+
+  it('should not depend on the order the signed fields were written in', () => {
+    const signed = toSignedFields({ ...INPUT, seq: 1 });
+    const reordered = {
+      data: signed.data,
+      stepId: signed.stepId,
+      runId: signed.runId,
+      entityId: signed.entityId,
+      entityType: signed.entityType,
+      action: signed.action,
+      actorId: signed.actorId,
+      actorType: signed.actorType,
+      occurredAt: signed.occurredAt,
+      sppgId: signed.sppgId,
+      seq: signed.seq,
+    };
+
+    expect(hashChainLink(GENESIS_HASH, reordered)).toBe(hashChainLink(GENESIS_HASH, signed));
+  });
+
+  it('should change when the predecessor changes, which is what chains them', () => {
+    const first = link();
+    const samePayloadLaterInTheChain = link({ prevHash: first.hash, seq: 1 });
+
+    expect(samePayloadLaterInTheChain.hash).not.toBe(first.hash);
+  });
+
+  it('should change when the sequence number changes, so two events cannot swap', () => {
+    expect(link({ seq: 2 }).hash).not.toBe(link({ seq: 1 }).hash);
+  });
+
+  it('should change when one field of the payload changes', () => {
+    const tampered = link({ data: { ...INPUT.data, poDraftCount: 13 } });
+
+    expect(tampered.hash).not.toBe(link().hash);
+  });
+
+  it('should change when the clock changes by one millisecond', () => {
+    const tampered = link({ occurredAt: new Date(AT.getTime() + 1) });
+
+    expect(tampered.hash).not.toBe(link().hash);
+  });
+
+  it('should be reproducible from the stored row, which is what verification does', () => {
+    const stored = link();
+
+    expect(recomputeHash(stored)).toBe(stored.hash);
+  });
+});
+
+describe('GENESIS_HASH', () => {
+  it('should be 64 zeroes, not an empty string', () => {
+    expect(GENESIS_HASH).toBe('0'.repeat(64));
+  });
+});
+
+describe('hashEntity', () => {
+  it('should prove a purchase order was not edited, without copying it', () => {
+    const order = { number: 'PO-DRAFT-P4-SUP-001', totalRupiah: 1_200_000n };
+
+    expect(hashEntity(order)).toBe(
+      hashEntity({ totalRupiah: order.totalRupiah, number: order.number }),
+    );
+    expect(hashEntity({ ...order, totalRupiah: 1_200_001n })).not.toBe(hashEntity(order));
+  });
+});
+
+describe('sppgLockKey', () => {
+  it('should give the same kitchen the same lock every time', () => {
+    expect(sppgLockKey('sppg-1')).toBe(sppgLockKey('sppg-1'));
+  });
+
+  it('should give two kitchens different locks', () => {
+    expect(sppgLockKey('sppg-1')).not.toBe(sppgLockKey('sppg-2'));
+  });
+
+  it('should stay inside a signed 64-bit integer, which is what Postgres takes', () => {
+    const key = sppgLockKey('sppg-1');
+
+    expect(key > 0n).toBe(true);
+    expect(key < 2n ** 63n).toBe(true);
+  });
+});

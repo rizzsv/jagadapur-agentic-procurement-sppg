@@ -9,10 +9,7 @@ import {
 } from '@dapurjaga/shared';
 
 import { AuditService } from '../../audit/application/audit.service.js';
-import {
-  AgentRunRepository,
-  type AgentStepRow,
-} from '../infrastructure/agent-run.repository.js';
+import { AgentRunRepository, type AgentStepRow } from '../infrastructure/agent-run.repository.js';
 
 import { describeStep } from './agent-run.service.js';
 

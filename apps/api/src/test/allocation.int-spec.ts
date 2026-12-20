@@ -129,7 +129,9 @@ describe('allocate_suppliers against Postgres', () => {
 
     tools = new ToolRegistryService([
       new ReadToolsService(new ToolsRepository(asPrismaService), rules, market),
-      new SourcingToolsService(new QuoteService(new QuoteRepository(asPrismaService, audit), portal)),
+      new SourcingToolsService(
+        new QuoteService(new QuoteRepository(asPrismaService, audit), portal),
+      ),
       new AllocationService(
         new ToolsRepository(asPrismaService),
         new AllocationRepository(asPrismaService, audit),

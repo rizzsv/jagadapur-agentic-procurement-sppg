@@ -70,7 +70,9 @@ export interface SignedAuditFields {
 }
 
 /** The signed view of an event, in the one shape the hash is computed over. */
-export function toSignedFields(event: AuditChainLink | (AuditRecordInput & { seq: number })): SignedAuditFields {
+export function toSignedFields(
+  event: AuditChainLink | (AuditRecordInput & { seq: number }),
+): SignedAuditFields {
   return {
     seq: event.seq,
     sppgId: event.sppgId,

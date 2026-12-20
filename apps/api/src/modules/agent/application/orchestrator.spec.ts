@@ -5,12 +5,14 @@ import { LlmError } from '../domain/llm-port.js';
 import {
   buildHarness,
   callTurn,
+  CTX,
   emitTo,
   eventNames,
   historyOf,
   invalidArgs,
   ok,
   resultOf,
+  RUN_ID,
   textTurn,
   VALID_PLAN,
 } from './__fixtures__/harness.js';
@@ -316,5 +318,87 @@ describe('orkestrator: penutup', () => {
     expect(outcome.status).toBe('COMPLETED');
     expect(outcome.summary).toContain('Pemeriksaan aturan lolos');
     expect(outcome.summary).toContain('PASS');
+  });
+});
+
+/**
+ * What the loop hands the trail (T-34 decision 7 and 8).
+ *
+ * The orchestrator decides which audit event a step amounts to; the repository
+ * writes the step and the event in one transaction. These tests are about the
+ * decision, which is where a tool call could quietly stop being recorded.
+ */
+describe('orkestrator: jejak audit', () => {
+  it('mencatat AGENT_TOOL_CALLED untuk tiap panggilan tool', async () => {
+    const harness = buildHarness({
+      turns: [textTurn(VALID_PLAN), callTurn('get_menu_plan'), textTurn('Selesai.')],
+      tools: { get_menu_plan: ok({ days: [] }) },
+    });
+
+    await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    const toolStep = harness.steps.find((step) => step.type === 'TOOL_CALL');
+    expect(toolStep?.audit).toMatchObject({
+      action: 'AGENT_TOOL_CALLED',
+      actorType: 'AGENT',
+      sppgId: CTX.sppgId,
+      runId: RUN_ID,
+      entityType: 'AgentRun',
+    });
+  });
+
+  it('tidak memasukkan argumen atau hasil tool ke dalam data event', async () => {
+    const harness = buildHarness({
+      turns: [
+        textTurn(VALID_PLAN),
+        callTurn('get_menu_plan', { startDate: '2027-01-04' }),
+        textTurn('Selesai.'),
+      ],
+      tools: { get_menu_plan: ok({ catatanPemasok: 'MinyaKita 1L' }) },
+    });
+
+    await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    const toolStep = harness.steps.find((step) => step.type === 'TOOL_CALL');
+    const data = JSON.stringify(toolStep?.audit);
+    expect(data).not.toContain('2027-01-04');
+    expect(data).not.toContain('MinyaKita');
+    expect(data).toContain('get_menu_plan');
+  });
+
+  it('mencatat tool yang ditolak sebagai status kodenya, bukan sebagai sukses', async () => {
+    const harness = buildHarness({
+      turns: [textTurn(VALID_PLAN), callTurn('request_quotes'), textTurn('Selesai.')],
+      declared: ['get_menu_plan'],
+    });
+
+    await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    const toolStep = harness.steps.find((step) => step.type === 'TOOL_CALL');
+    expect(toolStep?.audit?.data).toMatchObject({ status: 'TOOL_NOT_ALLOWED' });
+  });
+
+  it('tidak mencatat event untuk langkah rencana atau pesan penutup', async () => {
+    const harness = buildHarness({
+      turns: [textTurn(VALID_PLAN), textTurn('Tidak ada yang perlu dibeli.')],
+    });
+
+    await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    const withoutTools = harness.steps.filter((step) => step.type !== 'TOOL_CALL');
+    expect(withoutTools.every((step) => step.audit === null)).toBe(true);
+  });
+
+  it('mencatat model dan waktu mulai pada tiap langkah model', async () => {
+    const harness = buildHarness({
+      turns: [textTurn(VALID_PLAN), textTurn('Selesai.')],
+      tickMs: 1_000,
+    });
+
+    await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    const planStep = harness.steps.find((step) => step.type === 'PLAN');
+    expect(planStep?.model).toBe('gemini-3.8-flash');
+    expect(planStep?.startedAt).toBeInstanceOf(Date);
   });
 });
