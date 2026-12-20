@@ -16,7 +16,37 @@
 | Kebocoran rahasia | Secret Manager, `.env` di-ignore, secret scan di CI | Repo publik bersih |
 | Penyalahgunaan endpoint publik | Rate limit, CORS allowlist, ukuran body dibatasi | – |
 | Biaya LLM meledak | Batas 40 tool call, 5 mnt/run, rate limit run, budget alert | – |
-| Audit dihapus/diubah | `AuditEvent` append-only, tanpa endpoint ubah/hapus | Halaman audit per run |
+| Audit dihapus/diubah | `AuditEvent` append-only berantai hash per SPPG; repositori tanpa method ubah/hapus **dan** trigger Postgres yang menolak `UPDATE`/`DELETE`; tidak ada endpoint POST/PATCH/DELETE untuk audit (T-34) | Juri mengubah satu baris di DB, lalu `GET /audit/verify` → merah di nomor baris itu. Lihat §1a |
+
+### 1a. Cara juri menguji jejak audit (T-34)
+
+`GET /audit/verify` menghitung ulang seluruh rantai dapur aktif dari `seq = 1` dan menjawab:
+
+```json
+{
+  "valid": true,
+  "sppgId": "ckdapur…",
+  "eventCount": 23,
+  "lastSeq": 23,
+  "lastHash": "9f2c…",
+  "brokenAtSeq": null,
+  "reason": null
+}
+```
+
+**Langkah demo.** Jalankan satu run agen, pastikan `valid: true`, lalu coba rusak jejaknya:
+
+1. **Lewat API.** Tidak ada jalannya. Tidak ada endpoint POST, PATCH atau DELETE untuk `AuditEvent` di mana pun di API — endpoint yang bisa menulis satu event dengan tangan adalah endpoint yang bisa memalsukannya.
+2. **Lewat SQL biasa.** `UPDATE "AuditEvent" SET …` dan `DELETE FROM "AuditEvent"` ditolak trigger dengan pesan *"Tabel AuditEvent bersifat append-only"*. Hal yang sama berlaku untuk `AgentStep`.
+3. **Lewat SQL dengan trigger dimatikan.** Yang ini berhasil mengubah barisnya — dan tidak menolong. `ALTER TABLE "AuditEvent" DISABLE TRIGGER "AuditEvent_append_only"`, ubah satu baris, nyalakan lagi, lalu panggil `GET /audit/verify`:
+
+```json
+{ "valid": false, "brokenAtSeq": 3, "lastSeq": 2, "reason": "Hash event 3 tidak cocok dengan isinya. Baris ini sudah diubah." }
+```
+
+Hapus satu baris alih-alih mengubahnya, dan jawabannya menyebut celah nomor urutnya. Perbaiki juga `hash` baris yang diubah, dan rantai tetap putus di baris **berikutnya**, karena baris berikutnya menyebut hash yang lama. Satu-satunya cara memalsukan jejak tanpa ketahuan adalah menulis ulang setiap event sesudahnya — dan `AGENT_RUN_STARTED` dari run berikutnya akan tetap tidak cocok.
+
+Ketiga langkah ini ada sebagai test integrasi (`src/test/audit-chain.int-spec.ts`), jadi yang dijanjikan di sini diuji di CI, bukan cuma dijanjikan.
 
 ## 2. Autentikasi dan otorisasi
 

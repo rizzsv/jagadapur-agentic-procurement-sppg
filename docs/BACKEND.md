@@ -29,7 +29,9 @@ apps/api/src/
     allocation/            # solver pemasok (domain murni, T-31)
     report/                # draft_period_report, G5
     outbox/                # OutboxMessage, dispatcher, retry
-    audit/                 # AuditEvent append-only
+    audit/                 # AuditEvent append-only berantai hash (T-34)
+                           #   (domain/ murni: rumus hash, verifikasi rantai,
+                           #    kunci advisory lock; repo tanpa update/delete)
     mock/                  # /mock/* pemasok, lokapasar, pembayaran (T-28)
     demo/                  # reset, uji juri
     health/
@@ -46,7 +48,7 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 4. **Uang = `bigint` rupiah** (Prisma `BigInt`). Jumlah/berat = `Decimal`. Dilarang `number` untuk uang. Serialisasi JSON sebagai string.
 5. **Waktu disimpan UTC**, ditampilkan WIB di frontend.
 6. **Transaksi DB** untuk setiap use case yang menulis >1 tabel (`prisma.$transaction`).
-7. **Setiap aksi yang mengubah data** menulis `AuditEvent` (actor, action, entity, before/after hash, waktu).
+7. **Setiap aksi yang mengubah data** menulis `AuditEvent` (actor, action, entity, before/after hash, waktu) **di dalam transaksi yang sama dengan write-nya** (T-34). Event yang commit sementara write-nya batal lebih buruk daripada tidak ada event: ia mengatakan sesuatu yang tidak terjadi. `AuditService.record(tx, …)` karena itu menerima transaksi pemanggil dan tidak pernah membuka transaksinya sendiri.
 8. **Tidak ada `any`**, tidak ada `console.log` (pakai Logger). Error lempar `DomainError` dengan kode.
 9. **Periode terkunci (G5)** → semua write ke periode itu 409 `PERIOD_LOCKED`.
 10. **Mock dan uji juri** hanya aktif bila `DEMO_MODE=true`.
@@ -84,6 +86,9 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | POST | `/agent-runs` | PENGAWAS_KEUANGAN | `{ goal, serviceDates? }` → `{ runId, status }`; run jalan di latar belakang (T-32) |
 | GET | `/agent-runs/:id` | semua | run + langkah ringkas, tanpa `content` Gemini mentah (T-32) |
 | GET | `/agent-runs/:id/stream` | semua | SSE: plan, step, approval, selesai; melanjutkan run `RESUMABLE` |
+| GET | `/agent-runs/:id/steps` | semua | semua `AgentStep` satu run berurutan untuk replay, dengan argumen dan hasil, tanpa `content` Gemini (T-34) |
+| GET | `/agent-runs/:id/audit` | semua | `AuditEvent` milik run itu berurutan `seq`, termasuk write domain yang dipicunya (T-34) |
+| GET | `/audit/verify` | semua | hitung ulang rantai dapur aktif dari `seq = 1` → `{ valid, eventCount, lastSeq, lastHash, brokenAtSeq, reason }` (T-34) |
 | GET | `/rules/active` | semua | parameter aturan versi aktif (baca saja, T-26) |
 | GET | `/approvals?status=PENDING` | penyetuju | antrean |
 | GET | `/approvals/:id` | penyetuju | payload + hash + konteks |
@@ -109,6 +114,42 @@ Dua hal yang tidak pernah keluar lewat API ini: `AgentStep.modelContent` (gilira
 **Belum ada autentikasi**, jadi run menyasar satu-satunya periode `ACTIVE` yang belum dikunci di data set, dan peminta­nya Pengawas Keuangan dapur itu (`AgentRunRepository.findActiveTarget()`). Dibuat sebagai kueri tersendiri supaya ketika `POST /agent-runs` dapat JWT, hanya metode itu yang berubah. Tidak ada guard yang menerima semua orang: guard yang mengizinkan siapa saja lebih buruk daripada guard yang belum ada, karena ia terbaca sebagai kontrol yang sudah berjalan.
 
 Kontrak final diturunkan ke OpenAPI (`@nestjs/swagger` atau `zod-openapi`) di `/api/docs` **[Usulan]**.
+
+### Modul audit (T-34)
+
+Jejak audit adalah rantai hash **per SPPG**. Tiap `AuditEvent` punya `seq` (naik satu-satu, tanpa celah, unik per dapur), `prevHash` (hash event sebelumnya; event pertama memakai 64 nol), dan
+
+```
+hash = sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorType, actorId, action, entityType, entityId, runId, stepId, data }))
+```
+
+`canonicalJson` adalah satu-satunya bentuk kanonik di repo ini (`packages/shared/src/canonical-json.ts`, ADR-003) — yang sama dipakai hash persetujuan, jadi bidang yang ditulis di sini dan bidang yang disetujui di T-38 diserialisasi oleh satu implementasi, bukan dua yang kebetulan sepakat hari ini.
+
+**Append-only ditegakkan dua kali.** `AuditRepository` tidak punya method update atau delete sama sekali — itu melindungi aplikasi. Trigger Postgres menolak `UPDATE` dan `DELETE` di `AuditEvent` dan `AgentStep` — itu melindungi basis data dari siapa pun yang punya prompt `psql`, yang justru ancaman yang ditulis SECURITY.md. `TRUNCATE` sengaja tidak diblokir: ia tidak memicu trigger baris, butuh kepemilikan tabel (peran aplikasi bukan pemilik tabel di produksi), dan dipakai test integrasi untuk mereset basis data sekali pakai.
+
+**Aman dari balapan.** `AuditService.record` mengambil `pg_advisory_xact_lock` berdasarkan `sppgId` *sebelum* membaca ujung rantai. Tanpa itu dua penulis paralel sama-sama membaca `seq = N` dan sama-sama menulis `N + 1`; yang kalah kena pelanggaran unik — dan **write datanya ikut batal**, jadi alokasi yang sah gagal hanya karena run lain kebetulan sedang mengaudit. Kuncinya transaksional: dilepas oleh commit atau rollback, tidak pernah perlu dibuka manual.
+
+**Action yang ditulis** (daftar tertutup di `packages/shared/src/audit/action.ts`):
+
+| Action | Ditulis di | Isi `data` |
+|---|---|---|
+| `AGENT_RUN_STARTED` | `createRun`, satu transaksi dengan baris `AgentRun` | panjang goal, promptVersion, model, ruleConfigVersion, mode, periodId |
+| `AGENT_PLAN_CREATED` | `savePlan` | jumlah langkah, promptVersion; `afterHash` = hash rencana |
+| `AGENT_TOOL_CALLED` | `recordStep`, satu transaksi dengan baris `AgentStep` | nama tool, planStepId, status (`OK` atau kode error), durasi, nomor panggilan |
+| `AGENT_RUN_COMPLETED` / `_FAILED` / `_STOPPED` | `finishRun` | status, phase, toolCallCount, alasan berhenti, kode dan pesan error |
+| `RFQ_DISPATCHED` | `claimRfq`, satu transaksi dengan klaim hari | pemasok, kode pemasok, tanggal kirim, jumlah Quote, jumlah komoditas |
+| `PO_DRAFTS_CREATED` | `replaceDraftPurchaseOrders`, satu transaksi dengan draf | status alokasi, jumlah draf, total sebagai string, satu `afterHash` per draf |
+| `COMPLIANCE_CHECKED` | setelah aturan dijalankan (tidak ada write untuk digabung, jadi transaksinya sendiri) | phase, verdict, jumlah hasil, kode aturan yang gagal, versi RuleConfig |
+
+`actorType`: `AGENT` untuk orkestrator dan tool, `USER` untuk aksi manusia (dipakai T-38), `SYSTEM` untuk sisanya.
+
+**Satu event per pemasok, bukan per `request_quotes`.** Klaim hari *adalah* write-nya, dan klaim itu per pemasok. Ronde yang menjangkau empat belas pemasok lalu kena batas laju pada yang kelima belas harus mengatakan persis itu, dan event agregat harus ditulis di luar transaksi yang memutuskannya.
+
+**Urutan event tool.** Write yang dibuat sebuah tool tercatat *sebelum* `AGENT_TOOL_CALLED` langkah yang membuatnya, karena baris `AgentStep` baru ditulis setelah tool menjawab. Itu urutan kejadian yang sebenarnya, dan jejak audit mencatat apa yang terjadi, bukan apa yang rapi dibaca.
+
+**Seed tidak menulis `AuditEvent`.** Seed bukan aksi pengguna; ia membangun keadaan awal, bukan mengubahnya (DATA.md §1).
+
+`stepId` hanya terisi pada `AGENT_TOOL_CALLED`. Event domain yang dibuat sebuah tool tidak bisa menyebut baris langkahnya, karena baris itu belum ada saat tool berjalan; keterkaitannya lewat `runId` dan lewat urutan `seq`.
 
 ## 5. Tool executor (inti keamanan)
 
