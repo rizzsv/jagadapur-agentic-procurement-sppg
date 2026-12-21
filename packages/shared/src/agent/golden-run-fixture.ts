@@ -28,6 +28,18 @@ import { AgentEventSchema, type AgentEvent } from './events.js';
 /** The run id every normalised event carries, so the file is stable. */
 export const GOLDEN_RUN_ID = 'run-golden-2027-01-04';
 
+/**
+ * The approval the golden run opens, with its identifiers fixed (T-38).
+ *
+ * Same reason as the run id: an approval's cuid and its `payloadHash` are
+ * per-run values — the hash covers a payload that names the run — so leaving
+ * them in would change the committed file on every run and tell the panel
+ * nothing it uses. What the panel reads is the gate, the summary line and the
+ * deadline, and those stay exactly as the run produced them.
+ */
+export const GOLDEN_APPROVAL_ID = 'apr-golden-2027-01-04-g1';
+export const GOLDEN_PAYLOAD_HASH = '0'.repeat(64);
+
 /** Where the normalised timestamps start, and the step between them. */
 export const GOLDEN_RUN_STARTED_AT = '2027-01-03T17:00:00.000Z';
 export const GOLDEN_EVENT_INTERVAL_MS = 1_000;
@@ -74,6 +86,10 @@ export function normaliseGoldenEvents(events: readonly AgentEvent[]): GoldenRunF
       runId: GOLDEN_RUN_ID,
       at,
       ...(event.event === 'step.completed' ? { durationMs: 0 } : {}),
+      ...(event.event === 'approval.requested'
+        ? { approvalId: GOLDEN_APPROVAL_ID, payloadHash: GOLDEN_PAYLOAD_HASH }
+        : {}),
+      ...(event.event === 'approval.decided' ? { approvalId: GOLDEN_APPROVAL_ID } : {}),
     };
     return { event: normalised.event, data: normalised };
   });

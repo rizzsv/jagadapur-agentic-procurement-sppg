@@ -63,6 +63,9 @@ describe('buildFunctionDeclaration', () => {
       'collect_quotes',
       'allocate_suppliers',
       'check_compliance',
+      // The gate's own tool, last because it is where the sourcing phase ends:
+      // the agent asks for G1 and the run stops there (T-38, AI_AGENT.md §3).
+      'request_approval',
     ]);
   });
 
