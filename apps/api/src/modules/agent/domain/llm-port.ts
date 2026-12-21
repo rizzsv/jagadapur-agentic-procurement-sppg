@@ -70,15 +70,47 @@ export type LlmErrorCode =
   /** No key, or a mode that has no model behind it. */
   | 'NOT_CONFIGURED';
 
+/** Longest provider message kept. Enough to read, short enough for a log line. */
+export const LLM_ERROR_DETAIL_LIMIT = 500;
+
+/** What is known about a failure besides our own sentence for it. */
+export interface LlmErrorContext {
+  /** The model that failed, when one was named. */
+  model?: string | null;
+  /**
+   * What the provider actually said, truncated.
+   *
+   * The first live run failed with `INVALID_REQUEST` and nothing else: the
+   * adapter mapped the status onto a code and threw the API's own sentence
+   * away, so the reason for the `400` was never visible anywhere. The code
+   * stays the thing that is matched on — matching on text is how a library's
+   * next patch turns a retryable failure into a fatal one — and this is what a
+   * person reads.
+   *
+   * It never carries the key or the prompt: it is the provider's message and
+   * nothing of ours (SECURITY.md §3.7).
+   */
+  detail?: string | null;
+}
+
 export class LlmError extends Error {
+  public readonly model: string | null;
+  public readonly detail: string | null;
+
+  /**
+   * Three parameters, with the last a bundle: `max-params` is 3 and the model
+   * and the detail belong together anyway — both describe the same failure
+   * from the provider's side rather than ours.
+   */
   public constructor(
     public readonly code: LlmErrorCode,
     message: string,
-    /** The model that failed, when one was named. */
-    public readonly model: string | null = null,
+    context: LlmErrorContext = {},
   ) {
     super(message);
     this.name = 'LlmError';
+    this.model = context.model ?? null;
+    this.detail = context.detail ?? null;
   }
 
   /** Whether another attempt could plausibly succeed. */

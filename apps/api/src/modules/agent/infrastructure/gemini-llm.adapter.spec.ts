@@ -7,7 +7,7 @@ import {
 
 import { ConfigService } from '../../../config/config.service.js';
 import type { Env } from '../../../config/env.schema.js';
-import { LlmError, type LlmTurnRequest } from '../domain/llm-port.js';
+import { LLM_ERROR_DETAIL_LIMIT, LlmError, type LlmTurnRequest } from '../domain/llm-port.js';
 
 import { GeminiLlmAdapter } from './gemini-llm.adapter.js';
 
@@ -230,6 +230,62 @@ describe('GeminiLlmAdapter', () => {
     expect(captured[0]?.config?.automaticFunctionCalling?.disable).toBe(true);
     expect(captured[0]?.config?.temperature).toBe(0.2);
     expect(captured[0]?.config?.systemInstruction).toBe(REQUEST.systemInstruction);
+  });
+
+  it('menyimpan pesan asli Gemini di detail, bukan membuangnya', async () => {
+    // The first live run failed with a bare `INVALID_REQUEST` and the reason
+    // for the 400 existed nowhere: not in the log, not on the step, not in the
+    // event. The code is still what is matched on; this is what is read.
+    const adapter = new FakeGemini(envWith(), () => {
+      throw new ApiError({
+        message:
+          'Please ensure that function response turn comes immediately after a function call turn.',
+        status: 400,
+      });
+    });
+
+    await expect(adapter.generate(REQUEST)).rejects.toMatchObject({
+      code: 'INVALID_REQUEST',
+      detail: expect.stringContaining('function response turn') as unknown as string,
+    });
+  });
+
+  it('memotong pesan panjang di 500 karakter dan tidak membawa kunci API', async () => {
+    const adapter = new FakeGemini(envWith(), () => {
+      throw new ApiError({ message: 'x'.repeat(900), status: 400 });
+    });
+
+    const failure = await adapter.generate(REQUEST).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(LlmError);
+    const detail = failure instanceof LlmError ? (failure.detail ?? '') : '';
+    // 500 characters plus the ellipsis that says it was cut.
+    expect(detail).toHaveLength(LLM_ERROR_DETAIL_LIMIT + 1);
+    expect(detail.endsWith('…')).toBe(true);
+    // A log line is not a place for a key, however the provider worded its
+    // complaint (SECURITY.md §3.7).
+    expect(detail).not.toContain('kunci-palsu-untuk-test');
+    expect(detail).not.toContain('Peran: agen pengadaan.');
+  });
+
+  it('menolak percakapan yang melanggar aturan giliran tanpa menyentuh jaringan', async () => {
+    // The 400 this whole change is about, refused before it costs a request.
+    const adapter = new FakeGemini(envWith(), () => answer('tidak akan dipanggil'));
+
+    const failure = await adapter
+      .generate({
+        ...REQUEST,
+        contents: [
+          { role: 'user', parts: [{ text: 'Susun rencana.' }] },
+          { role: 'model', parts: [{ text: '{"steps":[]}' }] },
+        ],
+      })
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(LlmError);
+    expect(failure).toMatchObject({ code: 'INVALID_REQUEST' });
+    expect(failure instanceof LlmError ? failure.detail : '').toContain('LAST_TURN_NOT_USER');
+    expect(adapter.asked).toEqual([]);
   });
 
   it('melaporkan error LlmError, bukan error SDK', async () => {

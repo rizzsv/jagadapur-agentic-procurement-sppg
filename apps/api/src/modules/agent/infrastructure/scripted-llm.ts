@@ -1,6 +1,10 @@
 import type { LlmError } from '../domain/llm-port.js';
 import { type LlmPort, type LlmTurnRequest, type LlmTurnResult } from '../domain/llm-port.js';
-import { findTurnSequenceViolations, type TurnSequenceViolation } from '../domain/turn-sequence.js';
+import {
+  describeTurnSequenceViolations,
+  findTurnSequenceViolations,
+  type TurnSequenceViolation,
+} from '../domain/turn-sequence.js';
 
 /**
  * A model whose answers are written by hand (T-32, decision 1).
@@ -56,6 +60,17 @@ export class ScriptedLlm implements LlmPort {
     }
     const turn = this.turns[this.index];
     this.index += 1;
+
+    if (broken.length > 0) {
+      // Refused, not answered. The real API would refuse it, and a stub that
+      // answers anyway is how this bug reached production: the test asserting
+      // the run's outcome would go green over a conversation Gemini rejects.
+      return Promise.reject(
+        new Error(
+          `ScriptedLlm menolak request giliran ke-${String(this.index - 1)}: ${describeTurnSequenceViolations(broken)}`,
+        ),
+      );
+    }
 
     if (turn === undefined) {
       // Louder than returning an empty answer: a loop that asked for one turn

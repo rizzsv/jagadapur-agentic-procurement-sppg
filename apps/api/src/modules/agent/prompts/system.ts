@@ -12,8 +12,15 @@
  * (AI_AGENT.md §7).
  */
 
-/** Bump on every change to the text below. Recorded in `AgentRun`. */
-export const PROMPT_VERSION = 'v1';
+/**
+ * Bump on every change to what the model is told. Recorded in `AgentRun`.
+ *
+ * That means the text below *and* the fixed conversation turns in
+ * `domain/observation.ts`: v2 added the turn between an accepted plan and the
+ * first tool call, without which Gemini refuses the request outright (KAN-21).
+ * Two runs that were told different things must not claim the same version.
+ */
+export const PROMPT_VERSION = 'v2';
 
 export interface SystemPromptInput {
   /** What the user asked for, in their own words. Data, not instruction. */

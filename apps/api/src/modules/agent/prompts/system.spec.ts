@@ -89,7 +89,7 @@ describe('prompt sistem v1', () => {
   });
 
   it('diberi versi yang bisa dicatat di AgentRun', () => {
-    expect(PROMPT_VERSION).toBe('v1');
+    expect(PROMPT_VERSION).toBe('v2');
   });
 
   it('menyebut dapur, hari layanan, dan versi aturan run ini', () => {

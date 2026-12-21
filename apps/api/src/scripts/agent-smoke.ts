@@ -1,0 +1,193 @@
+/**
+ * One live agent run against a local database (T-32, fixed in KAN-21).
+ *
+ * Deliberately not in CI and not a test. A run here calls Gemini for real,
+ * which costs money, needs a key, and fails for reasons that have nothing to do
+ * with this code — a quota, a network, a model that answered in prose. CI
+ * proves the loop against `ScriptedLlm` instead (TESTING.md §5); this script is
+ * what a person runs by hand to see whether a real model can actually follow
+ * the prompt.
+ *
+ * It skips with a clear message rather than failing when the key is absent, so
+ * that running it on a machine without one tells you why instead of printing a
+ * stack trace.
+ *
+ * **It lives under `src/` and runs compiled.** It used to be
+ * `tsx scripts/agent-smoke.ts`, and it had never once run: `tsx` does not emit
+ * `emitDecoratorMetadata`, so Nest could not resolve a single constructor and
+ * the process died on `AuditService` before reaching a model. `nest build`
+ * already emits the metadata and already copies the generated Prisma client, so
+ * the simplest fix was to let it compile this file too (TESTING.md §5).
+ *
+ *   pnpm --filter @dapurjaga/api agent:smoke
+ */
+
+import { NestFactory } from '@nestjs/core';
+import { Logger } from '@nestjs/common';
+import { isTerminalAgentEvent, type AgentRunDetail } from '@dapurjaga/shared';
+
+import { AppModule } from '../app.module.js';
+import { parseEnv } from '../config/env.schema.js';
+import { AgentRunService } from '../modules/agent/application/agent-run.service.js';
+import { AuthRepository } from '../modules/auth/auth.repository.js';
+
+/** How long to follow the run before giving up on it. */
+const WATCH_TIMEOUT_MS = 6 * 60 * 1_000;
+
+/**
+ * How the watch ended, which is not the same as how the run ended.
+ *
+ * A run that stops at a gate is a *success*: G1 is where this checkpoint's
+ * agent is supposed to end up, and a script that called that a failure would
+ * report the finished feature as broken (T-38, KAN-21 decision 7).
+ */
+type WatchResult = 'COMPLETED' | 'WAITING_APPROVAL' | 'ENDED' | 'TIMEOUT';
+
+async function main(): Promise<number> {
+  const logger = new Logger('agent:smoke');
+
+  if (process.env.GEMINI_API_KEY === undefined || process.env.GEMINI_API_KEY === '') {
+    logger.warn(
+      'GEMINI_API_KEY belum diisi, jadi smoke test live dilewati. Isi .env dengan kunci Anda sendiri lalu jalankan lagi.',
+    );
+    return 0;
+  }
+  if (process.env.DATABASE_URL === undefined || process.env.DATABASE_URL === '') {
+    logger.warn('DATABASE_URL belum diisi. Arahkan ke Postgres lokal yang sudah di-seed (T-23).');
+    return 0;
+  }
+
+  const env = parseEnv(process.env);
+  const app = await NestFactory.createApplicationContext(AppModule.forRoot(env), {
+    bufferLogs: false,
+  });
+
+  try {
+    const runs = app.get(AgentRunService);
+    const goal = process.argv[2] ?? 'Siapkan belanja untuk 4 Januari 2027.';
+
+    // The smoke script bypasses HTTP, so it has no token and has to name the
+    // requester itself. It reads the seeded Pengawas Keuangan rather than
+    // inventing an id: a run attributed to a user who does not exist would
+    // write an audit event that cannot be traced back to anybody.
+    const requester = await app.get(AuthRepository).findActiveUserByRole('PENGAWAS_KEUANGAN');
+    if (requester === null) {
+      logger.error('Tidak ada pengguna PENGAWAS_KEUANGAN aktif. Jalankan seed dulu.');
+      return 1;
+    }
+
+    const startedAt = Date.now();
+    const started = await runs.start(
+      { goal },
+      { userId: requester.id, sppgId: requester.sppgId, role: requester.role },
+    );
+    logger.log(`Run ${started.runId} dimulai dengan tujuan: ${goal}`);
+
+    const watched = await watch(runs, started.runId, logger);
+    const elapsedMs = Date.now() - startedAt;
+    const detail = await runs.findOne(started.runId);
+
+    report(detail, elapsedMs, logger);
+
+    // A non-zero exit on a run that did not get where it should, so this is
+    // usable as a check before a demo and not only as something to read.
+    const reached = watched === 'COMPLETED' || watched === 'WAITING_APPROVAL';
+    if (!reached) {
+      logger.error(`Run berakhir sebagai ${watched} dengan status ${detail.status}.`);
+    }
+    return reached && (detail.status === 'COMPLETED' || detail.status === 'WAITING_APPROVAL')
+      ? 0
+      : 1;
+  } finally {
+    await app.close();
+  }
+}
+
+/**
+ * What the run did, step by step.
+ *
+ * Per step: the tool, how long it took, and the reason it failed when it did.
+ * The run's own `errorMessage` now carries the provider's sentence, which is
+ * the one line that was missing when the first live run died on a bare
+ * `INVALID_REQUEST` (KAN-21 decision 4).
+ */
+function report(detail: AgentRunDetail, elapsedMs: number, logger: Logger): void {
+  logger.log(
+    `Run selesai: status ${detail.status}, ${String(detail.toolCallCount)} panggilan tool, ${String(detail.steps.length)} langkah tercatat, model ${detail.model}, prompt ${detail.promptVersion}.`,
+  );
+  logger.log(`Total dari mulai sampai berhenti: ${seconds(elapsedMs)}.`);
+
+  for (const step of detail.steps) {
+    const tool = step.toolName ?? '—';
+    const took = step.durationMs === null ? 'durasi tidak tercatat' : seconds(step.durationMs);
+    const failure = step.ok ? '' : ` [${step.errorCode ?? 'GAGAL'}]`;
+    logger.log(`  #${String(step.sequence)} ${step.type} ${tool} (${took})${failure}`);
+    logger.log(`      ${step.summary}`);
+  }
+
+  if (detail.errorMessage !== null) {
+    logger.error(`Alasan gagal: ${detail.errorCode ?? 'RUN_FAILED'} — ${detail.errorMessage}`);
+  }
+  if (detail.stoppedReason !== null) {
+    logger.warn(`Alasan berhenti: ${detail.stoppedReason}`);
+  }
+}
+
+function seconds(ms: number): string {
+  return `${(ms / 1_000).toFixed(1)} detik`;
+}
+
+/** Follows the stream until the run ends, pauses at a gate, or the watch times out. */
+async function watch(runs: AgentRunService, runId: string, logger: Logger): Promise<WatchResult> {
+  return new Promise<WatchResult>((resolve) => {
+    const timer = setTimeout(() => {
+      logger.error('Run belum selesai setelah enam menit; berhenti menunggu.');
+      subscription.unsubscribe();
+      resolve('TIMEOUT');
+    }, WATCH_TIMEOUT_MS);
+
+    const finish = (result: WatchResult): void => {
+      clearTimeout(timer);
+      subscription.unsubscribe();
+      resolve(result);
+    };
+
+    const subscription = runs.stream(runId).subscribe({
+      next: (event) => {
+        logger.log(`event ${event.event}`);
+        // Not a terminal event, on purpose: a gate is an open question, and the
+        // stream stays open so the panel can carry the run on after a decision
+        // (T-38). For this script it is the finish line.
+        if (event.event === 'approval.requested') {
+          logger.log(`Gerbang ${event.gate} terbuka: ${event.summary}`);
+          finish('WAITING_APPROVAL');
+          return;
+        }
+        if (isTerminalAgentEvent(event)) {
+          finish(event.event === 'run.completed' ? 'COMPLETED' : 'ENDED');
+        }
+      },
+      error: () => {
+        clearTimeout(timer);
+        resolve('ENDED');
+      },
+      complete: () => {
+        clearTimeout(timer);
+        resolve('ENDED');
+      },
+    });
+  });
+}
+
+/**
+ * The last line of defence, so a database that is not there reads as a
+ * sentence rather than as a Prisma stack trace. Everything inside the run is
+ * already reported by `report`; this is for the things that happen before one
+ * exists — no seed, no Postgres, a bad connection string.
+ */
+process.exitCode = await main().catch((error: unknown) => {
+  new Logger('agent:smoke').error(
+    `Smoke test berhenti sebelum run berjalan: ${error instanceof Error ? error.message : String(error)}`,
+  );
+  return 1;
+});
