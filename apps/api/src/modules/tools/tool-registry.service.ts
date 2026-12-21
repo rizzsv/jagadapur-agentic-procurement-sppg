@@ -1,4 +1,4 @@
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import {
   buildFunctionDeclaration,
   TOOL_SCHEMAS,
@@ -7,7 +7,13 @@ import {
 } from '@dapurjaga/shared';
 
 import type { ToolContext } from './domain/context.js';
-import { runFromRegistry, type ToolOutcome, type ToolRegistryEntry } from './tool-registry.js';
+import {
+  APPROVAL_GATE,
+  runFromRegistry,
+  type ApprovalGatePort,
+  type ToolOutcome,
+  type ToolRegistryEntry,
+} from './tool-registry.js';
 
 /** Anything that contributes tools: one service per group of handlers. */
 export interface ToolRegistrySource {
@@ -37,6 +43,11 @@ function declaredIndex(name: string): number {
 export class ToolRegistryService {
   public constructor(
     @Inject(TOOL_REGISTRY_SOURCES) private readonly sources: readonly ToolRegistrySource[],
+    // `@Optional()` so a unit test can build a registry of read tools without
+    // standing up the approval module. Absent, `runFromRegistry` refuses every
+    // `external` tool rather than running it: a missing gate means "no approval
+    // can be verified", not "none is needed" (T-38, ARCHITECTURE.md §1.2).
+    @Optional() @Inject(APPROVAL_GATE) private readonly gate: ApprovalGatePort | null = null,
   ) {}
 
   /**
@@ -73,6 +84,6 @@ export class ToolRegistryService {
 
   /** Runs a tool by name. Model mistakes come back as results, not throws. */
   public async runTool(name: string, rawArgs: unknown, ctx: ToolContext): Promise<ToolOutcome> {
-    return runFromRegistry(this.getRegistry(), name, { rawArgs, ctx });
+    return runFromRegistry(this.getRegistry(), name, { rawArgs, ctx, gate: this.gate });
   }
 }

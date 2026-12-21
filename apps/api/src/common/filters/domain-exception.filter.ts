@@ -79,6 +79,15 @@ export class DomainExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof HttpException) {
       const payload = exception.getResponse();
+      const explicit = readExplicitError(payload);
+      if (explicit !== null) {
+        // A layer that named its own code wins over the status table. The gate
+        // depends on this: a judge testing G1 has to read
+        // `APPROVAL_HASH_MISMATCH`, and `codeForStatus(422)` would have turned
+        // every one of T-38's refusals into a flat `RULE_VIOLATION`
+        // (BACKEND.md §3).
+        return explicit;
+      }
       if (typeof payload === 'string') {
         return { code: this.codeForStatus(status), message: payload };
       }
@@ -97,4 +106,30 @@ export class DomainExceptionFilter implements ExceptionFilter {
   private codeForStatus(status: number): string {
     return CODE_BY_STATUS[status] ?? 'REQUEST_FAILED';
   }
+}
+
+/**
+ * The `{ error: { code, message } }` an exception was built with, if it was.
+ *
+ * Several layers already throw that shape — the agent's 404s, and every refusal
+ * of the approval gate — and until T-38 the filter quietly replaced the code
+ * with one derived from the status. Reading it here is what makes the error
+ * vocabulary in BACKEND.md §3 the vocabulary a client actually receives.
+ */
+function readExplicitError(payload: unknown): { code: string; message: string } | null {
+  if (typeof payload !== 'object' || payload === null || !('error' in payload)) {
+    return null;
+  }
+  const { error } = payload;
+  if (typeof error !== 'object' || error === null) {
+    return null;
+  }
+  const envelope = error as { code?: unknown; message?: unknown };
+  if (typeof envelope.code !== 'string' || envelope.code === '') {
+    return null;
+  }
+  return {
+    code: envelope.code,
+    message: typeof envelope.message === 'string' ? envelope.message : 'Permintaan ditolak',
+  };
 }
