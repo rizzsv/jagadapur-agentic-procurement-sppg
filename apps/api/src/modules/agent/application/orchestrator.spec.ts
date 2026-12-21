@@ -188,7 +188,12 @@ describe('orkestrator: tool', () => {
     // object must arrive back byte for byte.
     const secondRequest = historyOf(harness, 1);
     expect(secondRequest).toContain(resultOf(planTurn).content);
-    expect(secondRequest.at(-1)).toStrictEqual(resultOf(planTurn).content);
+    // Second from the end, not last: the plan turn is followed by the user
+    // turn that accepts it. This assertion used to demand that the request end
+    // with the model's own turn, which is the shape Gemini answers with a 400
+    // — the test was holding the bug in place (KAN-21).
+    expect(secondRequest.at(-2)).toStrictEqual(resultOf(planTurn).content);
+    expect(secondRequest.at(-1)?.role).toBe('user');
 
     const thirdRequest = historyOf(harness, 2);
     expect(thirdRequest.some((content) => content === resultOf(toolTurn).content)).toBe(true);
@@ -252,7 +257,10 @@ describe('orkestrator: kegagalan model', () => {
   it('gagal dengan alasan saat model terus menolak', async () => {
     const harness = buildHarness({
       turns: [
-        { kind: 'error', error: new LlmError('RATE_LIMITED', 'Model membatasi laju.', 'cadangan') },
+        {
+          kind: 'error',
+          error: new LlmError('RATE_LIMITED', 'Model membatasi laju.', { model: 'cadangan' }),
+        },
       ],
     });
 

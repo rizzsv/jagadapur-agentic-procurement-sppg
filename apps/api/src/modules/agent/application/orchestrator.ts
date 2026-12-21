@@ -25,8 +25,11 @@ import {
 } from '../domain/llm-port.js';
 import {
   approvalDecisionObservation,
+  declinedObservation,
   errorObservation,
   notAllowedObservation,
+  planAcceptedTurn,
+  planRequestTurn,
   retryExhaustedObservation,
   successObservation,
   toFunctionResponseContent,
@@ -130,6 +133,15 @@ export class Orchestrator {
       const plan = await this.plan(session, emit);
       await this.runs.setStatus(session.runId, transition('PLANNING', 'RUNNING'), WORKING_PHASE);
       session.startActing(plan);
+      // The turn that made the first live run possible at all.
+      //
+      // `plan()` leaves the history ending with the model's own plan text, and
+      // the next request would have been sent exactly like that: no new user
+      // turn, nothing to answer. Gemini replies `400`, the run fails with
+      // `INVALID_REQUEST` after two minutes of planning, and no test noticed
+      // for weeks because `ScriptedLlm` answered anyway (KAN-21, AI_AGENT.md
+      // §6). The replay in `rebuildConversation` puts the same turn back.
+      session.push(planAcceptedTurn());
       return await this.act(session, emit);
     } catch (error) {
       return this.fail(session, error, emit);
@@ -147,7 +159,7 @@ export class Orchestrator {
    */
   private async plan(session: RunSession, emit: Emit): Promise<AgentPlan> {
     const tools = this.registry.getDeclarations('PLAN');
-    session.push(toUserTextContent('Susun rencana langkah untuk tujuan di atas sekarang.'));
+    session.push(planRequestTurn());
 
     for (let attempt = 0; attempt <= MAX_PLAN_RETRIES; attempt += 1) {
       const turn = await this.turn(session, tools);
@@ -227,6 +239,7 @@ export class Orchestrator {
         allowed,
         emit,
         turnContent: turn.content,
+        deferred: turn.functionCalls.slice(1),
       });
       if (paused !== null) {
         return paused;
@@ -276,6 +289,8 @@ export class Orchestrator {
     emit: Emit;
     /** The model turn that made this call, kept so a resume can replay it. */
     turnContent: LlmContent;
+    /** The other calls in the same turn, which this loop does not run. */
+    deferred: readonly LlmFunctionCall[];
   }): Promise<RunOutcome | null> {
     const { session, call, emit } = request;
     const sequence = session.nextSequence();
@@ -329,6 +344,14 @@ export class Orchestrator {
     });
 
     session.push(toFunctionResponseContent(call.name, observation));
+
+    // Gemini can answer with more than one call in a turn. Only the first is
+    // run, but every one of them is answered: a `functionCall` left without a
+    // `functionResponse` makes the *next* request illegal, and the run would
+    // then die on a 400 that names none of this (KAN-21).
+    for (const other of request.deferred) {
+      session.push(toFunctionResponseContent(other.name, declinedObservation(other.name)));
+    }
 
     return this.pauseIfGateOpened(session, emit, { call, observation });
   }
@@ -514,9 +537,23 @@ export class Orchestrator {
 
   private async fail(session: RunSession, error: unknown, emit: Emit): Promise<RunOutcome> {
     const code = error instanceof LlmError ? error.code : 'RUN_FAILED';
-    const message =
+    const ourMessage =
       error instanceof Error ? error.message : 'Run gagal karena kesalahan tak terduga.';
+    // What the provider said, appended to what we said. The first live run
+    // failed with a bare `INVALID_REQUEST`, and the reason for the 400 existed
+    // nowhere: not in the log, not on the step, not in the event. A failure
+    // nobody can read is a failure nobody can fix.
+    const detail = error instanceof LlmError ? error.detail : null;
+    const message = detail === null ? ourMessage : `${ourMessage} Pesan model: ${detail}`;
     this.logger.error(`Run ${session.runId} gagal: ${code} — ${message}`);
+    // Where the provider's sentence goes, and where it does not.
+    //
+    // On the row and in the log, because that is the record somebody opens
+    // when they want to know why a run died. Not in `run.failed`: a Gemini 400
+    // can quote the field of the request it objected to, and the event feed is
+    // pushed to every open panel the moment it happens, where nobody asked for
+    // it. The run detail endpoint carries the diagnosis for whoever goes
+    // looking (FRONTEND.md §5, SECURITY.md §3.7).
 
     await this.runs.finishRun({
       sppgId: session.ctx.sppgId,
@@ -534,7 +571,7 @@ export class Orchestrator {
       runId: session.runId,
       at: this.now(),
       errorCode: code,
-      errorMessage: message,
+      errorMessage: ourMessage,
       toolCallCount: session.toolCallCount,
     });
     return { status: 'FAILED', summary: message, toolCallCount: session.toolCallCount };

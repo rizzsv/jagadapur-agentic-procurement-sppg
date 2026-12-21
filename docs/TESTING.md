@@ -66,11 +66,14 @@ Masih milik tiket lain: G2 (R4 tidak bisa dikecualikan, T-42), G4 dengan satu pe
 |---|---|---|
 | Mesin status dan dua batas run | `modules/agent/domain/*.spec.ts` | Jam dan waktu berjalan disuntik, bukan `Date.now()`: test "lima menit" selesai dalam mikrodetik |
 | Loop plan → act → observe | `modules/agent/application/orchestrator.spec.ts` | `ScriptedLlm` — jawaban model ditulis tangan, tanpa jaringan dan tanpa kunci. Yang diuji: rencana keluar sebelum tool pertama, rencana tidak sah diulang lalu `FAILED`, argumen salah kembali sebagai observation lalu benar, tool di luar fase tidak dideklarasikan dan ditolak kalau tetap dipanggil, `content` model dikirim balik persis (`toStrictEqual`), dan kedua batas berakhir `STOPPED` |
-| Tangga coba-ulang 429/5xx | `modules/agent/infrastructure/gemini-llm.adapter.spec.ts` | Panggilan SDK-nya satu metode `send()` yang di-override subclass test: dua 429 lalu sukses, 429 terus → model cadangan → gagal dengan alasan yang menyebut model mana |
+| Aturan urutan giliran Gemini | `modules/agent/domain/turn-sequence.spec.ts` | Satu test per aturan, lolos dan gagal: giliran pertama `user`, giliran terakhir `user` yang berisi teks atau `functionResponse`, setiap `functionCall` dijawab `functionResponse` bernama sama, tidak ada `parts` kosong. Termasuk regresi KAN-21: request yang berakhir dengan giliran `model` harus ditolak, dan `thoughtSignature` tidak boleh dianggap part kosong |
+| Penjaga permanen di dua sisi | `infrastructure/scripted-llm.ts`, `infrastructure/gemini-llm.adapter.ts` | Validator yang sama dipasang di kedua tempat. `ScriptedLlm` menolak request ilegal, jadi test yang menyusun percakapan salah gagal di tempat bugnya — sebelumnya ia menjawab apa saja, dan itulah sebabnya bug `400` lolos sampai run live. Adapter memeriksa sebelum menyentuh jaringan dan melempar `INVALID_REQUEST` dengan aturan mana yang dilanggar, tanpa menghabiskan satu request pun |
+| Percakapan hasil replay | `modules/agent/domain/resume.spec.ts` | Run yang dilanjutkan setelah approval disusun ulang dari `AgentStep`. Diuji: hasilnya lolos validator urutan giliran, giliran jembatan sesudah rencana ikut disisipkan persis seperti run aslinya, dan `thoughtSignature` utuh setelah bolak-balik lewat JSON — satu-satunya cara memeriksa AI_AGENT.md §6 tanpa menunggu approval sungguhan berjam-jam |
+| Tangga coba-ulang 429/5xx dan pesan error | `modules/agent/infrastructure/gemini-llm.adapter.spec.ts` | Panggilan SDK-nya satu metode `send()` yang di-override subclass test: dua 429 lalu sukses, 429 terus → model cadangan → gagal dengan alasan yang menyebut model mana. Ditambah KAN-21: pesan asli Gemini tersimpan di `LlmError.detail`, dipotong di 500 karakter dengan `…`, dan tidak pernah memuat kunci API maupun isi prompt |
 | Urutan event SSE | `modules/agent/infrastructure/agent-event.bus.spec.ts` | Termasuk pelanggan yang telat — rencana sudah lewat sebelum panel membuka stream, dan tetap harus terlihat lebih dulu |
 | Contoh rencana dan prompt | `modules/agent/prompts/system.spec.ts` | Lima pasangan goal → rencana di `__fixtures__/goal-plans.json` harus lolos skema, enam rencana rusak harus ditolak; prompt diperiksa tidak memuat angka berjumlah tiga digit, persen, atau kata rupiah |
 | Golden run di Postgres | `src/test/agent-run.int-spec.ts` | Model bernaskah meniru urutan tool di prompt untuk satu tanggal layanan; mencetak dua angka demo ke log CI di antara penanda `AGENT_GOLDEN_RUN_METRICS…_END` |
-| Satu run live | `pnpm --filter @dapurjaga/api agent:smoke` | **Tidak di CI.** Memanggil Gemini sungguhan terhadap Postgres lokal yang sudah di-seed; tanpa `GEMINI_API_KEY` atau `DATABASE_URL` ia melewati dirinya sendiri dengan pesan yang menjelaskan sebabnya |
+| Satu run live | `pnpm --filter @dapurjaga/api agent:smoke` | **Tidak di CI.** Memanggil Gemini sungguhan terhadap Postgres lokal yang sudah di-seed; tanpa `GEMINI_API_KEY` atau `DATABASE_URL` ia melewati dirinya sendiri dengan pesan yang menjelaskan sebabnya. Rinciannya di §5.1 |
 
 **Jejak audit (T-34, sudah berjalan):**
 
@@ -272,6 +275,30 @@ Nama berkas muncul sebagai nama test, jadi kasus yang gagal langsung menunjuk be
 - Tidak ada test yang memanggil Gemini asli di CI. Model di balik `LlmPort`, test memakai `ScriptedLlm`; run live hanya lewat `agent:smoke` yang dijalankan manual.
 - Bug yang ditemukan → tulis test yang gagal dulu, baru perbaiki.
 - Test integrasi boleh mematikan trigger append-only **di dalam satu test**, dan wajib menyalakannya lagi di test yang sama. Itu satu-satunya cara menguji bahwa merusak jejak tetap ketahuan; di luar itu `TRUNCATE` dari `resetDatabase` adalah satu-satunya cara tabel audit dikosongkan (DATA.md §1a).
+
+## 5.1 Smoke test live: `agent:smoke`
+
+Satu run agen sungguhan terhadap Gemini dan Postgres lokal. Dijalankan tangan, tidak pernah di CI.
+
+```bash
+# Postgres lokal sudah di-migrate dan di-seed (T-23), .env berisi GEMINI_API_KEY dan DATABASE_URL
+pnpm --filter @dapurjaga/api agent:smoke
+
+# Tujuan lain:
+pnpm --filter @dapurjaga/api agent:smoke "Siapkan belanja untuk 5 Januari 2027."
+```
+
+**Ia dikompilasi, bukan dijalankan lewat `tsx`.** Skripnya `nest build && node dist/scripts/agent-smoke.js`, dan filenya ada di `src/scripts/` supaya ikut terbangun. Sebabnya satu: `tsx` (esbuild) tidak memancarkan `emitDecoratorMetadata`, jadi Nest tidak bisa menyelesaikan satu konstruktor pun dan prosesnya mati di `AuditService` sebelum sampai ke model. Versi `tsx`-nya belum pernah sekali pun berhasil jalan sejak T-32. `nest build` sudah memancarkan metadata itu dan sudah menyalin client Prisma dari `src/generated` ke `dist/generated`, jadi tidak ada dependensi baru yang perlu ditambahkan.
+
+**Arti berhasil** (keluar dengan kode 0):
+
+| Akhir run | Kode keluar | Kenapa |
+|---|---|---|
+| `WAITING_APPROVAL` dengan event `approval.requested` | 0 | Gerbang G1 adalah garis akhir checkpoint ini. Agen berhenti di sana karena memang harus (T-38) |
+| `COMPLETED` | 0 | Model berhenti memanggil tool dan menulis ringkasan |
+| `FAILED`, `STOPPED`, atau lewat enam menit | 1 | Ada yang salah, dan sebabnya dicetak |
+
+Per langkah ia mencetak tool, durasi, dan kode error kalau ada; di akhir, total waktu dari mulai sampai berhenti, lalu `errorCode` dan `errorMessage` run — yang sejak KAN-21 memuat kalimat asli dari Gemini, bukan hanya kode `INVALID_REQUEST`.
 
 ## 5. QA demo (T-60)
 

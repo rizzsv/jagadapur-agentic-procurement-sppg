@@ -32,7 +32,7 @@ const PLAN_EVENT: AgentEvent = {
   event: 'plan.created',
   runId: 'cmxvjtgo70021952v2f7m2bl6',
   at: '2026-05-05T05:05:05.000Z',
-  promptVersion: 'v1',
+  promptVersion: 'v2',
   plan: { steps: [{ id: 's1', tujuan: 'Baca menu', tool: 'get_menu_plan' }] },
 };
 
@@ -129,7 +129,7 @@ describe('normaliseGoldenEvents', () => {
 
     expect(frame?.data).toMatchObject({
       event: 'plan.created',
-      promptVersion: 'v1',
+      promptVersion: 'v2',
       plan: { steps: [{ id: 's1', tujuan: 'Baca menu', tool: 'get_menu_plan' }] },
     });
   });

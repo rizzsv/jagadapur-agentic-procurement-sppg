@@ -86,6 +86,53 @@ export function toUserTextContent(text: string): LlmContent {
  * re-plan at most twice (US-2) — is T-40's, and an observation that told it to
  * re-plan would be this module deciding that on T-40's behalf.
  */
+/**
+ * The turn that asks for the plan.
+ *
+ * Here rather than in the orchestrator because the replay needs the identical
+ * sentence: a resumed conversation that opens with different words than the
+ * live one is a different conversation, and the model is being shown a history
+ * it did not take part in (resume.ts).
+ */
+export function planRequestTurn(): LlmContent {
+  return toUserTextContent('Susun rencana langkah untuk tujuan di atas sekarang.');
+}
+
+/**
+ * The turn between an accepted plan and the first tool call.
+ *
+ * Without it the next request ends with the model's own plan text, and Gemini
+ * answers `400`: a conversation that does not end with a user turn has nothing
+ * in it to answer. This is the whole of the bug that made the first live run
+ * fail after the plan succeeded (KAN-21).
+ *
+ * It is also the instruction that the acting phase has begun, which is worth a
+ * sentence of its own: the plan turn had only the planning tools declared, and
+ * this is the first turn that can call a real one.
+ */
+export function planAcceptedTurn(): LlmContent {
+  return toUserTextContent(
+    'Rencana diterima. Jalankan langkah pertama sekarang dengan memanggil tool yang sesuai.',
+  );
+}
+
+/**
+ * The answer given to a call the orchestrator did not run.
+ *
+ * Gemini may answer with several calls in one turn. The loop runs the first and
+ * only the first — the phase check, the argument validation and the audit event
+ * are written per call, and running a batch would mean deciding what happens
+ * when the third of five is refused. But every call it leaves alone still needs
+ * an answer, or the next request has a `functionCall` with no
+ * `functionResponse` and the API refuses the lot.
+ */
+export function declinedObservation(toolName: ToolName): ToolObservation {
+  return errorObservation(
+    'CALL_DEFERRED',
+    `Tool ${toolName} belum dijalankan: panggil satu tool per giliran, lalu tunggu hasilnya.`,
+  );
+}
+
 export function approvalDecisionObservation(decision: {
   gate: string;
   approvalId: string;

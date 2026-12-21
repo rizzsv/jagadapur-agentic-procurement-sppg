@@ -12,6 +12,7 @@ import { ToolNameSchema, type ToolFunctionDeclaration } from '@dapurjaga/shared'
 
 import { ConfigService } from '../../../config/config.service.js';
 import {
+  LLM_ERROR_DETAIL_LIMIT,
   LlmError,
   type LlmContent,
   type LlmFunctionCall,
@@ -21,6 +22,10 @@ import {
   type LlmUsage,
 } from '../domain/llm-port.js';
 import { MAX_TRANSPORT_RETRIES } from '../domain/limits.js';
+import {
+  describeTurnSequenceViolations,
+  findTurnSequenceViolations,
+} from '../domain/turn-sequence.js';
 
 /**
  * Gemini behind `LlmPort` (T-32, AI_AGENT.md §6).
@@ -110,11 +115,9 @@ export class GeminiLlmAdapter implements LlmPort {
 
     throw (
       lastError ??
-      new LlmError(
-        'SERVER_ERROR',
-        `Model ${model} tidak menjawab setelah beberapa percobaan.`,
+      new LlmError('SERVER_ERROR', `Model ${model} tidak menjawab setelah beberapa percobaan.`, {
         model,
-      )
+      })
     );
   }
 
@@ -131,6 +134,21 @@ export class GeminiLlmAdapter implements LlmPort {
   }
 
   private async callOnce(model: string, request: LlmTurnRequest): Promise<LlmTurnResult> {
+    // Checked here, before the network, because the API's answer to a
+    // malformed conversation is a bare `400` that names neither the turn nor
+    // the rule. The first live run spent two minutes planning and then failed
+    // with `INVALID_REQUEST` and nothing else; this turns that into a sentence
+    // saying which turn was wrong and why, without spending a request on it
+    // (KAN-21).
+    const broken = findTurnSequenceViolations(request.contents);
+    if (broken.length > 0) {
+      throw new LlmError(
+        'INVALID_REQUEST',
+        `Percakapan untuk model ${model} tidak memenuhi aturan giliran Gemini, jadi tidak dikirim.`,
+        { model, detail: describeTurnSequenceViolations(broken) },
+      );
+    }
+
     const response = await this.send({
       model,
       contents: request.contents as unknown as Content[],
@@ -146,7 +164,7 @@ export class GeminiLlmAdapter implements LlmPort {
     const candidate = response.candidates?.[0];
     const content = candidate?.content;
     if (content === undefined) {
-      throw new LlmError('SERVER_ERROR', `Model ${model} menjawab tanpa isi.`, model);
+      throw new LlmError('SERVER_ERROR', `Model ${model} menjawab tanpa isi.`, { model });
     }
 
     return {
@@ -247,6 +265,23 @@ function readUsage(metadata: GenerateContentResponseUsageMetadata | undefined): 
 }
 
 /**
+ * The provider's own sentence, cut to length.
+ *
+ * Only `error.message`: the API's description of what it refused. The request
+ * is not echoed and the key is never in it — an `ApiError` message names the
+ * field that was wrong, not the payload that carried it (SECURITY.md §3.7).
+ */
+function readDetail(error: ApiError): string | null {
+  const message = error.message.trim();
+  if (message === '') {
+    return null;
+  }
+  return message.length <= LLM_ERROR_DETAIL_LIMIT
+    ? message
+    : `${message.slice(0, LLM_ERROR_DETAIL_LIMIT)}…`;
+}
+
+/**
  * Maps whatever the SDK threw onto the port's four codes.
  *
  * Status first, message never: matching on the text of an error is how a
@@ -258,23 +293,26 @@ function toLlmError(error: unknown, model: string): LlmError {
     return error;
   }
   if (error instanceof ApiError) {
+    const detail = readDetail(error);
     if (error.status === 429) {
-      return new LlmError('RATE_LIMITED', `Model ${model} membatasi laju permintaan.`, model);
+      return new LlmError('RATE_LIMITED', `Model ${model} membatasi laju permintaan.`, {
+        model,
+        detail,
+      });
     }
     if (error.status >= 500) {
-      return new LlmError(
-        'SERVER_ERROR',
-        `Model ${model} mengembalikan ${String(error.status)}.`,
+      return new LlmError('SERVER_ERROR', `Model ${model} mengembalikan ${String(error.status)}.`, {
         model,
-      );
+        detail,
+      });
     }
     return new LlmError(
       'INVALID_REQUEST',
       `Permintaan ke model ${model} ditolak (${String(error.status)}).`,
-      model,
+      { model, detail },
     );
   }
   // A transport failure — DNS, a reset socket — has no status and is worth one
   // more try.
-  return new LlmError('SERVER_ERROR', `Panggilan ke model ${model} gagal.`, model);
+  return new LlmError('SERVER_ERROR', `Panggilan ke model ${model} gagal.`, { model });
 }

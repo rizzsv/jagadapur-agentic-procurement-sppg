@@ -308,7 +308,7 @@ describe('golden run agen di atas Postgres', () => {
   it('menjalankan satu run penuh: rencana, RFQ, alokasi, pemeriksaan aturan', async () => {
     const codes = await shortfallCodes();
     const runId = await startRun();
-    const { orchestrator, bus } = buildRun([
+    const { orchestrator, bus, llm } = buildRun([
       textTurn(PLAN),
       callTurn('get_menu_plan', { startDate: SERVICE_DATE, endDate: SERVICE_DATE }),
       callTurn('compute_requirements', { serviceDates: [SERVICE_DATE] }),
@@ -501,6 +501,16 @@ describe('golden run agen di atas Postgres', () => {
         },
       })}AGENT_GOLDEN_RUN_METRICS_END\n`,
     );
+
+    // Every request the run made, measured against Gemini's own rules.
+    //
+    // Printed before it is asserted: the first time this ran it listed the
+    // violations that killed the live run, and a log that only says "expected
+    // 0, got 2" would have sent somebody back to reproduce it by hand.
+    process.stdout.write(
+      `TURN_SEQUENCE${JSON.stringify(llm.violations, null, 2)}TURN_SEQUENCE_END\n`,
+    );
+    expect(llm.violations).toEqual([]);
 
     expect(outcome.status).toBe('WAITING_APPROVAL');
     expect(run.status).toBe('WAITING_APPROVAL');

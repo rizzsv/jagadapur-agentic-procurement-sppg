@@ -18,7 +18,7 @@
 import type { ToolName } from '@dapurjaga/shared';
 
 import type { LlmContent } from './llm-port.js';
-import { toFunctionResponseContent, toUserTextContent } from './observation.js';
+import { planAcceptedTurn, planRequestTurn, toFunctionResponseContent } from './observation.js';
 
 /** One stored turn, as the repository reads it back. */
 export interface StoredStep {
@@ -66,20 +66,29 @@ function asModelContent(value: unknown): LlmContent | null {
 /**
  * The conversation so far, in order.
  *
- * The opening instruction is re-sent because it is not stored: it is this
- * system's own fixed sentence, identical for every run, and storing a copy
- * would be storing a constant. Everything after it comes off the rows.
+ * The two fixed instructions — the one that asks for the plan and the one that
+ * follows an accepted plan — are re-sent rather than read back, because they
+ * are this system's own sentences, identical for every run, and storing a copy
+ * would be storing a constant. Everything else comes off the rows, and both
+ * come from the same functions the live loop uses so the replay cannot drift
+ * away from the conversation it is replaying.
  */
 export function rebuildConversation(steps: readonly StoredStep[]): ResumedConversation {
-  const history: LlmContent[] = [
-    toUserTextContent('Susun rencana langkah untuk tujuan di atas sekarang.'),
-  ];
+  const history: LlmContent[] = [planRequestTurn()];
   let toolCallCount = 0;
 
   for (const step of steps) {
     const modelTurn = asModelContent(step.modelContent);
     if (modelTurn !== null) {
       history.push(modelTurn);
+    }
+
+    // The same bridging turn the live loop puts after an accepted plan. It is
+    // not stored, because it is this system's own fixed sentence; leaving it
+    // out would hand the model a history in which it went straight from
+    // planning to calling a tool, which is not what happened (KAN-21).
+    if (step.type === 'PLAN' && !step.isError) {
+      history.push(planAcceptedTurn());
     }
 
     if (step.type === 'TOOL_CALL' && step.toolName !== null) {
