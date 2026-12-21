@@ -565,7 +565,13 @@ describe('golden run agen di atas Postgres', () => {
     // business, not this test's.
     expect(actions[0]).toBe('AGENT_RUN_STARTED');
     expect(actions[1]).toBe('AGENT_PLAN_CREATED');
-    expect(actions.at(-1)).toBe('APPROVAL_REQUESTED');
+    // The gate is opened *inside* the tool handler, and the orchestrator writes
+    // the step's own `AGENT_TOOL_CALLED` after the tool returns — so the trail
+    // ends with the request and then the call that made it, in that order. No
+    // closing action at all: the run has not finished, it is waiting.
+    expect(actions.at(-1)).toBe('AGENT_TOOL_CALLED');
+    expect(actions.at(-2)).toBe('APPROVAL_REQUESTED');
+    expect(actions).not.toContain('AGENT_RUN_COMPLETED');
     for (const action of ['RFQ_DISPATCHED', 'PO_DRAFTS_CREATED', 'COMPLIANCE_CHECKED'] as const) {
       expect(actions).toContain(action);
     }
