@@ -24,6 +24,8 @@
 | `GEMINI_API_KEY` | api | ya | |
 | `GEMINI_MODEL` | api | tidak | `gemini-3.8-flash` |
 | `GEMINI_FALLBACK_MODEL` | api | tidak | `gemini-3.5-flash-lite` |
+| `GEMINI_THINKING_LEVEL` | api | tidak | `minimal` / `low` / `medium` / `high` / `xhigh`, default `low`. Dikirim sebagai `thinkingConfig.thinkingLevel`. gemini-3 berpikir dinamis kalau tidak diberi tahu, dan giliran rencana pertama di run live memakan 163 detik untuk 1.776 token masuk — PRD meminta menu→G1 di bawah lima menit untuk delapan giliran (KAN-21) |
+| `GEMINI_TIMEOUT_MS` | api | tidak | `45000`. Batas satu panggilan model; yang lewat dibatalkan dan dihitung `SERVER_ERROR`, jadi tangga coba-ulang dan model cadangan mengambil alih. Sisa waktu run selalu menang kalau lebih pendek |
 | `AGENT_MODE` | api | tidak | `live` / `replay` / `manual`; per T-32 baru `live` yang jalan, dua lainnya ditolak dengan pesan yang menyebut T-54 |
 | `AGENT_MAX_TOOL_CALLS` | api | tidak | `40` — batas panggilan tool per run |
 | `AGENT_MAX_RUN_SECONDS` | api | tidak | `300` — batas waktu per run |

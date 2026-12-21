@@ -50,6 +50,14 @@ export interface CreateRunInput {
 }
 
 /** Everything `Orchestrator.resume` needs to rebuild a paused run (T-38). */
+/** What `finishRun` needs to stop a run, and not a field more. */
+export interface StopTargetRow {
+  status: AgentRunStatus;
+  phase: AgentPhase;
+  toolCallCount: number;
+  sppgId: string;
+}
+
 export interface ResumeTargetRow {
   runId: string;
   status: AgentRunStatus;
@@ -83,6 +91,8 @@ export interface RecordStepInput {
   model: string | null;
   promptTokens: number | null;
   responseTokens: number | null;
+  /** Tokens spent thinking, when the model reported them (KAN-21). */
+  thoughtTokens: number | null;
   /**
    * The event this step is, minus the step id it cannot know yet.
    *
@@ -330,6 +340,7 @@ export class AgentRunRepository {
           model: input.model,
           promptTokens: input.promptTokens,
           responseTokens: input.responseTokens,
+          thoughtTokens: input.thoughtTokens,
         },
         select: { id: true },
       });
@@ -363,6 +374,35 @@ export class AgentRunRepository {
    * the mock still answers the same way. A resumed run that silently moved to
    * today would be a different run wearing the same id (NFR-3).
    */
+  /**
+   * Just enough to end a run from outside the loop (KAN-21 decision 5).
+   *
+   * Its own read rather than `findRunWithSteps`, which carries every step and
+   * no `sppgId` — the audit event needs the kitchen and nothing needs the
+   * steps. A caller that only wants to stop a run should not pull its whole
+   * history to do it.
+   */
+  public async findStopTarget(runId: string): Promise<StopTargetRow | null> {
+    const run = await this.prisma.agentRun.findUnique({
+      where: { id: runId },
+      select: {
+        status: true,
+        phase: true,
+        toolCallCount: true,
+        period: { select: { sppgId: true } },
+      },
+    });
+    if (run === null) {
+      return null;
+    }
+    return {
+      status: run.status,
+      phase: run.phase,
+      toolCallCount: run.toolCallCount,
+      sppgId: run.period.sppgId,
+    };
+  }
+
   public async findResumeTarget(runId: string): Promise<ResumeTargetRow | null> {
     const run = await this.prisma.agentRun.findUnique({
       where: { id: runId },
@@ -451,6 +491,7 @@ export class AgentRunRepository {
         model: true,
         promptTokens: true,
         responseTokens: true,
+        thoughtTokens: true,
         startedAt: true,
         durationMs: true,
         createdAt: true,
@@ -542,6 +583,7 @@ export interface AgentStepRow {
   model: string | null;
   promptTokens: number | null;
   responseTokens: number | null;
+  thoughtTokens: number | null;
   startedAt: Date | null;
   durationMs: number | null;
   createdAt: Date;

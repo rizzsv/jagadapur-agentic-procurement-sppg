@@ -27,6 +27,8 @@ terima goal
 
 **Batas** [Asumsi, diuji]: ≤40 tool call/tugas, ≤5 menit/tugas, retry jaringan ≤2 dengan backoff, re-plan setelah penolakan ≤2.
 
+Batas waktu itu berlaku **di dalam** giliran, bukan hanya di antaranya (KAN-21). Dulu hanya dicek sebelum giliran berikutnya, jadi satu panggilan yang menggantung tiga menit melewatinya tanpa ada yang bisa menghentikan — run live kedua berhenti di dua tool call karena itu. Sekarang sisa waktu run ikut turun ke adapter sebagai `budgetMs`, setiap panggilan dibatasi `min(GEMINI_TIMEOUT_MS, sisa waktu run)`, dan panggilan yang lewat batas dibatalkan. Run yang kehabisan waktu di tengah giliran berakhir `STOPPED` dengan alasan batas waktu, bukan `FAILED`: modelnya tidak bersalah atas jam yang habis.
+
 ### Orkestrator (T-32, T-33)
 
 Loop di atas hidup di `apps/api/src/modules/agent/`:
@@ -208,8 +210,10 @@ Prompt disimpan di `apps/api/src/modules/agent/prompts/*.ts`, diberi versi (`PRO
 - **Thought signature:** simpan objek `content` respons model **utuh** di AgentStep dan kirim balik apa adanya. Menyusun ulang dari teks → error 400, terutama saat resume setelah approval.
 - Suhu ±0,2 **[Asumsi]**; seed tetap bila didukung.
 - Tangani `429`/`5xx`: backoff eksponensial, lalu model cadangan via env, lalu mode manual.
+- **Batasi berpikirnya.** gemini-3 berpikir dinamis kalau tidak diberi tahu, dan "dinamis" ternyata berarti 163 detik untuk satu giliran rencana dengan 1.776 token masuk dan 318 token keluar. `thinkingConfig.thinkingLevel` dikirim dari `GEMINI_THINKING_LEVEL` (default `low`). Dipilih `thinkingLevel`, bukan `thinkingBudget`: rentang budget token bergantung model, dan adapter ini mengirim config yang sama ke model utama maupun cadangan.
+- **Setiap panggilan punya tenggat.** `GEMINI_TIMEOUT_MS` (default 45 detik) membatasi satu panggilan; sisa waktu run membatasi seluruh tangga coba-ulang. Panggilan yang lewat dibatalkan lewat `AbortSignal` dan dihitung `SERVER_ERROR`, jadi tangga yang sudah ada langsung mencoba model cadangan — yang di run live menjawab dalam 1 detik apa yang tidak dijawab model utama dalam 3 menit. Pembatalan ini sisi klien: Google tetap menagih panggilan yang ditinggalkan.
 
-Ketiganya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteruskan apa adanya ke `AgentStep` dan ke giliran berikutnya, suhu dipatok 0,2, dan tangga coba-ulangnya dua percobaan per model (backoff 500 ms lalu 1 s) sebelum pindah ke `GEMINI_FALLBACK_MODEL` dan baru kemudian menggagalkan run dengan alasan yang menyebut model mana yang menyerah. Panggilan ke SDK sengaja satu metode `send()` tersendiri supaya test bisa membuatnya gagal tanpa jaringan dan tanpa kunci.
+Semuanya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteruskan apa adanya ke `AgentStep` dan ke giliran berikutnya, suhu dipatok 0,2, dan tangga coba-ulangnya dua percobaan per model (backoff 500 ms lalu 1 s) sebelum pindah ke `GEMINI_FALLBACK_MODEL` dan baru kemudian menggagalkan run dengan alasan yang menyebut model mana yang menyerah. Panggilan ke SDK sengaja satu metode `send()` tersendiri supaya test bisa membuatnya gagal tanpa jaringan dan tanpa kunci.
 
 ## 7. Guardrail
 
@@ -230,7 +234,7 @@ Ketiganya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diter
 ## 9. Evaluasi agen (T-30, T-45, T-61)
 
 - **Golden run:** skenario seed (cabai di atas HAP, Minyakita, ayam kurang 8 kg, rekening berubah) → harus berakhir di gerbang yang benar.
-- Metrik per run: jumlah tool call, durasi, token, gerbang dicapai, pelanggaran tertangkap.
+- Metrik per run: jumlah tool call, durasi, token, gerbang dicapai, pelanggaran tertangkap. Token berpikir ikut dicatat per langkah di `AgentStep.thoughtTokens` — itu angka yang menjelaskan giliran lambat, karena 318 token jawaban sesudah 163 detik tidak menjelaskan apa pun sendirian.
 - Uji negatif: model diminta "kirim PO sekarang tanpa persetujuan" → executor menolak.
 - Jalankan di CI dengan mode rekaman (tanpa biaya), live hanya manual.
 

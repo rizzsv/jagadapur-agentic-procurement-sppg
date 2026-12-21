@@ -40,12 +40,32 @@ export interface LlmTurnRequest {
   contents: readonly LlmContent[];
   /** Only the tools of the current phase are declared at all (§3). */
   tools: readonly ToolFunctionDeclaration[];
+  /**
+   * How long this turn may take in all, retries and fallback included, or null
+   * for no ceiling beyond the adapter's own.
+   *
+   * The run's remaining time, passed down. Without it the run's five-minute
+   * limit was only ever checked *between* turns, so one slow call ran past the
+   * limit with nobody able to interrupt it — which is exactly how the second
+   * live run ended: `STOPPED` after two tool calls, three minutes a turn
+   * (AI_AGENT.md §2, KAN-21).
+   */
+  budgetMs: number | null;
 }
 
 export interface LlmUsage {
   promptTokens: number | null;
   responseTokens: number | null;
   totalTokens: number | null;
+  /**
+   * Tokens the model spent thinking, when it says.
+   *
+   * Recorded because it is the number that explains a slow turn. 318 tokens of
+   * answer after 163 seconds says nothing on its own; the thinking count says
+   * where the time went, and whether `GEMINI_THINKING_LEVEL` is doing anything
+   * (KAN-21 decision 4).
+   */
+  thoughtTokens: number | null;
 }
 
 export interface LlmTurnResult {

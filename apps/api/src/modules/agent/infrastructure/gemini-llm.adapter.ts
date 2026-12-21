@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import {
   ApiError,
   GoogleGenAI,
+  ThinkingLevel,
   type Content,
   type FunctionCall,
   type GenerateContentParameters,
@@ -49,6 +50,14 @@ import {
  *    refusing, the whole sequence runs once more against
  *    `GEMINI_FALLBACK_MODEL`. Only then does the run fail, and it fails with a
  *    reason that names which model gave up.
+ *  - **Every call has a deadline, and the run's clock outranks it.** A turn
+ *    that never came back could not be stopped: the run's five-minute limit is
+ *    checked between turns, so one slow call overran it with nobody able to
+ *    interrupt. Now each attempt gets the smaller of `GEMINI_TIMEOUT_MS` and
+ *    what is left of the run, is abandoned when it expires, and counts as a
+ *    `SERVER_ERROR` — which the ladder above already answers by trying the
+ *    fallback, and the fallback answered the live run's dead turn in one
+ *    second (KAN-21).
  */
 
 /** First backoff, doubled per attempt. Short: a run has five minutes total. */
@@ -56,6 +65,24 @@ const BACKOFF_BASE_MS = 500;
 
 /** Low but not zero: the plan should be stable, the wording need not be. */
 const TEMPERATURE = 0.2;
+
+/**
+ * The env value as the SDK spells it.
+ *
+ * `thinkingLevel` rather than `thinkingBudget`: both exist on `ThinkingConfig`
+ * in `@google/genai` 3.11.1, and a level is what the gemini-3 family takes.
+ * A budget in tokens is model-dependent — "the default values and allowed
+ * ranges are model dependent", says the SDK — so a number that suits
+ * `gemini-3.8-flash` could be rejected outright by the fallback model, and this
+ * adapter sends the same config to both.
+ */
+const THINKING_LEVELS: Record<string, ThinkingLevel> = {
+  minimal: ThinkingLevel.MINIMAL,
+  low: ThinkingLevel.LOW,
+  medium: ThinkingLevel.MEDIUM,
+  high: ThinkingLevel.HIGH,
+  xhigh: ThinkingLevel.XHIGH,
+};
 
 type Sleep = (ms: number) => Promise<void>;
 
@@ -77,9 +104,13 @@ export class GeminiLlmAdapter implements LlmPort {
 
   public async generate(request: LlmTurnRequest): Promise<LlmTurnResult> {
     const { GEMINI_MODEL, GEMINI_FALLBACK_MODEL } = this.config.env;
+    // One deadline for the whole turn, fixed before the first attempt, so that
+    // retries and the fallback spend the run's remaining time rather than each
+    // getting a fresh allowance of it.
+    const deadline = this.deadlineFor(request);
 
     try {
-      return await this.generateWithModel(GEMINI_MODEL, request);
+      return await this.generateWithModel(GEMINI_MODEL, request, deadline);
     } catch (error) {
       if (!(error instanceof LlmError) || !error.retryable) {
         throw error;
@@ -90,20 +121,54 @@ export class GeminiLlmAdapter implements LlmPort {
       this.logger.warn(
         `Model ${GEMINI_MODEL} menyerah (${error.code}); mencoba model cadangan ${GEMINI_FALLBACK_MODEL}.`,
       );
-      return this.generateWithModel(GEMINI_FALLBACK_MODEL, request);
+      return this.generateWithModel(GEMINI_FALLBACK_MODEL, request, deadline);
     }
   }
 
+  /**
+   * When the *run* is out of time, in epoch milliseconds.
+   *
+   * The run's ceiling, not the per-call cap: those are two different limits and
+   * conflating them would defeat the point of the fallback. A single call is
+   * capped at `GEMINI_TIMEOUT_MS`, so a model that has gone quiet is abandoned
+   * and a different model gets asked; the run's remaining time is what stops
+   * the ladder from asking for ever. With no budget given, only the per-call
+   * cap applies (KAN-21 decisions 2 and 3).
+   */
+  private deadlineFor(request: LlmTurnRequest): number {
+    if (request.budgetMs === null) {
+      return Number.POSITIVE_INFINITY;
+    }
+    return Date.now() + Math.max(0, request.budgetMs);
+  }
+
   /** One model, with its own retries. Throws `LlmError` and nothing else. */
-  private async generateWithModel(model: string, request: LlmTurnRequest): Promise<LlmTurnResult> {
+  private async generateWithModel(
+    model: string,
+    request: LlmTurnRequest,
+    deadline: number,
+  ): Promise<LlmTurnResult> {
     let lastError: LlmError | null = null;
 
     for (let attempt = 0; attempt <= MAX_TRANSPORT_RETRIES; attempt += 1) {
       if (attempt > 0) {
         await this.sleep(BACKOFF_BASE_MS * 2 ** (attempt - 1));
       }
+      // Checked before every attempt, including the first: a run with no time
+      // left must not spend another call finding that out, and a retry ladder
+      // that ignores the run's clock is a ladder that walks straight past it.
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        throw (
+          lastError ??
+          new LlmError('SERVER_ERROR', `Waktu habis sebelum model ${model} menjawab.`, { model })
+        );
+      }
       try {
-        return await this.callOnce(model, request);
+        // The smaller of the two limits. Usually the per-call cap; the run's
+        // remaining time only in the last seconds of a run, which is exactly
+        // when waiting 45 more would be pointless.
+        return await this.callOnce(model, request, Math.min(this.perCallTimeoutMs(), remaining));
       } catch (error) {
         const failure = toLlmError(error, model);
         if (!failure.retryable) {
@@ -133,7 +198,11 @@ export class GeminiLlmAdapter implements LlmPort {
     return this.ensureClient().models.generateContent(params);
   }
 
-  private async callOnce(model: string, request: LlmTurnRequest): Promise<LlmTurnResult> {
+  private async callOnce(
+    model: string,
+    request: LlmTurnRequest,
+    timeoutMs: number,
+  ): Promise<LlmTurnResult> {
     // Checked here, before the network, because the API's answer to a
     // malformed conversation is a bare `400` that names neither the turn nor
     // the rule. The first live run spent two minutes planning and then failed
@@ -158,6 +227,14 @@ export class GeminiLlmAdapter implements LlmPort {
         // Manual function calling: the SDK must not run a tool for us.
         automaticFunctionCalling: { disable: true },
         tools: [{ functionDeclarations: toFunctionDeclarations(request.tools) }],
+        // How long the model may think. Left unsaid, gemini-3 decides for
+        // itself and decided on 163 seconds for one planning turn.
+        thinkingConfig: { thinkingLevel: this.thinkingLevel() },
+        // Client-side only: it stops this process waiting, and the SDK's own
+        // note says the request carries on being billed at the service. That is
+        // the right trade anyway — the point is to ask the fallback model
+        // instead of letting the run die of old age.
+        abortSignal: AbortSignal.timeout(timeoutMs),
       },
     });
 
@@ -174,6 +251,23 @@ export class GeminiLlmAdapter implements LlmPort {
       model: response.modelVersion ?? model,
       usage: readUsage(response.usageMetadata),
     };
+  }
+
+  /** How long one call may take, whatever the run has left. */
+  private perCallTimeoutMs(): number {
+    return this.config.env.GEMINI_TIMEOUT_MS;
+  }
+
+  /**
+   * The configured level, as the SDK's enum.
+   *
+   * The env schema already restricts this to the five names, so the fallback
+   * is unreachable; it is here because a `Record` lookup is typed as possibly
+   * missing and a thrown error on a boot-time value would be worse than
+   * thinking a little less.
+   */
+  private thinkingLevel(): ThinkingLevel {
+    return THINKING_LEVELS[this.config.env.GEMINI_THINKING_LEVEL] ?? ThinkingLevel.LOW;
   }
 
   /**
@@ -261,6 +355,7 @@ function readUsage(metadata: GenerateContentResponseUsageMetadata | undefined): 
     promptTokens: metadata.promptTokenCount ?? null,
     responseTokens: metadata.candidatesTokenCount ?? null,
     totalTokens: metadata.totalTokenCount ?? null,
+    thoughtTokens: metadata.thoughtsTokenCount ?? null,
   };
 }
 
@@ -279,6 +374,21 @@ function readDetail(error: ApiError): string | null {
   return message.length <= LLM_ERROR_DETAIL_LIMIT
     ? message
     : `${message.slice(0, LLM_ERROR_DETAIL_LIMIT)}…`;
+}
+
+/**
+ * Whether this is the deadline firing rather than the network failing.
+ *
+ * `AbortSignal.timeout` rejects with a `TimeoutError`, and an explicit
+ * `controller.abort()` with an `AbortError`; both arrive as a `DOMException`
+ * whose name is the only thing that distinguishes them from a reset socket.
+ */
+function isAbort(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('name' in error)) {
+    return false;
+  }
+  const { name } = error;
+  return name === 'TimeoutError' || name === 'AbortError';
 }
 
 /**
@@ -311,6 +421,15 @@ function toLlmError(error: unknown, model: string): LlmError {
       `Permintaan ke model ${model} ditolak (${String(error.status)}).`,
       { model, detail },
     );
+  }
+  // An abandoned call: the deadline passed. Retryable on purpose — the ladder
+  // above answers it by trying the fallback model, which is a different model
+  // on a different quota and answered the live run's dead turn in one second.
+  if (isAbort(error)) {
+    return new LlmError('SERVER_ERROR', `Model ${model} tidak menjawab sebelum batas waktu.`, {
+      model,
+      detail: 'Panggilan dibatalkan oleh batas waktu (GEMINI_TIMEOUT_MS atau sisa waktu run).',
+    });
   }
   // A transport failure — DNS, a reset socket — has no status and is worth one
   // more try.

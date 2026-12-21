@@ -98,6 +98,14 @@ export const AgentStepDetailSchema = z.strictObject({
   model: z.string().min(1).nullable(),
   promptTokens: z.int().nonnegative().nullable(),
   responseTokens: z.int().nonnegative().nullable(),
+  /**
+   * Tokens spent thinking before answering, when the model reports them.
+   *
+   * The number that explains a slow turn. 318 tokens of answer after 163
+   * seconds says nothing on its own; this says where the time went, and
+   * whether `GEMINI_THINKING_LEVEL` is having any effect (KAN-21).
+   */
+  thoughtTokens: z.int().nonnegative().nullable(),
   startedAt: z.iso.datetime().nullable(),
   durationMs: z.int().nonnegative().nullable(),
   at: z.iso.datetime(),

@@ -726,6 +726,14 @@ model AgentStep {
   /// Token counts when Gemini reported them; null in replay and in tests.
   promptTokens   Int?
   responseTokens Int?
+  /// Tokens spent thinking, when the model reports them (KAN-21).
+  ///
+  /// Its own column rather than a corner of `result`: `result` holds the plan
+  /// or the tool's answer, both validated against strict schemas, and a
+  /// measurement is not part of either. This is the number that explains a slow
+  /// turn — 318 tokens of answer after 163 seconds says nothing until you see
+  /// how many were spent before the answer began.
+  thoughtTokens  Int?
 
   createdAt    DateTime @default(now())
 

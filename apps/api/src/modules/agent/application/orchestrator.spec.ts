@@ -246,6 +246,56 @@ describe('orkestrator: batas', () => {
     expect(outcome.status).toBe('STOPPED');
     expect(harness.finished?.stoppedReason).toContain('detik');
   });
+
+  it('memberi tahu model berapa sisa waktu run, dan sisanya menyusut', async () => {
+    // The adapter cannot see the run's clock, so the run's remaining time is
+    // handed to it per turn. Without this the five-minute limit was only ever
+    // checked *between* turns, and the second live run spent three minutes in
+    // a single turn with nobody able to interrupt it (KAN-21 decision 3).
+    const harness = buildHarness({
+      turns: [textTurn(VALID_PLAN), callTurn('get_menu_plan'), textTurn('Selesai.')],
+      tools: { get_menu_plan: MENU },
+      limits: { maxToolCalls: 40, maxRunMs: 300_000 },
+      tickMs: 1_000,
+    });
+
+    await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    const budgets = harness.llm.requests.map((request) => request.budgetMs);
+    expect(budgets.every((budget) => budget !== null && budget > 0)).toBe(true);
+    expect(budgets[0]).toBeGreaterThan(budgets[1] ?? Number.POSITIVE_INFINITY);
+  });
+
+  it('menghentikan, bukan menggagalkan, run yang kehabisan waktu di tengah giliran', async () => {
+    // What a turn abandoned by its deadline looks like from up here: a
+    // `SERVER_ERROR` the ladder has already given up on. Calling that a failed
+    // run would put the blame on the model for a run whose real problem is that
+    // its time is up — and it is the reason the user is shown.
+    const harness = buildHarness({
+      turns: [
+        {
+          kind: 'error',
+          error: new LlmError(
+            'SERVER_ERROR',
+            'Model model-utama tidak menjawab sebelum batas waktu.',
+            {
+              model: 'model-utama',
+            },
+          ),
+        },
+      ],
+      limits: { maxToolCalls: 40, maxRunMs: 1_000 },
+      tickMs: 600,
+    });
+
+    const outcome = await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    expect(outcome.status).toBe('STOPPED');
+    expect(harness.finished?.status).toBe('STOPPED');
+    expect(harness.finished?.stoppedReason).toContain('detik');
+    expect(harness.finished?.errorCode).toBeNull();
+    expect(eventNames(harness).at(-1)).toBe('run.stopped');
+  });
 });
 
 describe('orkestrator: kegagalan model', () => {
