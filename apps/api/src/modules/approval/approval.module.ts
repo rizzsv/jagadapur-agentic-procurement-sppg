@@ -9,7 +9,7 @@ import { APPROVAL_GATE } from '../tools/tool-registry.js';
 
 import { ApprovalGateService } from './application/approval-gate.service.js';
 import { ApprovalService } from './application/approval.service.js';
-import { ApprovalSupport } from './application/approval-support.js';
+import { APPROVAL_CLOCK, ApprovalSupport } from './application/approval-support.js';
 import { ApprovalToolsService } from './application/approval-tools.service.js';
 import {
   APPROVAL_PAYLOAD_BUILDERS,
@@ -49,6 +49,14 @@ import { ApprovalController } from './presentation/approval.controller.js';
       inject: [G1PayloadBuilder],
     },
     ApprovalPayloadRegistry,
+    {
+      // Registered rather than left to `ApprovalSupport`'s default, so a test
+      // can replace it with `overrideProvider`. Twelve hours from *which*
+      // moment is the only interesting thing about the deadline, and a clock
+      // that cannot be chosen cannot be asserted on.
+      provide: APPROVAL_CLOCK,
+      useValue: (): Date => new Date(),
+    },
     ApprovalSupport,
     ApprovalService,
     ApprovalGateService,

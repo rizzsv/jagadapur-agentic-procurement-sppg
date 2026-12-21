@@ -97,7 +97,11 @@ class StubExternalToolsService {
           argsSchema: z.strictObject({ approvalId: z.string().min(1) }),
         },
         toolClass: 'external',
-        phases: ['EXECUTE'],
+        // `SOURCE` as well as `EXECUTE`: the orchestrator only offers the
+        // current phase's tools and refuses anything else before the registry
+        // is reached, so a stub declared only for `EXECUTE` would be stopped by
+        // the phase check and the gate would never be exercised at all.
+        phases: ['SOURCE', 'EXECUTE'],
         handler: async (args, ctx) => {
           this.calls += 1;
           // Inside the gate's transaction on purpose: if the consume rolls
@@ -249,13 +253,7 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
    * only meaningful over real rows.
    */
   async function sourceUntilDrafts(options: { compliance?: boolean } = {}): Promise<void> {
-    const requirements = unwrap(
-      await tools.runTool('compute_requirements', { serviceDates: [SERVICE_DATE] }, ctx),
-    ) as { lines: readonly { ingredientCode: string; shortfall: string }[] };
-    const codes = requirements.lines
-      .filter((line) => Number(line.shortfall) > 0)
-      .map((line) => line.ingredientCode)
-      .slice(0, 20);
+    const codes = await shortfallCodes();
 
     unwrap(await tools.runTool('request_quotes', { ingredientCodes: codes }, ctx));
     unwrap(await tools.runTool('collect_quotes', {}, ctx));
@@ -263,6 +261,17 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
     if (options.compliance !== false) {
       unwrap(await tools.runTool('check_compliance', { phase: 'SOURCE' }, ctx));
     }
+  }
+
+  /** The commodities the day is short of, as a live model would read them. */
+  async function shortfallCodes(): Promise<string[]> {
+    const requirements = unwrap(
+      await tools.runTool('compute_requirements', { serviceDates: [SERVICE_DATE] }, ctx),
+    ) as { lines: readonly { ingredientCode: string; shortfall: string }[] };
+    return requirements.lines
+      .filter((line) => Number(line.shortfall) > 0)
+      .map((line) => line.ingredientCode)
+      .slice(0, 20);
   }
 
   async function requestG1(): Promise<{ approvalId: string; payloadHash: string }> {
@@ -707,11 +716,43 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
     });
 
     it('melanjutkan run yang disetujui dan menyerahkan keputusannya ke model', async () => {
+      // The whole run goes through the orchestrator here, not through the
+      // registry directly: a resume replays the conversation from `AgentStep`,
+      // so there has to be a conversation on those rows for the replay to be
+      // worth asserting on.
+      const codes = await shortfallCodes();
       const runId = await startRun();
-      await sourceUntilDrafts();
-      const requested = await requestG1();
+      const { orchestrator: first } = buildOrchestrator([
+        textTurn(PLAN),
+        callTurn('compute_requirements', { serviceDates: [SERVICE_DATE] }),
+        callTurn('request_quotes', { ingredientCodes: codes }),
+        callTurn('collect_quotes', {}),
+        callTurn('allocate_suppliers', { serviceDates: [SERVICE_DATE] }),
+        callTurn('check_compliance', { phase: 'SOURCE' }),
+        callTurn('request_approval', {
+          gate: 'G1',
+          reason: 'Draf PO sudah lolos pemeriksaan aturan dan siap dikirim.',
+        }),
+      ]);
+
+      const paused = await first.run(
+        {
+          runId,
+          goal: `Siapkan belanja untuk ${SERVICE_DATE}.`,
+          serviceDates: [SERVICE_DATE],
+          sppgName: 'SPPG Melati',
+          ctx,
+        },
+        () => undefined,
+      );
+      expect(paused.status).toBe('WAITING_APPROVAL');
+
+      const requested = await prisma.approval.findFirstOrThrow({
+        where: { runId },
+        select: { id: true, payloadHash: true },
+      });
       await approvalService.decide({
-        approvalId: requested.approvalId,
+        approvalId: requested.id,
         user: dimas,
         body: { decision: 'APPROVE', payloadHash: requested.payloadHash },
       });
@@ -729,7 +770,7 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
           ctx,
           approval: {
             gate: 'G1',
-            approvalId: requested.approvalId,
+            approvalId: requested.id,
             approved: true,
             reason: null,
           },
@@ -743,8 +784,9 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
       // it was appended to is the one the run actually had: the earlier tool
       // calls were replayed from `AgentStep`, not rebuilt from summaries.
       const sent = JSON.stringify(llm.requests[0]?.contents ?? []);
-      expect(sent).toContain(`G1 disetujui, approvalId ${requested.approvalId}.`);
+      expect(sent).toContain(`G1 disetujui, approvalId ${requested.id}.`);
       expect(sent).toContain('check_compliance');
+      expect(sent).toContain('request_approval');
 
       const run = await prisma.agentRun.findUniqueOrThrow({ where: { id: runId } });
       expect(run.status).toBe('COMPLETED');

@@ -23,6 +23,8 @@ import { DomainExceptionFilter } from '../common/filters/domain-exception.filter
 import { parseEnv } from '../config/env.schema.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
 import { AgentRunRepository } from '../modules/agent/infrastructure/agent-run.repository.js';
+import { APPROVAL_CLOCK } from '../modules/approval/application/approval-support.js';
+import { MOCK_CLOCK_PORT, type MockClockPort } from '../modules/mock/domain/ports.js';
 import type { ToolContext } from '../modules/tools/domain/context.js';
 import { ToolRegistryService } from '../modules/tools/tool-registry.service.js';
 import type { ToolOutcome } from '../modules/tools/tool-registry.js';
@@ -36,6 +38,7 @@ import {
 } from './integration-db.js';
 
 const SERVICE_DATE = '2027-01-04';
+const RUN_CLOCK = new Date(`${SERVICE_DATE}T03:00:00.000Z`);
 
 async function startApp(): Promise<INestApplication> {
   const env = parseEnv({
@@ -47,7 +50,20 @@ async function startApp(): Promise<INestApplication> {
   });
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule.forRoot(env)],
-  }).compile();
+  })
+    // The two clocks the gate's figures depend on, pinned to the service day.
+    //
+    // The mock market answers relative to "now": left on the wall clock, the
+    // quotes for 4 January 2027 arrive for a day that is still a year away and
+    // the allocation has nothing to write, so there would be no drafts to
+    // approve. The approval clock is pinned for the same reason the gate's own
+    // tests pin it — `expiresAt` is `createdAt + 12 jam`, and a deadline is only
+    // assertable if the moment it starts from is chosen.
+    .overrideProvider(MOCK_CLOCK_PORT)
+    .useValue({ now: () => RUN_CLOCK } satisfies MockClockPort)
+    .overrideProvider(APPROVAL_CLOCK)
+    .useValue(() => RUN_CLOCK)
+    .compile();
 
   const app = moduleRef.createNestApplication();
   app.setGlobalPrefix('api');
@@ -169,7 +185,7 @@ describe('endpoint /approvals (T-38)', () => {
     const run = await runs.createRun({
       sppgId: sppg.id,
       periodId: period.id,
-      startedAt: new Date(`${SERVICE_DATE}T03:00:00.000Z`),
+      startedAt: RUN_CLOCK,
       // Rina, so the self-approval refusal has something to refuse.
       createdById: rina.userId,
       createdByRole: 'PENGAWAS_KEUANGAN',
@@ -185,7 +201,7 @@ describe('endpoint /approvals (T-38)', () => {
     const ctx: ToolContext = {
       sppgId: sppg.id,
       periodId: period.id,
-      asOf: new Date(`${SERVICE_DATE}T03:00:00.000Z`),
+      asOf: RUN_CLOCK,
       ruleConfigVersion: 1,
       runId: run.id,
     };

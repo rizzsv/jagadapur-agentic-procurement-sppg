@@ -260,7 +260,7 @@
       "at": "2027-01-03T17:00:17.000Z",
       "approvalId": "apr-golden-2027-01-04-g1",
       "gate": "G1",
-      "summary": "G1 · Kirim 15 PO, total Rp27.612.000",
+      "summary": "G1 · Kirim 15 PO, total Rp25.776.112",
       "payloadHash": "0000000000000000000000000000000000000000000000000000000000000000",
       "expiresAt": "2027-01-04T15:00:00.000Z",
       "requiredRoles": ["KEPALA_SPPG"]
