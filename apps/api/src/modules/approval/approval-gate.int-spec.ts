@@ -722,7 +722,7 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
       // worth asserting on.
       const codes = await shortfallCodes();
       const runId = await startRun();
-      const { orchestrator: first } = buildOrchestrator([
+      const { orchestrator: first, llm: firstLlm } = buildOrchestrator([
         textTurn(PLAN),
         callTurn('compute_requirements', { serviceDates: [SERVICE_DATE] }),
         callTurn('request_quotes', { ingredientCodes: codes }),
@@ -746,6 +746,7 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
         () => undefined,
       );
       expect(paused.status).toBe('WAITING_APPROVAL');
+      expect(firstLlm.violations).toEqual([]);
 
       const requested = await prisma.approval.findFirstOrThrow({
         where: { runId },
@@ -783,6 +784,14 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
       // The decision reached the model as one plain turn, and the conversation
       // it was appended to is the one the run actually had: the earlier tool
       // calls were replayed from `AgentStep`, not rebuilt from summaries.
+      // The replayed conversation, against Gemini's own rules. The replay has
+      // its own way of breaking them: it rebuilds the turns from `AgentStep`
+      // and has to put back the bridging turns the live loop inserted.
+      process.stdout.write(
+        `TURN_SEQUENCE_RESUME${JSON.stringify(llm.violations, null, 2)}TURN_SEQUENCE_RESUME_END\n`,
+      );
+      expect(llm.violations).toEqual([]);
+
       const sent = JSON.stringify(llm.requests[0]?.contents ?? []);
       expect(sent).toContain(`G1 disetujui, approvalId ${requested.id}.`);
       expect(sent).toContain('check_compliance');
