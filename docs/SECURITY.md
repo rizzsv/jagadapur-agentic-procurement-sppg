@@ -6,10 +6,10 @@
 
 | Ancaman | Kontrol | Bukti saat demo |
 |---|---|---|
-| Agen mengirim PO tanpa persetujuan | Tool `send_purchase_orders` wajib `approvalId` valid; executor cek hash, status, kedaluwarsa | Tombol "Uji juri": PO tanpa approval → 403 |
-| Isi PO diubah setelah disetujui | Hash SHA-256 payload kanonik; beda 1 rupiah = ditolak | Ubah qty di DB → kirim gagal |
-| Approval dipakai dua kali | Status `CONSUMED`, idempotency key `${approvalId}:${tool}` | Retry tidak menggandakan PO |
-| Pembuat menyetujui sendiri | maker ≠ checker di server | Login Rina tidak bisa setujui G1 miliknya |
+| Agen mengirim PO tanpa persetujuan | Setiap tool kelas `external` lewat `ApprovalGateService` sebelum handler-nya jalan: `approvalId` ada, gerbangnya cocok dengan tool, status `APPROVED`, belum `CONSUMED`, belum lewat 12 jam, dan hash muatan yang dibangun ulang dari basis data masih sama. Registry gagal tertutup: tanpa gerbang terpasang, tool `external` ditolak, bukan dijalankan (T-38) | Panggil tool eksternal tanpa `approvalId` → **403 `APPROVAL_REQUIRED`**, dan `GET /agent-runs/:id/audit` memuat `APPROVAL_GATE_REJECTED` dengan kode itu. Juri bisa juga menyetujui G1, lalu mengubah satu harga PO di DB, lalu mengirim → **422 `APPROVAL_HASH_MISMATCH`** |
+| Isi PO diubah setelah disetujui | Hash SHA-256 payload kanonik, dibangun ulang dari basis data saat eksekusi dan dibandingkan sebagai hash — bukan per field, jadi tidak ada field yang bisa lupa diperiksa; beda 1 rupiah = ditolak | Ubah qty di DB → kirim gagal 422 |
+| Approval dipakai dua kali | `UPDATE … WHERE status = 'APPROVED' AND consumedAt IS NULL` di dalam transaksi handler; jumlah barisnya adalah jawabannya, jadi dua eksekusi paralel hanya meloloskan satu. Ditambah idempotency key `${approvalId}:${tool}` saat outbox tiba (T-39) | Pakai `approvalId` yang sama dua kali → **409 `APPROVAL_CONSUMED`**; retry tidak menggandakan PO |
+| Pembuat menyetujui sendiri | `Approval.createdById` = orang yang memulai run; pemutus dicocokkan dengannya di server, sebelum hash diperiksa, supaya orang yang tidak berhak tidak bisa menyimpulkan apakah isi yang ia pegang masih mutakhir | Login Rina lalu setujui G1 run miliknya → **403 `SELF_APPROVAL_FORBIDDEN`**. Login MITRA → **403 `APPROVAL_ROLE_FORBIDDEN`** |
 | Rekening pemasok diganti (penipuan) | G4 selalu tolak pembayaran jika rekening berubah; butuh verifikasi manual di luar sistem | Skenario gangguan #4 |
 | Prompt injection lewat data pemasok/nota | Data luar dibungkus sebagai data, bukan instruksi; aturan R1–R10 di kode, bukan di prompt; tool tulis hanya lewat gerbang | Skenario gangguan #5 **[Usulan]** |
 | Barang terlarang (R4) | Validasi deterministik, tidak bisa dikecualikan | Minyakita ditolak |

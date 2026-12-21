@@ -16,6 +16,8 @@ apps/api/src/
     sppg/  period/  menu/  ingredient/  inventory/
     supplier/  quote/  purchase-order/  receipt/  invoice/  payment/
     approval/              # hash, maker-checker, expiry, decision
+                           #   (T-38: domain/ murni, builder payload per gerbang,
+                           #    ApprovalGateService = gerbang executor)
     agent/                 # orchestrator, prompts, run/step repo, SSE
                            #   (T-32/T-33: domain/ murni, LlmPort + adapter Gemini,
                            #    ScriptedLlm untuk test, bus event per run)
@@ -260,12 +262,14 @@ Urutan wajib setiap tool call:
 
 1. Tool ada di registry **dan** diizinkan di fase run saat ini → kalau tidak: `TOOL_NOT_ALLOWED`. Registry ada di `modules/tools/read-tool-registry.ts`; tool yang tidak ada di registry sama sekali → `TOOL_NOT_FOUND` (T-27).
 2. Argumen lolos Zod → kalau tidak: kembalikan error terstruktur ke LLM (bukan crash). Untuk tool baca ini sudah berjalan: `defineReadTool()` memvalidasi sebelum handler dipanggil, jadi tidak ada pemanggil yang bisa melewatinya.
-3. Tool kelas **eksternal** (`send_purchase_orders`, `propose_return`, `schedule_payment`):
-   - `approvalId` ada, status `APPROVED`, belum `CONSUMED`, belum kedaluwarsa.
-   - `sha256(canonicalJson(payload saat ini)) === approval.payloadHash`.
-   - Gerbang cocok dengan tool (G1→send PO, G3→return, G4→payment).
-4. Jalankan handler dalam transaksi; aksi luar lewat outbox + `idempotencyKey = ${approvalId}:${tool}`.
-5. Tandai approval `CONSUMED`, tulis `AgentStep` + `AuditEvent`.
+3. Tool kelas **eksternal** (`send_purchase_orders`, `propose_return`, `schedule_payment`) lewat `ApprovalGateService` (T-38). Urutan pemeriksaannya, dan urutannya penting:
+   - `approvalId` ada dan menyebut approval milik dapur ini → kalau tidak: **403 `APPROVAL_REQUIRED`**. Approval yang tidak ada dan approval dapur lain memberi jawaban yang sama, supaya pemanggil tidak bisa menyimpulkan id mana yang ada.
+   - Gerbang cocok dengan tool (G1→send PO, G3→return, G4→payment) → kalau tidak: **403 `APPROVAL_REQUIRED`**. Diperiksa sebelum status, supaya G1 yang sudah disetujui dan dipakai untuk membayar tidak sempat terlihat sah.
+   - Belum lewat 12 jam → **410 `APPROVAL_EXPIRED`**; belum dipakai → **409 `APPROVAL_CONSUMED`**; sudah `APPROVED` → kalau belum: **403 `APPROVAL_REQUIRED`**.
+   - `sha256(canonicalJson(payload yang dibangun ulang dari basis data sekarang)) === approval.payloadHash` → kalau tidak: **422 `APPROVAL_HASH_MISMATCH`**. Ini yang menangkap satu harga yang diubah sesudah disetujui. Tidak ada perbandingan per field: hash itulah perbandingannya, dan itulah yang membuat tidak ada field yang bisa lupa diperiksa.
+   - Setiap penolakan kembali ke LLM sebagai observation terstruktur (bukan crash) **dan** menulis `AuditEvent` `APPROVAL_GATE_REJECTED` dengan kodenya. Agen yang mencoba bertindak tanpa izin harus meninggalkan jejak.
+4. Jalankan handler dalam transaksi; aksi luar lewat outbox + `idempotencyKey = ${approvalId}:${tool}` (outbox menyusul T-39).
+5. Tandai approval `CONSUMED` **di transaksi yang sama**, lewat `UPDATE … WHERE status = 'APPROVED' AND consumedAt IS NULL` yang jumlah barisnya adalah jawabannya. Dua eksekusi paralel dengan `approvalId` sama: satu mengubah baris, satu tidak, dan yang tidak berhenti sebelum handler-nya jalan. Lalu tulis `AgentStep` + `AuditEvent`. Handler menerima transaksi itu lewat `ToolContext.tx`, dinarasikan oleh `requireToolTransaction()`.
 6. Kembalikan hasil ringkas (bukan dump DB) ke orkestrator.
 
 `request_quotes` (eksternal tidak mengikat) tanpa gerbang, tapi dibatasi 1 RFQ per pemasok per hari — lihat §10.
@@ -327,7 +331,7 @@ Batas pangsa (R2) melingkar — pangsa dihitung dari total yang belum ada sebelu
 
 422 untuk keduanya, bukan 409: permintaannya sah dan dimengerti, isinya yang melanggar aturan. Yang membedakan keduanya di body adalah `verdict` dan `exceptionAllowed` tiap temuan, bukan status — klien yang membedakan dua pelanggaran lewat status akan salah membacanya begitu satu aturan berubah sifat.
 
-Registry tunggal yang dibaca orkestrator dan executor adalah `ToolRegistryService` (`modules/tools/tool-registry.service.ts`). Ia menggabungkan dua registry: `ReadToolsService` (tujuh tool baca, tidak ada handler yang menulis) dan `SourcingToolsService` (`request_quotes`, yang menulis Quote dan mengirim RFQ). Pemisahan itu bukan kenyamanan: janji `ReadToolsService` adalah bahwa tidak ada handler di dalamnya yang menulis apa pun, dan menitipkan handler yang menulis ke sana akan membatalkan janji itu diam-diam. `defineTool()` menerima satu objek opsi (`tool`, `toolClass`, `phases`, `handler`) dan `runFromRegistry()` yang mencari tool berdasarkan nama ada di `tool-registry.ts`. Kelas tool yang sudah ada: `read` dan `external_nonbinding`; `internal` dan `external` menyusul di T-38. `check_compliance` (T-29) membawa entry registry-nya sendiri di `ComplianceService` dan bukan di `ReadToolsService`: handler-nya butuh loader compliance, dan kolaborator keempat di konstruktor `ReadToolsService` hanya akan menjadi konstruktor yang tidak terbaca. Kelasnya tetap `read`.
+Registry tunggal yang dibaca orkestrator dan executor adalah `ToolRegistryService` (`modules/tools/tool-registry.service.ts`). Ia menggabungkan dua registry: `ReadToolsService` (tujuh tool baca, tidak ada handler yang menulis) dan `SourcingToolsService` (`request_quotes`, yang menulis Quote dan mengirim RFQ). Pemisahan itu bukan kenyamanan: janji `ReadToolsService` adalah bahwa tidak ada handler di dalamnya yang menulis apa pun, dan menitipkan handler yang menulis ke sana akan membatalkan janji itu diam-diam. `defineTool()` menerima satu objek opsi (`tool`, `toolClass`, `phases`, `handler`) dan `runFromRegistry()` yang mencari tool berdasarkan nama ada di `tool-registry.ts`. Kelas tool: `read`, `external_nonbinding`, `internal`, dan `external`. Hanya `external` yang lewat gerbang persetujuan, dan `runFromRegistry()` gagal tertutup — registry tanpa `APPROVAL_GATE` terpasang menolak tool `external` dengan `APPROVAL_REQUIRED`, bukan menjalankannya, karena bacaan aman dari gerbang yang hilang adalah "tidak ada approval yang bisa diperiksa", bukan "tidak perlu approval". `request_approval` (T-38) membawa entry registry-nya sendiri di `ApprovalToolsService`, kelas `internal`, dideklarasikan di semua fase; ia sendiri tidak bergerbang, karena tool yang membuka gerbang jelas tidak bisa menuntut satu. `check_compliance` (T-29) membawa entry registry-nya sendiri di `ComplianceService` dan bukan di `ReadToolsService`: handler-nya butuh loader compliance, dan kolaborator keempat di konstruktor `ReadToolsService` hanya akan menjadi konstruktor yang tidak terbaca. Kelasnya tetap `read`.
 
 ## 6. Approval
 
@@ -336,6 +340,20 @@ Registry tunggal yang dibaca orkestrator dan executor adalah `ToolRegistryServic
 - Maker-checker: `createdBy` (run milik Rina) ≠ penyetuju. G4: 2 penyetuju berbeda (KEPALA_SPPG + MITRA).
 - G4: bandingkan `supplier.bankAccountHash` dengan hash saat tagihan pertama/terakhir dibayar; beda → tolak `BANK_ACCOUNT_CHANGED`, buat AuditEvent, butuh verifikasi di luar sistem.
 - Keputusan dari client wajib menyertakan `payloadHash` yang dilihat user; beda → 422.
+- `requiredRoles` ada **di barisnya**, bukan di dekorator route: siapa yang boleh memutuskan adalah sifat approval, dan G4 nanti diputuskan dua peran berbeda lewat endpoint yang sama. `POST /approvals/:id/decision` karena itu tidak punya `@Roles()`; `assertCanDecide` yang memeriksa, dan ia menjawab dengan kode yang spesifik (`APPROVAL_ROLE_FORBIDDEN`, `SELF_APPROVAL_FORBIDDEN`).
+- `REJECT` tanpa `reason` ≥ 5 karakter → **400**. Penolakan tanpa alasan adalah jalan buntu bagi agen (US-2 menyuruhnya menyusun ulang rencana dari alasan itu) dan bagi orang berikutnya yang membaca jejak.
+
+### Kedaluwarsa diperiksa malas, tanpa cron (T-38)
+
+Setiap jalur yang **membaca, memutuskan, atau memakai** approval memeriksa tenggatnya lebih dulu, dan pembacaan pertama yang melewatinya itulah yang menulis `EXPIRED`, mengedaluwarsakan run yang menunggu, serta mencatat `APPROVAL_EXPIRED`. Tidak ada penyapu berkala: itu akan menjadi tempat kedua aturan yang sama tinggal, dan di CPU berbasis-permintaan Cloud Run ia tidak akan jalan dengan andal (ADR-004).
+
+Satu perbedaan yang disengaja: **antrean** menjatuhkan entri yang jatuh tempo, sedangkan **pembacaan satu approval** menjawab 410. Antrean adalah daftar pekerjaan, dan entri yang langsung menjawab 410 begitu dibuka bukan pekerjaan.
+
+### Jeda dan lanjut run
+
+`request_approval` yang berhasil menulis baris Approval, memindahkan `AgentRun` ke `WAITING_APPROVAL`, dan mencatat `APPROVAL_REQUESTED` dalam **satu transaksi**, jadi tidak ada celah ketika gerbang sudah ada dan agen masih berbicara. Keputusan memindahkan run ke `RESUMABLE` dan mengirim `approval.decided`. Lanjutannya dipicu saat `GET /agent-runs/:id/stream` dibuka, bukan di dalam POST keputusan: penyetuju tidak boleh menunggu semenit giliran model, dan panel sudah menonton stream saat itu, jadi eventnya mendarat di tempat yang dilihat orang.
+
+Percakapan diputar ulang dari `AgentStep`, bukan disimpan di memori — approval bisa makan berjam-jam dan prosesnya tidak akan sama. Giliran model diputar ulang **apa adanya** dari `modelContent`: thought signature Gemini ada di dalam objek itu, dan giliran yang disusun ulang dari teksnya ditolak 400 tepat di jalur ini (AI_AGENT.md §6).
 
 ## 6b. Layanan tiruan (T-28)
 

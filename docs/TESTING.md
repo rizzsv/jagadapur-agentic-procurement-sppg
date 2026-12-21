@@ -20,14 +20,40 @@
 - Target pemasok lokal ≥ 50% **[Asumsi]** terpenuhi pada seed.
 - Selisih nota > toleransi → pengecualian (G3).
 
-**Gerbang:**
-- Kirim PO tanpa approval → 403 (uji juri).
-- Payload berubah setelah approve → ditolak (hash).
-- Approval kedaluwarsa (> 12 jam) → ditolak.
-- Approval dipakai ulang → tidak ada PO ganda.
-- Pembuat = penyetuju → ditolak.
-- G4 dengan satu penyetuju → belum boleh bayar.
-- Rekening pemasok berubah → G4 menolak.
+**Gerbang** (T-38; unit di `modules/approval/approval-domain.spec.ts`, integrasi di `modules/approval/approval-gate.int-spec.ts` dan `test/approval-api.int-spec.ts`):
+
+| Kasus | Hasil yang diuji |
+|---|---|
+| Hash muatan terhadap urutan kunci | Tidak berubah — kalau berubah, muatan yang tidak disentuh siapa pun akan ditolak dan kontrolnya tidak ada gunanya |
+| Uang di muatan | String digit, bukan `number` |
+| Mesin status | Semua transisi sah dan tidak sah; **tidak ada jalan keluar dari `CONSUMED`** |
+| `requiredRoles` G4 | KEPALA_SPPG saja belum `APPROVED`; satu `REJECT` langsung `REJECTED` walau peran lain menyetujui |
+| Batas 12 jam | Masih berlaku tepat pada detik ke-12 jam, kedaluwarsa satu detik sesudahnya (clock disuntik) |
+| Golden run sampai gerbang | Approval G1 `PENDING`, run `WAITING_APPROVAL`, `APPROVAL_REQUESTED` di jejak, `/audit/verify` valid |
+| G1 tanpa `check_compliance` lebih dulu | Tool menolak `COMPLIANCE_REQUIRED`, tidak ada baris Approval |
+| Dimas (KEPALA_SPPG) menyetujui dengan hash benar | `APPROVED`, run `RESUMABLE`, dan `resume` menyerahkan observation "G1 disetujui, approvalId …" ke model |
+| Rina (pemula run) memutuskan | **403 `SELF_APPROVAL_FORBIDDEN`** |
+| MITRA memutuskan G1 | **403 `APPROVAL_ROLE_FORBIDDEN`** |
+| Hash dari client salah | **422 `APPROVAL_HASH_MISMATCH`** |
+| `REJECT` tanpa alasan | **400 `VALIDATION_ERROR`** |
+| Memutuskan dua kali | **409 `APPROVAL_ALREADY_DECIDED`** |
+| Clock +12 jam +1 detik, approval dibaca | **410**, status `EXPIRED`, run `EXPIRED`, `APPROVAL_EXPIRED` di jejak |
+| Antrean lewat tenggat | Entri jatuh dari antrean, bukan 410 — antrean adalah daftar pekerjaan |
+| Tool eksternal tanpa `approvalId` | **403 `APPROVAL_REQUIRED`** |
+| Approval masih `PENDING` | **403 `APPROVAL_REQUIRED`** |
+| Gerbang tidak cocok dengan tool | **403 `APPROVAL_REQUIRED`** |
+| Approval milik run lain | **403 `APPROVAL_REQUIRED`** |
+| Satu harga PO berubah sesudah `APPROVED` | **422 `APPROVAL_HASH_MISMATCH`**, tidak ada PO terkirim |
+| Aksi sah | `CONSUMED`, `consumedByTool` terisi, `APPROVAL_CONSUMED` di jejak |
+| `approvalId` dipakai ulang | **409 `APPROVAL_CONSUMED`**, handler hanya jalan sekali |
+| Dua eksekusi paralel, `approvalId` sama | Tepat satu lolos |
+| Model memanggil tool eksternal tanpa izin | Ditolak sebagai observation (run tidak mati) dan tercatat `APPROVAL_GATE_REJECTED` |
+| `/approvals` dapur lain | **404**, bukan 403 |
+| Nomor rekening di muatan | Tidak ada |
+
+Tool eksternal yang diuji adalah **stub yang hanya terdaftar di test**, bukan di registry produksi: `send_purchase_orders` baru dibuat T-39, dan gerbangnya harus terbukti lebih dulu — kalau tidak, hal pertama yang dijaga gerbang ini juga akan menjadi pertama kali gerbangnya diuji.
+
+Masih milik tiket lain: G2 (R4 tidak bisa dikecualikan, T-42), G4 dengan satu penyetuju dan rekening pemasok berubah (T-43), outbox dan PO ganda (T-39).
 
 **Agen:**
 - Melebihi 40 tool call → berhenti dengan status jelas.
