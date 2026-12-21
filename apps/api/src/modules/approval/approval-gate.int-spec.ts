@@ -529,6 +529,23 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
       expect(stub.calls).toBe(0);
     });
 
+    it('menolak approval milik run lain di dapur yang sama', async () => {
+      // An approval authorises one action in one run. Without this check a
+      // second run could present the first one's approved id and send its
+      // purchase orders: the payload is rebuilt from the *approval's* run, so
+      // the hash would match and every other check would pass.
+      await approve();
+      const otherRunId = await startRun();
+
+      const outcome = await send({ approvalId });
+
+      expect(outcome.ok ? null : outcome.error.code).toBe('APPROVAL_REQUIRED');
+      expect(stub.calls).toBe(0);
+      expect(otherRunId).not.toBe('');
+      const approval = await prisma.approval.findUniqueOrThrow({ where: { id: approvalId } });
+      expect(approval.status).toBe('APPROVED');
+    });
+
     it('menolak kalau satu harga PO berubah sesudah disetujui', async () => {
       await approve();
       const draft = await prisma.purchaseOrder.findFirstOrThrow({

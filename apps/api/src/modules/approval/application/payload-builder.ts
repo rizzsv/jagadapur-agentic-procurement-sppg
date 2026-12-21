@@ -7,7 +7,7 @@ import {
   ApprovalSourceRepository,
   type ComplianceSnapshot,
 } from '../infrastructure/approval-source.repository.js';
-import type { ApprovalRunRow } from '../infrastructure/approval.repository.js';
+import type { ApprovalRunRow, ApprovalTx } from '../infrastructure/approval.repository.js';
 
 /**
  * How a gate's payload gets built (T-38 decision 4).
@@ -30,6 +30,15 @@ export interface PayloadBuildRequest {
   run: ApprovalRunRow;
   /** The ids the agent named, or undefined for "all of this period's drafts". */
   targetIds: readonly string[] | undefined;
+  /**
+   * The transaction to read through, when the caller has one.
+   *
+   * The executor's gate rebuilds the payload inside the transaction it is about
+   * to run the handler in, so that the rows it hashes are the rows the handler
+   * acts on. Creating an approval has no transaction to join and leaves this
+   * out.
+   */
+  tx: ApprovalTx | undefined;
 }
 
 export interface PayloadBuildResult extends BuiltApprovalPayload {
@@ -50,11 +59,17 @@ export class G1PayloadBuilder implements ApprovalPayloadBuilder {
     const drafts = await this.source.findG1Drafts({
       periodId: request.run.periodId,
       targetIds: request.targetIds,
+      tx: request.tx,
     });
     const ingredientCodeById = await this.source.findIngredientCodes(
       drafts.flatMap((draft) => draft.lines.map((line) => line.ingredientId)),
+      request.tx,
     );
-    const compliance = await this.source.findLastComplianceCheck(request.run.id);
+    const compliance = await this.source.findLastComplianceCheck(
+      request.run.id,
+      'SOURCE',
+      request.tx,
+    );
 
     const built = buildG1Payload({
       periodId: request.run.periodId,

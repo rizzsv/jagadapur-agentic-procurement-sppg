@@ -9,6 +9,7 @@ import {
 import { z } from 'zod';
 
 import { PrismaService } from '../../../prisma/prisma.service.js';
+import type { ApprovalTx } from './approval.repository.js';
 import type { G1DraftOrder } from '../domain/g1-payload.js';
 
 /**
@@ -49,6 +50,18 @@ export class ApprovalSourceRepository {
   public constructor(private readonly prisma: PrismaService) {}
 
   /**
+   * The client a read should go through: the caller's transaction, or none.
+   *
+   * The gate rebuilds the payload *inside* the transaction it is about to run
+   * the handler in, so the rows it hashes are the rows the handler will act on.
+   * Reading through the ambient client there would read a different snapshot,
+   * and the hash check would be a statement about a moment that has passed.
+   */
+  private client(tx?: ApprovalTx): ApprovalTx | PrismaService {
+    return tx ?? this.prisma;
+  }
+
+  /**
    * The period's draft purchase orders, or just the ones named.
    *
    * Ordered by number so two reads return the same sequence; the payload
@@ -59,10 +72,11 @@ export class ApprovalSourceRepository {
    * that was already sent.
    */
   public async findG1Drafts(request: {
+    tx: ApprovalTx | undefined;
     periodId: string;
     targetIds: readonly string[] | undefined;
   }): Promise<G1DraftOrder[]> {
-    const rows = await this.prisma.purchaseOrder.findMany({
+    const rows = await this.client(request.tx).purchaseOrder.findMany({
       where: {
         periodId: request.periodId,
         status: 'DRAFT',
@@ -101,11 +115,12 @@ export class ApprovalSourceRepository {
    */
   public async findIngredientCodes(
     ingredientIds: readonly string[],
+    tx?: ApprovalTx,
   ): Promise<Record<string, string>> {
     if (ingredientIds.length === 0) {
       return {};
     }
-    const rows = await this.prisma.ingredient.findMany({
+    const rows = await this.client(tx).ingredient.findMany({
       where: { id: { in: [...new Set(ingredientIds)] } },
       select: { id: true, code: true },
     });
@@ -127,8 +142,9 @@ export class ApprovalSourceRepository {
   public async findLastComplianceCheck(
     runId: string,
     phase: 'SOURCE' | 'SETTLE' = 'SOURCE',
+    tx?: ApprovalTx,
   ): Promise<ComplianceSnapshot> {
-    const rows = await this.prisma.auditEvent.findMany({
+    const rows = await this.client(tx).auditEvent.findMany({
       where: { runId, action: 'COMPLIANCE_CHECKED' },
       orderBy: { seq: 'desc' },
       select: { data: true, occurredAt: true },

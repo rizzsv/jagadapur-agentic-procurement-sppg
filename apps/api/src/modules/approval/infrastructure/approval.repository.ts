@@ -9,6 +9,8 @@ import type {
 import { AuditService } from '../../audit/application/audit.service.js';
 import type { AuditData, AuditRecordInput } from '../../audit/domain/event.js';
 import { canTransition } from '../../agent/domain/run-state.js';
+import { resolveApprovalStatus } from '../domain/decision-rules.js';
+import { ApprovalError } from '../domain/errors.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 
@@ -98,8 +100,11 @@ export interface RecordDecisionInput {
   reason: string | null;
   payloadHashSeen: string;
   decidedAt: Date;
-  /** The status the decisions now add up to (`resolveApprovalStatus`). */
-  resolvedStatus: ApprovalStatus;
+  /**
+   * The roles this gate needs, so the status is resolved again inside the
+   * transaction rather than trusted from a read that happened before it.
+   */
+  requiredRoles: readonly UserRole[];
   auditData: AuditData;
 }
 
@@ -281,13 +286,44 @@ export class ApprovalRepository {
         select: { id: true },
       });
 
-      const settled = input.resolvedStatus !== 'PENDING';
-      const updated = await tx.approval.update({
-        where: { id: input.approvalId },
+      // Resolved again from the decisions as they stand *inside* this
+      // transaction, and written under a guard.
+      //
+      // The status the caller computed was computed from a list read before
+      // the row was inserted, and two approvers of a G4 can decide in the same
+      // instant: one reading an empty list and writing `PENDING`, the other
+      // reading an empty list and writing `REJECTED`. Whoever wrote last would
+      // win, and a rejection overwritten by `PENDING` is a rejection that did
+      // not happen. The unique key on `(approvalId, userId)` stops one person
+      // deciding twice; it does not stop two people racing.
+      const recorded = await tx.approvalDecision.findMany({
+        where: { approvalId: input.approvalId },
+        select: { userId: true, role: true, decision: true },
+      });
+      const resolvedStatus = resolveApprovalStatus({
+        requiredRoles: input.requiredRoles,
+        decisions: recorded,
+      });
+
+      const settled = resolvedStatus !== 'PENDING';
+      // `updateMany` with the status in the `where`: whoever settles the
+      // approval does so from `PENDING` and nobody else can settle it again.
+      const moved = await tx.approval.updateMany({
+        where: { id: input.approvalId, status: 'PENDING' },
         data: {
-          status: input.resolvedStatus,
+          status: resolvedStatus,
           decidedAt: settled ? input.decidedAt : null,
         },
+      });
+      if (moved.count === 0 && settled) {
+        throw new ApprovalError(
+          'APPROVAL_ALREADY_DECIDED',
+          'Approval ini baru saja diputuskan orang lain.',
+          { approvalId: input.approvalId },
+        );
+      }
+      const updated = await tx.approval.findUniqueOrThrow({
+        where: { id: input.approvalId },
         select: APPROVAL_SELECT,
       });
 
@@ -311,7 +347,7 @@ export class ApprovalRepository {
         stepId: null,
         beforeHash: null,
         afterHash: input.payloadHashSeen,
-        data: input.auditData,
+        data: { ...input.auditData, resolvedStatus },
       });
 
       return updated;

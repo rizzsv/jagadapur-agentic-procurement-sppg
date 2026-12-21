@@ -115,11 +115,36 @@ export class ApprovalGateService implements ApprovalGatePort {
       );
     }
 
+    this.assertRunMatches(approval, request);
     this.assertGateMatches(approval, request.toolName);
     await this.assertUsable(approval);
-    await this.assertPayloadUnchanged(approval);
 
     return approval;
+  }
+
+  /**
+   * The approval must belong to the run that is calling (decision 8).
+   *
+   * Without this, a second run in the same kitchen could present the first
+   * run's approved `approvalId` and send its purchase orders: the payload
+   * rebuild is scoped by the *approval's* run, so the hash would match and
+   * every other check would pass. An approval authorises one action in one run,
+   * and this is where that is said.
+   *
+   * Answered as `APPROVAL_REQUIRED`, like a missing approval, for the same
+   * reason: nothing here should tell a caller which ids exist.
+   */
+  private assertRunMatches(
+    approval: ApprovalRow,
+    request: { toolName: ToolName; ctx: ToolContext },
+  ): void {
+    if (request.ctx.runId === null || approval.runId !== request.ctx.runId) {
+      throw new ApprovalError(
+        'APPROVAL_REQUIRED',
+        `Approval ${approval.id} bukan milik run yang memanggil ${request.toolName}.`,
+        { tool: request.toolName },
+      );
+    }
   }
 
   /**
@@ -173,12 +198,12 @@ export class ApprovalGateService implements ApprovalGatePort {
    * The content check (ADR-003), and the reason this gate is worth having.
    *
    * The payload is rebuilt by the same builder that made it, from the database
-   * as it stands now, and hashed again. One edited quantity, one changed price,
+   * as the consuming transaction sees it, and hashed again. One edited quantity, one changed price,
    * one draft deleted or added, and the hashes differ. Nothing is compared
    * field by field: the hash is the comparison, which is what makes it
    * impossible to forget a field.
    */
-  private async assertPayloadUnchanged(approval: ApprovalRow): Promise<void> {
+  private async assertPayloadUnchanged(approval: ApprovalRow, tx: ApprovalTx): Promise<void> {
     const run = await this.approvals.findRun(approval.runId);
     if (run === null) {
       throw new ApprovalError('APPROVAL_REQUIRED', 'Run approval ini sudah tidak ada.', {
@@ -189,6 +214,10 @@ export class ApprovalGateService implements ApprovalGatePort {
     const built = await this.support.payloads.build(approval.gate, {
       run,
       targetIds: readTargetIds(approval.payload),
+      // Read through the consuming transaction, so the rows hashed here are the
+      // rows the handler is about to act on rather than whatever they were one
+      // round trip ago.
+      tx,
     });
 
     if (!hashesMatch(hashPayload(built.payload), approval.payloadHash)) {
@@ -232,6 +261,12 @@ export class ApprovalGateService implements ApprovalGatePort {
           approvalId: approval.id,
         });
       }
+
+      // The content check, inside the transaction and before the handler.
+      // Outside it, a draft could change between "the hash still matches" and
+      // "the purchase orders went out", which is precisely the window this
+      // check exists to close.
+      await this.assertPayloadUnchanged(approval, tx);
 
       const outcome = await request.handler({ ...request.ctx, tx });
       if (!outcome.ok) {

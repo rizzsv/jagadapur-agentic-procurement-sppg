@@ -74,6 +74,10 @@ export class ApprovalService {
     const built = await this.support.payloads.build(args.gate, {
       run,
       targetIds: args.targetIds,
+      // No transaction to join: the approval row is written afterwards, and
+      // reading the drafts inside that write would say nothing more than
+      // reading them here does.
+      tx: undefined,
     });
 
     // G1 may not be asked for before the rules have been run over these drafts
@@ -162,7 +166,10 @@ export class ApprovalService {
       ...approval.decisions,
       { userId: decider.userId, role: decider.role, decision: request.body.decision },
     ];
-    const resolvedStatus = resolveApprovalStatus({
+    // Computed here only for the event the panel receives; the authoritative
+    // resolution happens inside the repository's transaction, over the
+    // decisions as they stand there (see `recordDecision`).
+    const projectedStatus = resolveApprovalStatus({
       requiredRoles: approval.requiredRoles,
       decisions,
     });
@@ -178,13 +185,13 @@ export class ApprovalService {
       reason,
       payloadHashSeen: request.body.payloadHash,
       decidedAt,
-      resolvedStatus,
+      requiredRoles: approval.requiredRoles,
       auditData: {
         gate: approval.gate,
         decision: request.body.decision,
         role: decider.role,
         payloadHashSeen: request.body.payloadHash,
-        resolvedStatus,
+        projectedStatus,
         // Length only, like the run's goal: a rejection reason is free text
         // written outside this system's vocabulary, and the trail renders what
         // it stores (DATA.md §1a). The sentence itself is on the decision row.
