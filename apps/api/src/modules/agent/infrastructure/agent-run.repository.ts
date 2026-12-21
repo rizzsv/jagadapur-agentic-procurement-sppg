@@ -334,6 +334,21 @@ export class AgentRunRepository {
         select: { id: true },
       });
 
+      if (input.type === 'TOOL_CALL') {
+        // Counted as it happens, not only when the run finishes (T-38).
+        //
+        // A run that pauses on an approval never reaches `finishRun`, and
+        // before this the column stayed at zero for as long as the gate was
+        // open — so the panel read "0 tool call" for a run that had just made
+        // eight. The orchestrator still writes the absolute figure when it
+        // finishes, and the two agree because a resumed run restores its count
+        // from these same rows.
+        await tx.agentRun.update({
+          where: { id: input.agentRunId },
+          data: { toolCallCount: { increment: 1 } },
+        });
+      }
+
       if (input.audit !== null) {
         await this.audit.record(tx, { ...input.audit, stepId: step.id });
       }
