@@ -8,6 +8,7 @@ import {
 } from '@dapurjaga/shared';
 import { z } from 'zod';
 
+import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import type { ApprovalTx } from './approval.repository.js';
 import type { G1DraftOrder } from '../domain/g1-payload.js';
@@ -62,6 +63,33 @@ export class ApprovalSourceRepository {
   }
 
   /**
+   * Locks the drafts the gate is about to hash, for the rest of the transaction.
+   *
+   * Without this the hash check is still a statement about a moment that has
+   * passed: under `READ COMMITTED` another transaction can commit a new price
+   * between the comparison and the handler's own read, and the purchase orders
+   * would go out at a figure nobody signed. `FOR UPDATE` makes the rows the
+   * gate verified the rows nothing else can change until the action is done or
+   * rolled back.
+   *
+   * Ordered by `id`, so two gates locking overlapping sets take them in the
+   * same sequence and cannot deadlock against each other. Raw SQL because
+   * Prisma has no row-lock option on `findMany`; parameterised, never
+   * interpolated.
+   */
+  private async lockDrafts(
+    tx: ApprovalTx,
+    periodId: string,
+    targetIds: readonly string[] | undefined,
+  ): Promise<void> {
+    if (targetIds === undefined || targetIds.length === 0) {
+      await tx.$queryRaw`SELECT id FROM "PurchaseOrder" WHERE "periodId" = ${periodId} AND status = 'DRAFT'::"PurchaseOrderStatus" ORDER BY id FOR UPDATE`;
+      return;
+    }
+    await tx.$queryRaw`SELECT id FROM "PurchaseOrder" WHERE "periodId" = ${periodId} AND status = 'DRAFT'::"PurchaseOrderStatus" AND id IN (${Prisma.join([...targetIds])}) ORDER BY id FOR UPDATE`;
+  }
+
+  /**
    * The period's draft purchase orders, or just the ones named.
    *
    * Ordered by number so two reads return the same sequence; the payload
@@ -76,6 +104,9 @@ export class ApprovalSourceRepository {
     periodId: string;
     targetIds: readonly string[] | undefined;
   }): Promise<G1DraftOrder[]> {
+    if (request.tx !== undefined) {
+      await this.lockDrafts(request.tx, request.periodId, request.targetIds);
+    }
     const rows = await this.client(request.tx).purchaseOrder.findMany({
       where: {
         periodId: request.periodId,
