@@ -1,0 +1,150 @@
+import { Injectable } from '@nestjs/common';
+import {
+  PurchaseOrderLinesSchema,
+  RuleCodeSchema,
+  ComplianceVerdictSchema,
+  type ComplianceVerdict,
+  type RuleCode,
+} from '@dapurjaga/shared';
+import { z } from 'zod';
+
+import { PrismaService } from '../../../prisma/prisma.service.js';
+import type { G1DraftOrder } from '../domain/g1-payload.js';
+
+/**
+ * What a payload is built *from* (T-38 decision 3).
+ *
+ * Reads only. It is separate from `ApprovalRepository` for the same reason
+ * `ToolsRepository` is separate from `AllocationRepository`: this class's
+ * promise is that nothing in it writes, and a write method parked here would
+ * falsify that quietly. It is also what the executor calls to rebuild the
+ * payload at execution time, so "the snapshot the approver signed" and "the
+ * orders as they stand now" come from one query and not two that could read
+ * different columns.
+ */
+
+/** The findings of the last rule check over a run (decision 4). */
+export interface ComplianceSnapshot {
+  verdict: ComplianceVerdict | null;
+  failedRuleCodes: RuleCode[];
+  checkedAt: Date | null;
+}
+
+/**
+ * `AuditEvent.data` as `COMPLIANCE_CHECKED` writes it (BACKEND.md §4).
+ *
+ * `looseObject`, because the event may legitimately grow fields and this reader
+ * wants two of them. A payload that does not parse yields no snapshot at all,
+ * which is the safe direction: G1 then refuses with `COMPLIANCE_REQUIRED`
+ * rather than approving a shopping list whose verdict nobody could read.
+ */
+const ComplianceEventDataSchema = z.looseObject({
+  phase: z.string(),
+  verdict: ComplianceVerdictSchema,
+  failedRules: z.array(RuleCodeSchema).default([]),
+});
+
+@Injectable()
+export class ApprovalSourceRepository {
+  public constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * The period's draft purchase orders, or just the ones named.
+   *
+   * Ordered by number so two reads return the same sequence; the payload
+   * builder sorts again, because an order from the database is not a promise.
+   *
+   * Only `DRAFT`. An order that has already been through G1 is not part of the
+   * next G1: including it would let a second approval re-authorise an order
+   * that was already sent.
+   */
+  public async findG1Drafts(request: {
+    periodId: string;
+    targetIds: readonly string[] | undefined;
+  }): Promise<G1DraftOrder[]> {
+    const rows = await this.prisma.purchaseOrder.findMany({
+      where: {
+        periodId: request.periodId,
+        status: 'DRAFT',
+        ...(request.targetIds === undefined || request.targetIds.length === 0
+          ? {}
+          : { id: { in: [...request.targetIds] } }),
+      },
+      orderBy: [{ number: 'asc' }],
+      select: {
+        id: true,
+        number: true,
+        totalRupiah: true,
+        lines: true,
+        supplier: { select: { code: true, name: true } },
+      },
+    });
+
+    return rows.map((row) => ({
+      id: row.id,
+      number: row.number,
+      supplierCode: row.supplier.code,
+      supplierName: row.supplier.name,
+      totalRupiah: row.totalRupiah,
+      // Validated on every read, like `MenuPlan.items`: a draft whose lines do
+      // not parse stops the approval rather than being hashed as whatever
+      // shape happens to be in the column (DATA.md §2).
+      lines: PurchaseOrderLinesSchema.parse(row.lines),
+    }));
+  }
+
+  /**
+   * Commodity code per ingredient id, for the ids the drafts mention.
+   *
+   * One query for the set rather than one per line: a fifteen-order draft set
+   * mentions a few dozen commodities and a few hundred lines.
+   */
+  public async findIngredientCodes(
+    ingredientIds: readonly string[],
+  ): Promise<Record<string, string>> {
+    if (ingredientIds.length === 0) {
+      return {};
+    }
+    const rows = await this.prisma.ingredient.findMany({
+      where: { id: { in: [...new Set(ingredientIds)] } },
+      select: { id: true, code: true },
+    });
+    return Object.fromEntries(rows.map((row) => [row.id, row.code]));
+  }
+
+  /**
+   * The verdict that governed this run, read from its trail (decision 4).
+   *
+   * From `AuditEvent` rather than by running the rules again, for the reason
+   * the dashboard reads it the same way: what has to appear on the card is the
+   * verdict the run actually acted on, not the verdict today's rule parameters
+   * would produce (ADR-008).
+   *
+   * The most recent `SOURCE` check wins. An agent that reallocated after a
+   * `BLOCKED` ran the rules twice, and the second answer is the one about the
+   * drafts that exist now.
+   */
+  public async findLastComplianceCheck(
+    runId: string,
+    phase: 'SOURCE' | 'SETTLE' = 'SOURCE',
+  ): Promise<ComplianceSnapshot> {
+    const rows = await this.prisma.auditEvent.findMany({
+      where: { runId, action: 'COMPLIANCE_CHECKED' },
+      orderBy: { seq: 'desc' },
+      select: { data: true, occurredAt: true },
+    });
+
+    for (const row of rows) {
+      const parsed = ComplianceEventDataSchema.safeParse(row.data);
+      if (parsed.success && parsed.data.phase === phase) {
+        return {
+          verdict: parsed.data.verdict,
+          failedRuleCodes: parsed.data.failedRules,
+          checkedAt: row.occurredAt,
+        };
+      }
+    }
+
+    return { verdict: null, failedRuleCodes: [], checkedAt: null };
+  }
+}

@@ -16,7 +16,7 @@
 import { z } from 'zod';
 
 import { ApprovalGateSchema, ApprovalStatusSchema, UserRoleSchema } from '../enums.js';
-import { RuleResultSchema, ComplianceVerdictSchema } from '../rules/rule-result.js';
+import { ComplianceVerdictSchema, RuleCodeSchema } from '../rules/rule-result.js';
 
 import { ApprovalDecisionTypeSchema } from './gate.js';
 import { ApprovalPayloadSchema } from './payload.js';
@@ -63,16 +63,22 @@ export const ApprovalListSchema = z.strictObject({
 export type ApprovalList = z.infer<typeof ApprovalListSchema>;
 
 /**
- * The rules that failed when these drafts were last checked.
+ * What the last rule check over these drafts said (FRONTEND.md §5.4).
  *
- * Carried as context beside the payload rather than inside it, and that split
- * is deliberate. The payload is what the approver signs and the executor
- * rebuilds; the findings are read from the compliance check and would make the
- * hash depend on when somebody last ran the rules.
+ * Read from the run's `COMPLIANCE_CHECKED` audit event, which is the verdict
+ * that actually governed the run — not a fresh evaluation, which would answer
+ * with today's rule parameters and could differ from what the agent acted on
+ * (BACKEND.md, dashboard `lastRun.complianceVerdict`, same reasoning).
+ *
+ * Rule *codes* rather than whole `RuleResult`s, because codes are what that
+ * event carries. The full findings of a waived rule belong to the G2 payload,
+ * where the approver signs them (T-42).
  */
 export const ApprovalContextSchema = z.strictObject({
   complianceVerdict: ComplianceVerdictSchema.nullable(),
-  failedRules: z.array(RuleResultSchema),
+  failedRuleCodes: z.array(RuleCodeSchema),
+  /** When that check ran, so the card can say how fresh the verdict is. */
+  checkedAt: z.iso.datetime().nullable(),
 });
 export type ApprovalContext = z.infer<typeof ApprovalContextSchema>;
 

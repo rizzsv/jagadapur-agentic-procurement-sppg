@@ -38,6 +38,8 @@ export const ApprovalErrorCodeSchema = z.enum([
   'APPROVAL_TARGET_EMPTY',
   /** No builder for that gate yet (G2-G5 arrive with T-42, T-43). */
   'APPROVAL_GATE_UNSUPPORTED',
+  /** `request_approval` reached outside an agent run, which cannot happen. */
+  'APPROVAL_RUN_REQUIRED',
 ]);
 export type ApprovalErrorCode = z.infer<typeof ApprovalErrorCodeSchema>;
 
@@ -59,4 +61,5 @@ export const APPROVAL_ERROR_STATUS: Readonly<Record<ApprovalErrorCode, number>> 
   COMPLIANCE_REQUIRED: 422,
   APPROVAL_TARGET_EMPTY: 422,
   APPROVAL_GATE_UNSUPPORTED: 422,
+  APPROVAL_RUN_REQUIRED: 422,
 };

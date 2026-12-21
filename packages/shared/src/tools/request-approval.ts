@@ -17,7 +17,7 @@
 
 import { z } from 'zod';
 
-import { ApprovalGateSchema } from '../enums.js';
+import { ApprovalGateSchema, UserRoleSchema } from '../enums.js';
 
 import type { ToolSchemaDefinition } from './tool-declaration.js';
 
@@ -65,6 +65,6 @@ export const RequestApprovalResultSchema = z.strictObject({
   payloadHash: z.string().length(64),
   expiresAt: z.iso.datetime(),
   /** Roles the run is waiting on, so the model can say who it is waiting for. */
-  requiredRoles: z.array(z.string().min(1)).min(1),
+  requiredRoles: z.array(UserRoleSchema).min(1),
 });
 export type RequestApprovalResult = z.infer<typeof RequestApprovalResultSchema>;
