@@ -546,6 +546,14 @@ export class Orchestrator {
     const detail = error instanceof LlmError ? error.detail : null;
     const message = detail === null ? ourMessage : `${ourMessage} Pesan model: ${detail}`;
     this.logger.error(`Run ${session.runId} gagal: ${code} — ${message}`);
+    // Where the provider's sentence goes, and where it does not.
+    //
+    // On the row and in the log, because that is the record somebody opens
+    // when they want to know why a run died. Not in `run.failed`: a Gemini 400
+    // can quote the field of the request it objected to, and the event feed is
+    // pushed to every open panel the moment it happens, where nobody asked for
+    // it. The run detail endpoint carries the diagnosis for whoever goes
+    // looking (FRONTEND.md §5, SECURITY.md §3.7).
 
     await this.runs.finishRun({
       sppgId: session.ctx.sppgId,
@@ -563,7 +571,7 @@ export class Orchestrator {
       runId: session.runId,
       at: this.now(),
       errorCode: code,
-      errorMessage: message,
+      errorMessage: ourMessage,
       toolCallCount: session.toolCallCount,
     });
     return { status: 'FAILED', summary: message, toolCallCount: session.toolCallCount };
