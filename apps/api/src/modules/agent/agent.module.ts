@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { ApprovalModule } from '../approval/approval.module.js';
 import { AuditModule } from '../audit/audit.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 import { RulesModule } from '../rules/rules.module.js';
@@ -7,11 +8,12 @@ import { ToolsModule } from '../tools/tools.module.js';
 
 import { ActiveUserGuard } from '../../common/guards/active-user.guard.js';
 
+import { AgentEventsModule } from './agent-events.module.js';
 import { AgentHistoryReader } from './application/agent-history.reader.js';
+import { AgentResumeService, AgentResumeSupport } from './application/agent-resume.service.js';
 import { AgentRunSupport } from './application/agent-run-support.js';
 import { AgentRunService } from './application/agent-run.service.js';
 import { Orchestrator } from './application/orchestrator.js';
-import { AgentEventBus } from './infrastructure/agent-event.bus.js';
 import { AgentRunRepository } from './infrastructure/agent-run.repository.js';
 import { AgentRuntime, LLM_PORT } from './infrastructure/agent-runtime.js';
 import { GeminiLlmAdapter } from './infrastructure/gemini-llm.adapter.js';
@@ -33,20 +35,21 @@ import { AgentRunController } from './presentation/agent-run.controller.js';
 @Module({
   // ConfigModule is global (it holds the environment parsed before Nest was
   // built), so it is not imported here.
-  imports: [AuditModule, AuthModule, RulesModule, ToolsModule],
+  imports: [AgentEventsModule, ApprovalModule, AuditModule, AuthModule, RulesModule, ToolsModule],
   controllers: [AgentRunController],
   providers: [
     AgentRunRepository,
-    AgentEventBus,
     GeminiLlmAdapter,
     { provide: LLM_PORT, useExisting: GeminiLlmAdapter },
     AgentRuntime,
     AgentRunSupport,
     AgentHistoryReader,
     Orchestrator,
+    AgentResumeSupport,
+    AgentResumeService,
     AgentRunService,
     ActiveUserGuard,
   ],
-  exports: [AgentRunService, Orchestrator, AgentEventBus],
+  exports: [AgentRunService, Orchestrator, AgentEventsModule],
 })
 export class AgentModule {}

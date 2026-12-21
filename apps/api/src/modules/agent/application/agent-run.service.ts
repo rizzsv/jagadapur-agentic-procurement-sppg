@@ -60,6 +60,7 @@ export class AgentRunService {
     const target = await this.resolveTarget(requester);
     const asOf = this.support.runtime.clock();
     const rules = await this.support.rules.getActive(asOf);
+    const serviceDates = request.serviceDates ?? [];
 
     const created = await this.runs.createRun({
       sppgId: target.sppgId,
@@ -68,13 +69,16 @@ export class AgentRunService {
       createdById: target.createdById,
       createdByRole: requester.role,
       goal: request.goal,
+      // Stored, not just passed to the loop: a run that pauses on an approval
+      // is resumed hours later in another process, and it has to rebuild the
+      // same system prompt it planned with (T-38).
+      serviceDates,
       promptVersion: PROMPT_VERSION,
       model: this.support.runtime.model,
       ruleConfigVersion: rules.version,
       mode: 'LIVE',
     });
 
-    const serviceDates = request.serviceDates ?? [];
     void this.execute({
       runId: created.id,
       goal: request.goal,

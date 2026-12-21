@@ -1,6 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { z } from 'zod';
 import {
   parseAgentPlan,
+  RequestApprovalResultSchema,
   type AgentEvent,
   type AgentPhase,
   type AgentPlan,
@@ -22,6 +24,7 @@ import {
   type LlmTurnResult,
 } from '../domain/llm-port.js';
 import {
+  approvalDecisionObservation,
   errorObservation,
   notAllowedObservation,
   retryExhaustedObservation,
@@ -30,6 +33,7 @@ import {
   toUserTextContent,
   type ToolObservation,
 } from '../domain/observation.js';
+import { rebuildConversation } from '../domain/resume.js';
 import {
   composeRunSummary,
   readAllocationFacts,
@@ -65,9 +69,10 @@ import {
  *    inside those parts and a rebuilt one is rejected (§6).
  *
  * The loop ends `COMPLETED` once the model stops calling tools and writes its
- * summary. There is no approval gate yet (T-38), so a run whose rule check came
- * back `NEEDS_EXCEPTION` or `BLOCKED` still completes — and says so in the
- * summary rather than implying the shopping is ready to send.
+ * summary — or `WAITING_APPROVAL` when it calls `request_approval`, which is
+ * the other way out and the one the golden run now takes (T-38). A paused run
+ * is not finished: no closing event is written, the stream stays open, and
+ * `resume()` picks the same conversation up once a human has decided.
  */
 
 export interface RunInput {
@@ -78,9 +83,19 @@ export interface RunInput {
   ctx: ToolContext;
 }
 
+/** What `resume` needs: the paused run, and the decision it was waiting on. */
+export interface ResumeInput extends RunInput {
+  approval: {
+    gate: string;
+    approvalId: string;
+    approved: boolean;
+    reason: string | null;
+  };
+}
+
 /** Where the run got to, for the caller that started it. */
 export interface RunOutcome {
-  status: 'COMPLETED' | 'FAILED' | 'STOPPED';
+  status: 'COMPLETED' | 'FAILED' | 'STOPPED' | 'WAITING_APPROVAL';
   summary: string;
   toolCallCount: number;
 }
@@ -113,7 +128,9 @@ export class Orchestrator {
     try {
       this.runtime.assertModeSupported();
       const plan = await this.plan(session, emit);
-      return await this.act(session, plan, emit);
+      await this.runs.setStatus(session.runId, transition('PLANNING', 'RUNNING'), WORKING_PHASE);
+      session.startActing(plan);
+      return await this.act(session, emit);
     } catch (error) {
       return this.fail(session, error, emit);
     }
@@ -187,11 +204,9 @@ export class Orchestrator {
 
   // ------------------------------------------------------- act / observe
 
-  private async act(session: RunSession, plan: AgentPlan, emit: Emit): Promise<RunOutcome> {
-    await this.runs.setStatus(session.runId, transition('PLANNING', 'RUNNING'), WORKING_PHASE);
+  private async act(session: RunSession, emit: Emit): Promise<RunOutcome> {
     const tools = this.registry.getDeclarations(WORKING_PHASE);
     const allowed = new Set(tools.map((tool) => tool.name));
-    session.startActing(plan);
 
     for (;;) {
       const breach = findLimitBreach(session.progress(this.runtime.clock()), this.runtime.limits);
@@ -206,7 +221,43 @@ export class Orchestrator {
         return this.complete(session, turn, emit);
       }
 
-      await this.handleCall({ session, call, allowed, emit });
+      const paused = await this.handleCall({
+        session,
+        call,
+        allowed,
+        emit,
+        turnContent: turn.content,
+      });
+      if (paused !== null) {
+        return paused;
+      }
+    }
+  }
+
+  // ------------------------------------------------------------- resume
+
+  /**
+   * Carries a paused run on, once its gate has been decided (T-38 decision 6).
+   *
+   * The conversation is replayed from `AgentStep` rather than kept in memory,
+   * because that is the point of putting run state in Postgres: an approval can
+   * take hours and the process will not be the same one (ARCHITECTURE.md §1.4).
+   * The decision arrives as one plain observation and nothing more — what the
+   * agent does about a rejection is T-40's.
+   */
+  public async resume(input: ResumeInput, emit: Emit): Promise<RunOutcome> {
+    const session = new RunSession(input, this.runtime.clock());
+    try {
+      this.runtime.assertModeSupported();
+      const stored = await this.runs.findStepsForResume(input.runId);
+      const replayed = rebuildConversation(stored);
+      session.restore(replayed);
+      session.push(approvalDecisionObservation(input.approval));
+
+      await this.runs.setStatus(session.runId, transition('RESUMABLE', 'RUNNING'), WORKING_PHASE);
+      return await this.act(session, emit);
+    } catch (error) {
+      return this.fail(session, error, emit);
     }
   }
 
@@ -223,7 +274,9 @@ export class Orchestrator {
     call: LlmFunctionCall;
     allowed: ReadonlySet<ToolName>;
     emit: Emit;
-  }): Promise<void> {
+    /** The model turn that made this call, kept so a resume can replay it. */
+    turnContent: LlmContent;
+  }): Promise<RunOutcome | null> {
     const { session, call, emit } = request;
     const sequence = session.nextSequence();
 
@@ -247,7 +300,11 @@ export class Orchestrator {
       toolName: call.name,
       args: call.args,
       result: observation.payload,
-      modelContent: null,
+      // The turn that produced this call, verbatim. It used to be null, which
+      // was fine while nothing resumed: a paused run replays the conversation
+      // off these rows, and a function call rebuilt from its arguments loses
+      // the thought signature Gemini then refuses (AI_AGENT.md §6, T-38).
+      modelContent: request.turnContent,
       isError: !observation.ok,
       errorCode: observation.ok ? null : readCode(observation),
       errorMessage: observation.ok ? null : readMessage(observation),
@@ -272,6 +329,53 @@ export class Orchestrator {
     });
 
     session.push(toFunctionResponseContent(call.name, observation));
+
+    return this.pauseIfGateOpened(session, emit, { call, observation });
+  }
+
+  /**
+   * Stops the loop when `request_approval` succeeded (decision 5).
+   *
+   * The run's status is already `WAITING_APPROVAL`: the approval row, the run's
+   * pause and the `APPROVAL_REQUESTED` event were written in one transaction by
+   * the service, so there is no window in which a gate exists and the agent is
+   * still talking. What is left here is the panel's event and ending the loop.
+   *
+   * `approval.requested` is emitted *after* `step.completed`, so the panel
+   * reads the sequence as it happened: the tool ran, it succeeded, and this is
+   * what it produced.
+   */
+  private pauseIfGateOpened(
+    session: RunSession,
+    emit: Emit,
+    turn: { call: LlmFunctionCall; observation: ToolObservation },
+  ): RunOutcome | null {
+    const { call, observation } = turn;
+    if (call.name !== 'request_approval' || !observation.ok) {
+      return null;
+    }
+    const gate = readApprovalResult(observation.payload);
+    if (gate === null) {
+      return null;
+    }
+
+    emit({
+      event: 'approval.requested',
+      runId: session.runId,
+      at: this.now(),
+      approvalId: gate.approvalId,
+      gate: gate.gate,
+      summary: gate.summary,
+      payloadHash: gate.payloadHash,
+      expiresAt: gate.expiresAt,
+      requiredRoles: gate.requiredRoles,
+    });
+
+    return {
+      status: 'WAITING_APPROVAL',
+      summary: `Menunggu persetujuan ${gate.gate}: ${gate.summary}`,
+      toolCallCount: session.toolCallCount,
+    };
   }
 
   /**
@@ -540,6 +644,24 @@ class RunSession {
     this.acting = true;
   }
 
+  /**
+   * Puts a replayed conversation back in place (T-38 decision 6).
+   *
+   * The tool-call count comes back with it, so a run that paused after thirty
+   * calls still stops at forty rather than getting a fresh budget every time
+   * somebody approves something (AI_AGENT.md §2).
+   */
+  public restore(replayed: {
+    history: LlmContent[];
+    toolCallCount: number;
+    nextSequence: number;
+  }): void {
+    this.history.push(...replayed.history);
+    this.toolCallCount = replayed.toolCallCount;
+    this.sequence = replayed.nextSequence;
+    this.acting = true;
+  }
+
   public countToolCall(): void {
     this.toolCallCount += 1;
   }
@@ -572,6 +694,21 @@ class RunSession {
       this.facts = { ...this.facts, verdict: readVerdict(data) };
     }
   }
+}
+
+/**
+ * The gate `request_approval` opened, read back off its own result.
+ *
+ * Parsed rather than cast, and `null` when it does not parse: the loop then
+ * carries on instead of announcing an approval nobody can open. The shape comes
+ * from `packages/shared`, so the event the panel receives and the result the
+ * tool returned are checked against one schema.
+ */
+function readApprovalResult(
+  payload: Record<string, unknown>,
+): z.infer<typeof RequestApprovalResultSchema> | null {
+  const parsed = RequestApprovalResultSchema.safeParse(payload.hasil);
+  return parsed.success ? parsed.data : null;
 }
 
 function readCode(observation: ToolObservation): string {
