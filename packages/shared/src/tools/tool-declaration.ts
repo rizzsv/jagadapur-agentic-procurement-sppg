@@ -30,6 +30,7 @@ export const ToolNameSchema = z.enum([
   'allocate_suppliers',
   'check_compliance',
   'collect_quotes',
+  'request_approval',
 ]);
 export type ToolName = z.infer<typeof ToolNameSchema>;
 
