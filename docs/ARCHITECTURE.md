@@ -129,7 +129,23 @@ stateDiagram-v2
   WAITING_APPROVAL --> EXPIRED: > 12 jam
 ```
 
-**Approval**: `PENDING → APPROVED | REJECTED | EXPIRED`, lalu `APPROVED → CONSUMED` saat aksi dieksekusi (sekali pakai). G4 butuh dua `approvers` berbeda sebelum `APPROVED`.
+**Approval** (seperti yang diterapkan T-38, `modules/approval/domain/approval-state.ts`):
+
+```mermaid
+stateDiagram-v2
+  [*] --> PENDING
+  PENDING --> APPROVED: semua requiredRoles menyetujui
+  PENDING --> REJECTED: satu penolakan
+  PENDING --> EXPIRED: > 12 jam
+  APPROVED --> CONSUMED: aksi eksternal dieksekusi
+  APPROVED --> EXPIRED: > 12 jam
+```
+
+`REJECTED`, `EXPIRED`, dan `CONSUMED` terminal. Yang paling penting di tabel ini: **tidak ada jalan keluar dari `CONSUMED`** — itulah arti "sekali pakai" di model, bukan hanya di `UPDATE` yang menegakkannya.
+
+`requiredRoles` ada di baris approval: G1/G2/G3/G5 `[KEPALA_SPPG]`, G4 `[KEPALA_SPPG, MITRA]` — dan G4 baru `APPROVED` setelah **kedua peran** ditandatangani **orang yang berbeda**. Satu penolakan langsung menjadikannya `REJECTED`, walau peran lain sudah menyetujui.
+
+**`EXPIRED` ditulis malas, tanpa cron.** Setiap pembacaan, keputusan, atau pemakaian approval memeriksa tenggatnya lebih dulu, dan pembacaan pertama yang melewatinya itulah yang menulis `EXPIRED`, mengedaluwarsakan run yang menunggu, dan mencatat `APPROVAL_EXPIRED`. Penyapu berkala akan menjadi tempat kedua aturan yang sama tinggal, dan di CPU berbasis-permintaan Cloud Run ia tidak akan jalan dengan andal (ADR-004). Batasnya inklusif: approval yang kartunya berbunyi "berlaku sampai 20:00" masih bisa dipakai pada 20:00, dan baru kedaluwarsa satu detik sesudahnya.
 
 ## 6. Komponen dan tanggung jawab
 

@@ -28,9 +28,12 @@ import { ToolError, type ToolErrorCode } from './domain/errors.js';
  *    what it writes is a *draft*, and G1 is what lets a draft leave the
  *    building (`send_purchase_orders`, T-39).
  *
- * The one class that is gated — `external` — arrives with T-38.
+ *  - `external` reaches outside the building and commits the kitchen to
+ *    something: a purchase order, a return, a payment. Every one of them needs
+ *    a valid `approvalId` and the gate below refuses it without one (T-38,
+ *    ARCHITECTURE.md §1.2).
  */
-export type ToolClass = 'read' | 'external_nonbinding' | 'internal';
+export type ToolClass = 'read' | 'external_nonbinding' | 'internal' | 'external';
 
 /** What a handler returns: a result, or a failure the model can read. */
 export type ToolOutcome =
@@ -60,6 +63,31 @@ export interface ToolRegistryEntry {
    */
   handler: (rawArgs: unknown, ctx: ToolContext) => Promise<ToolOutcome>;
 }
+
+/**
+ * The executor's approval gate (BACKEND.md §5, step 3).
+ *
+ * An interface and a token rather than a direct dependency, because the service
+ * that implements it lives in `modules/approval` and that module is imported
+ * *by* this one's module, not the other way round. It is also what lets the
+ * registry fail closed: with no gate bound, an `external` tool is refused
+ * rather than run.
+ *
+ * `runGated` owns the transaction. The handler runs inside it and the approval
+ * is marked `CONSUMED` in the same one, so a tool cannot send purchase orders
+ * and then fail to record that the approval was spent (decision 8).
+ */
+export interface ApprovalGatePort {
+  runGated(request: {
+    toolName: ToolName;
+    rawArgs: unknown;
+    ctx: ToolContext;
+    /** The tool's own handler, called with a context carrying the transaction. */
+    handler: (ctx: ToolContext) => Promise<ToolOutcome>;
+  }): Promise<ToolOutcome>;
+}
+
+export const APPROVAL_GATE = Symbol('APPROVAL_GATE');
 
 export function toolFailure(tool: string, error: ToolError): ToolOutcome {
   return {
@@ -140,7 +168,7 @@ export function defineTool<TSchema extends z.ZodType>(definition: {
 export async function runFromRegistry(
   registry: readonly ToolRegistryEntry[],
   name: string,
-  call: { rawArgs: unknown; ctx: ToolContext },
+  call: { rawArgs: unknown; ctx: ToolContext; gate?: ApprovalGatePort | null },
 ): Promise<ToolOutcome> {
   const entry = registry.find((candidate) => candidate.name === name);
   if (entry === undefined) {
@@ -154,5 +182,29 @@ export async function runFromRegistry(
       ),
     );
   }
-  return entry.handler(call.rawArgs, call.ctx);
+
+  if (entry.toolClass !== 'external') {
+    return entry.handler(call.rawArgs, call.ctx);
+  }
+
+  const gate = call.gate ?? null;
+  if (gate === null) {
+    // Fail closed. A registry assembled without a gate is a misconfiguration,
+    // and the safe reading of a missing gate is "no approval can be verified",
+    // not "no approval is needed" (ARCHITECTURE.md §1.2).
+    return toolFailure(
+      name,
+      new ToolError(
+        'APPROVAL_REQUIRED',
+        `Tool ${name} butuh persetujuan, dan gerbang persetujuan tidak terpasang.`,
+      ),
+    );
+  }
+
+  return gate.runGated({
+    toolName: entry.name,
+    rawArgs: call.rawArgs,
+    ctx: call.ctx,
+    handler: async (gatedCtx) => entry.handler(call.rawArgs, gatedCtx),
+  });
 }

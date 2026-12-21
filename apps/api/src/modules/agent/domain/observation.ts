@@ -72,3 +72,28 @@ export function toFunctionResponseContent(
 export function toUserTextContent(text: string): LlmContent {
   return { role: 'user', parts: [{ text }] };
 }
+
+/**
+ * What a resumed run is told about the gate it was waiting on (T-38 decision 6).
+ *
+ * A plain user turn, not a `functionResponse`: the decision did not come from a
+ * tool the model called, it came from a person, hours later, through a
+ * completely different request. Dressing it as a tool result would be the one
+ * place in this loop where the model is told something untrue about where its
+ * information came from.
+ *
+ * It states the outcome and stops. What the agent *does* about a rejection —
+ * re-plan at most twice (US-2) — is T-40's, and an observation that told it to
+ * re-plan would be this module deciding that on T-40's behalf.
+ */
+export function approvalDecisionObservation(decision: {
+  gate: string;
+  approvalId: string;
+  approved: boolean;
+  reason: string | null;
+}): LlmContent {
+  const head = decision.approved
+    ? `${decision.gate} disetujui, approvalId ${decision.approvalId}.`
+    : `${decision.gate} ditolak, alasan: ${decision.reason ?? 'tidak disebutkan'}.`;
+  return toUserTextContent(head);
+}

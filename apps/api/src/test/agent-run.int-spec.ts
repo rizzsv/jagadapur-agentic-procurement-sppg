@@ -38,6 +38,15 @@ import { ToolRegistryService } from '../modules/tools/tool-registry.service.js';
 import { ToolsRepository } from '../modules/tools/tools.repository.js';
 import { QuoteRepository } from '../modules/quote/quote.repository.js';
 import { QuoteService } from '../modules/quote/quote.service.js';
+import { ApprovalService } from '../modules/approval/application/approval.service.js';
+import { ApprovalSupport } from '../modules/approval/application/approval-support.js';
+import { ApprovalToolsService } from '../modules/approval/application/approval-tools.service.js';
+import {
+  ApprovalPayloadRegistry,
+  G1PayloadBuilder,
+} from '../modules/approval/application/payload-builder.js';
+import { ApprovalRepository } from '../modules/approval/infrastructure/approval.repository.js';
+import { ApprovalSourceRepository } from '../modules/approval/infrastructure/approval-source.repository.js';
 import { AgentHistoryReader } from '../modules/agent/application/agent-history.reader.js';
 import { Orchestrator } from '../modules/agent/application/orchestrator.js';
 import type { AuditService } from '../modules/audit/application/audit.service.js';
@@ -131,6 +140,7 @@ const PLAN = JSON.stringify({
     { id: 's5', tujuan: 'Baca penawaran yang masuk', tool: 'collect_quotes' },
     { id: 's6', tujuan: 'Bagi kebutuhan ke pemasok', tool: 'allocate_suppliers' },
     { id: 's7', tujuan: 'Periksa aturan atas draf', tool: 'check_compliance' },
+    { id: 's8', tujuan: 'Minta persetujuan G1 sebelum PO dikirim', tool: 'request_approval' },
   ],
 });
 
@@ -182,6 +192,10 @@ describe('golden run agen di atas Postgres', () => {
         rules,
       ),
       new ComplianceService(new ComplianceRepository(asPrismaService, audit), rules, market),
+      // The gate's own tool, wired exactly as `ToolsModule` wires it: the
+      // golden run ends by asking for G1, so `request_approval` has to be in
+      // the registry the run is given (T-38).
+      approvalTools(asPrismaService, audit),
     ]);
     runs = new AgentRunRepository(asPrismaService, audit);
     history = new AgentHistoryReader(runs, audit);
@@ -203,6 +217,28 @@ describe('golden run agen di atas Postgres', () => {
     sppgId = sppg.id;
     ctx = { sppgId: sppg.id, periodId, asOf: RUN_CLOCK, ruleConfigVersion: 1, runId: null };
   });
+
+  /**
+   * The approval module, assembled by hand for this run.
+   *
+   * No Nest container here: the golden run builds its collaborators directly,
+   * and the gate is no different. The clock is the run's clock, so the
+   * approval's twelve hours are counted from 4 January and not from today.
+   */
+  function approvalTools(
+    asPrismaService: PrismaService,
+    auditService: AuditService,
+  ): ApprovalToolsService {
+    const approvalRepo = new ApprovalRepository(asPrismaService, auditService);
+    const source = new ApprovalSourceRepository(asPrismaService);
+    const payloads = new ApprovalPayloadRegistry({ G1: new G1PayloadBuilder(source) });
+    const support = new ApprovalSupport(
+      payloads,
+      new AgentEventBus(() => undefined),
+      () => RUN_CLOCK,
+    );
+    return new ApprovalToolsService(new ApprovalService(approvalRepo, source, support));
+  }
 
   /**
    * The commodities the day is short of.
@@ -259,6 +295,7 @@ describe('golden run agen di atas Postgres', () => {
       createdById,
       createdByRole: 'PENGAWAS_KEUANGAN',
       goal: `Siapkan belanja untuk ${SERVICE_DATE}.`,
+      serviceDates: [SERVICE_DATE],
       promptVersion: PROMPT_VERSION,
       model: 'scripted',
       ruleConfigVersion: 1,
@@ -280,7 +317,14 @@ describe('golden run agen di atas Postgres', () => {
       callTurn('collect_quotes', {}),
       callTurn('allocate_suppliers', { serviceDates: [SERVICE_DATE] }),
       callTurn('check_compliance', { phase: 'SOURCE' }),
-      textTurn('Belanja 4 Januari sudah dialokasikan dari penawaran yang masuk.'),
+      // Where the golden run now ends (T-38). The agent does not get to send
+      // anything: it asks, the run pauses at `WAITING_APPROVAL`, and a human
+      // decides. A script with a closing summary after this would be testing a
+      // loop that keeps talking past its own gate.
+      callTurn('request_approval', {
+        gate: 'G1',
+        reason: 'Draf PO 4 Januari sudah lolos pemeriksaan aturan dan siap dikirim.',
+      }),
     ]);
 
     // Every event the stream would have sent, in order. Collected here rather
@@ -458,29 +502,35 @@ describe('golden run agen di atas Postgres', () => {
       })}AGENT_GOLDEN_RUN_METRICS_END\n`,
     );
 
-    expect(outcome.status).toBe('COMPLETED');
-    expect(run.status).toBe('COMPLETED');
+    expect(outcome.status).toBe('WAITING_APPROVAL');
+    expect(run.status).toBe('WAITING_APPROVAL');
     expect(run.phase).toBe('SOURCE');
-    expect(run.finishedAt).not.toBeNull();
+    // Not finished: a paused run has not ended, and stamping `finishedAt` here
+    // would make every "how long did the agent take" figure include however
+    // long a human took to read the card.
+    expect(run.finishedAt).toBeNull();
     expect(run.promptVersion).toBe(PROMPT_VERSION);
 
     // The plan is on the row, so the history endpoint and an audit six weeks
     // from now can both read what the agent said it would do.
     expect(run.plan).toMatchObject({ steps: expect.any(Array) as unknown as unknown[] });
 
-    // One step per turn: the plan, seven tool calls, and the closing message.
+    // One step per turn: the plan and eight tool calls. No closing message —
+    // the run stopped at the gate rather than summing itself up.
     expect(run.steps.map((step) => step.type)).toEqual([
       'PLAN',
-      ...Array.from({ length: 7 }, () => 'TOOL_CALL'),
-      'MODEL_MESSAGE',
+      ...Array.from({ length: 8 }, () => 'TOOL_CALL'),
     ]);
     expect(run.steps.every((step) => !step.isError)).toBe(true);
-    expect(run.toolCallCount).toBe(7);
+    expect(run.toolCallCount).toBe(8);
     expect(allocationStep).toBeDefined();
 
     // Gemini's own turn is kept verbatim, which is what lets a resumed
-    // conversation keep its thought signatures (AI_AGENT.md §6).
-    expect(run.steps[0]?.modelContent).not.toBeNull();
+    // conversation keep its thought signatures (AI_AGENT.md §6). Every turn,
+    // not only the plan: a run that pauses on an approval is replayed from
+    // these rows, and a tool call rebuilt from its arguments is rejected with a
+    // 400 on exactly that path (T-38).
+    expect(run.steps.every((step) => step.modelContent !== null)).toBe(true);
 
     // One RFQ round reached every active supplier of those commodities.
     expect(quotes.length).toBeGreaterThan(0);
@@ -515,7 +565,13 @@ describe('golden run agen di atas Postgres', () => {
     // business, not this test's.
     expect(actions[0]).toBe('AGENT_RUN_STARTED');
     expect(actions[1]).toBe('AGENT_PLAN_CREATED');
-    expect(actions.at(-1)).toBe('AGENT_RUN_COMPLETED');
+    // The gate is opened *inside* the tool handler, and the orchestrator writes
+    // the step's own `AGENT_TOOL_CALLED` after the tool returns — so the trail
+    // ends with the request and then the call that made it, in that order. No
+    // closing action at all: the run has not finished, it is waiting.
+    expect(actions.at(-1)).toBe('AGENT_TOOL_CALLED');
+    expect(actions.at(-2)).toBe('APPROVAL_REQUESTED');
+    expect(actions).not.toContain('AGENT_RUN_COMPLETED');
     for (const action of ['RFQ_DISPATCHED', 'PO_DRAFTS_CREATED', 'COMPLIANCE_CHECKED'] as const) {
       expect(actions).toContain(action);
     }

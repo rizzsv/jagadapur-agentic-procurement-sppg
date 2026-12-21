@@ -25,4 +25,16 @@ export interface ToolContext {
    * attribute its own writes to someone else's run.
    */
   runId: string | null;
+  /**
+   * The open transaction a gated external tool must write inside, or null.
+   *
+   * Carried on the context rather than passed as a fourth argument, because
+   * every handler already receives the context and only the gated ones look at
+   * it. `unknown` on purpose: this module is pure and may not name a Prisma
+   * type (ARCHITECTURE.md §3). `requireToolTransaction()` in the layer above
+   * narrows it, and refuses when it is absent — a gated tool that wrote outside
+   * the gate's transaction would be a tool whose approval could be marked
+   * `CONSUMED` while its own write rolled back (T-38 decision 8).
+   */
+  tx?: unknown;
 }

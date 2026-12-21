@@ -44,11 +44,16 @@ describe('fixture agent-run-golden.events.json', () => {
     expect(() => parseGoldenRunFixture(readFixture())).not.toThrow();
   });
 
-  it('should start with the plan and end with a terminal event', () => {
+  it('should start with the plan and end where the run actually stopped', () => {
+    // Since T-38 the golden run ends at a gate, not at a summary: the last
+    // frame is `approval.requested` and the run is `WAITING_APPROVAL`. That is
+    // deliberately *not* a terminal event — the panel keeps the stream open to
+    // receive `approval.decided` — so a fixture that ended with `run.completed`
+    // would now be describing a run that sent purchase orders unapproved.
     const frames = parseGoldenRunFixture(readFixture());
 
     expect(frames[0]?.data.event).toBe('plan.created');
-    expect(['run.completed', 'run.failed', 'run.stopped']).toContain(
+    expect(['run.completed', 'run.failed', 'run.stopped', 'approval.requested']).toContain(
       frames[frames.length - 1]?.data.event,
     );
   });

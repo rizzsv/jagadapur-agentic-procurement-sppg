@@ -106,6 +106,12 @@ enum ApprovalStatus {
   CONSUMED
 }
 
+/// What a person said about an approval (T-38).
+enum ApprovalDecisionType {
+  APPROVE
+  REJECT
+}
+
 enum AgentRunStatus {
   PLANNING
   RUNNING
@@ -176,6 +182,7 @@ model Sppg {
   suppliers     Supplier[]
   rfqDispatches RfqDispatch[]
   auditEvents   AuditEvent[]
+  approvals     Approval[]
 
   @@index([code])
 }
@@ -197,6 +204,7 @@ model User {
   goodsReceipts    GoodsReceipt[]
   auditEvents      AuditEvent[]
   periodsLocked    Period[]        @relation("PeriodLockedBy")
+  approvalDecisions ApprovalDecision[]
 
   @@index([sppgId, role])
 }
@@ -549,43 +557,90 @@ model Payment {
 /// refused. G4 needs two distinct approvers, recorded in `decisions`.
 model Approval {
   id     String         @id @default(cuid())
+  /// The kitchen that owns it. Denormalised from the run on purpose: the
+  /// approver's queue is "my kitchen's pending gates", and a join through
+  /// AgentRun -> Period for every list would make the one access control that
+  /// exists depend on a relation three tables deep.
+  sppgId String
+  /// The run that asked. Not nullable: every gate in T-38 comes from a run, and
+  /// a nullable owner would be a row nobody can resume.
+  runId  String
   gate   ApprovalGate
   status ApprovalStatus @default(PENDING)
 
-  /// sha256(canonicalJson(payload)) — see packages/shared/canonical-json.ts.
-  payloadHash String
+  /// The snapshot the approver signs, built server-side from the database and
+  /// never from the model's arguments (T-38 decision 3).
   payload     Json
+  /// sha256(canonicalJson(payload)) — packages/shared/src/canonical-json.ts.
+  payloadHash String
 
-  entityType String
-  entityId   String
+  /// The card's title, e.g. `G1 · Kirim 15 PO, total Rp27.612.000`.
+  summary     String
+  /// Why the agent is asking, in its own words (FRONTEND.md §5.4).
+  agentReason String
 
-  /// How many distinct approvers are required: 1, or 2 for G4.
-  requiredApprovals Int @default(1)
-  /// [{ userId, role, decision, reason, payloadHash, decidedAt }] — append only.
-  decisions         Json @default("[]")
+  /// Which roles must each approve before this opens (PRD.md §6). Stored as
+  /// well as derivable, because it is the policy that governed *this*
+  /// approval: changing who approves G4 next week must not rewrite who signed
+  /// off last week.
+  requiredRoles UserRole[]
 
-  /// Why the agent is asking, shown on the approval card.
-  requestReason String?
-  /// Rules that failed, for a G2 card.
-  failedRules   Json?
+  /// Findings an approver was shown, for a G2 card. Read back by
+  /// `ComplianceRepository.findApprovedExceptions` to mark a waived rule
+  /// (T-29 decision 4); G1 leaves it null.
+  failedRules Json?
 
-  agentRunId  String?
+  /// The run's requester. Maker-checker compares a decider against this, so it
+  /// is the one field that makes self-approval detectable (SECURITY.md).
   createdById String
   expiresAt   DateTime
   decidedAt   DateTime?
   consumedAt  DateTime?
+  /// Which tool spent it. One approval authorises one action (BACKEND.md §5.5).
+  consumedByTool String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  agentRun       AgentRun?       @relation(fields: [agentRunId], references: [id])
-  createdBy      User            @relation("ApprovalCreatedBy", fields: [createdById], references: [id])
+  sppg           Sppg               @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  agentRun       AgentRun           @relation(fields: [runId], references: [id], onDelete: Cascade)
+  createdBy      User               @relation("ApprovalCreatedBy", fields: [createdById], references: [id])
+  decisions      ApprovalDecision[]
   purchaseOrder  PurchaseOrder?
   payment        Payment?
   outboxMessages OutboxMessage[]
 
+  @@index([sppgId, status])
+  @@index([runId])
   @@index([status, gate])
-  @@index([agentRunId])
   @@index([expiresAt])
+}
+
+/// One person's answer to one approval (T-38 decision 2).
+///
+/// A table rather than a JSON array on `Approval`, because the two rules that
+/// matter are both constraints a table can state and an array cannot: one
+/// decision per person (`@@unique`), and a decision that names the hash the
+/// decider's screen was showing. G4's two approvers are then two rows, so T-43
+/// needs no migration.
+model ApprovalDecision {
+  id         String               @id @default(cuid())
+  approvalId String
+  userId     String
+  /// The role held when the decision was made, not today's role on `User`.
+  role       UserRole
+  decision   ApprovalDecisionType
+  /// Required for REJECT: the agent re-plans against this sentence (US-2).
+  reason     String?
+  /// The hash the client sent back with the decision, which the endpoint had
+  /// to find equal to `Approval.payloadHash` (ADR-003).
+  payloadHashSeen String
+  createdAt  DateTime             @default(now())
+
+  approval Approval @relation(fields: [approvalId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id])
+
+  @@unique([approvalId, userId])
+  @@index([approvalId])
 }
 
 /// One agent task. State lives here rather than in memory, so a run can wait
@@ -609,6 +664,14 @@ model AgentRun {
 
   /// { steps: [{ id, tujuan, tool }] } as returned by the planning call.
   plan Json?
+
+  /// The service days the request named, as `["2027-01-04"]`.
+  ///
+  /// Stored because a run that resumes after an approval has to rebuild the
+  /// same system instruction it was given hours earlier (T-38 decision 6), and
+  /// the dates are part of it. Rebuilding with a different prompt would resume
+  /// a different conversation.
+  serviceDates Json?
 
   toolCallCount Int     @default(0)
   stoppedReason String?

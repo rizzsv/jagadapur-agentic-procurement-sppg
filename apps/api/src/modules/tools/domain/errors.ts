@@ -21,7 +21,22 @@ export type ToolErrorCode =
   // A service date with no menu day behind it. Reported rather than treated as
   // "nothing to buy": a typo in a date must not look like a period that needs
   // no shopping, least of all to a tool that replaces the drafts.
-  | 'SERVICE_DATE_NOT_FOUND';
+  | 'SERVICE_DATE_NOT_FOUND'
+  // The approval gate's refusals (T-38, BACKEND.md §5.3). They are tool error
+  // codes as well as HTTP codes because the model has to read them: a refused
+  // external action is an observation it can act on, not a crash
+  // (AI_AGENT.md §7).
+  | 'APPROVAL_REQUIRED'
+  | 'APPROVAL_EXPIRED'
+  | 'APPROVAL_CONSUMED'
+  | 'APPROVAL_HASH_MISMATCH'
+  // Refusals `request_approval` itself can return. `COMPLIANCE_REQUIRED` is
+  // the one the agent acts on most: it means "run check_compliance over these
+  // drafts first", which is a step it can take (AI_AGENT.md §3).
+  | 'COMPLIANCE_REQUIRED'
+  | 'APPROVAL_TARGET_EMPTY'
+  | 'APPROVAL_GATE_UNSUPPORTED'
+  | 'APPROVAL_RUN_REQUIRED';
 
 export class ToolError extends Error {
   public readonly code: ToolErrorCode;

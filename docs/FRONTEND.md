@@ -131,6 +131,74 @@ Wajib memuat, urut dari atas:
 
 Kirim `payloadHash` yang ditampilkan bersama keputusan.
 
+### `GET /approvals/:id` — field yang dipakai kartu (T-38)
+
+```jsonc
+{
+  "id": "…",
+  "runId": "…",
+  "gate": "G1",
+  "status": "PENDING",            // PENDING | APPROVED | REJECTED | EXPIRED | CONSUMED
+  "summary": "G1 · Kirim 15 PO, total Rp27.612.000",   // baris 1 kartu
+  "payloadHash": "4f3c…",         // 64 karakter; tampilkan 8 pertama (baris 5)
+  "requiredRoles": ["KEPALA_SPPG"],
+  "createdAt": "2027-01-04T03:00:00.000Z",
+  "expiresAt": "2027-01-04T15:00:00.000Z",             // baris 5
+  "decidedAt": null,
+  "consumedAt": null,
+  "consumedByTool": null,
+  "agentReason": "Draf PO 4 Januari sudah lolos pemeriksaan aturan.",  // baris 4
+  "payload": {                    // baris 3, ringkasan isi
+    "gate": "G1",
+    "periodId": "…",
+    "runId": "…",
+    "ruleConfigVersion": 1,
+    "orderCount": 15,
+    "grandTotalRupiah": "27612000",
+    "complianceVerdict": "PASS_WITH_WARNINGS",
+    "failedRuleCodes": [],
+    "orders": [
+      {
+        "poDraftId": "…",
+        "number": "PO-2027-0001",
+        "supplierCode": "SUP-A",
+        "supplierName": "CV Tani Makmur",
+        "serviceDates": ["2027-01-04"],
+        "totalRupiah": "1560000",
+        "lines": [
+          {
+            "lineId": "l1",
+            "ingredientCode": "BERAS-PREMIUM",
+            "listingName": "Beras premium 25kg",
+            "quantity": "120.000",
+            "unit": "KG",
+            "unitPriceRupiah": "13000",
+            "lineTotalRupiah": "1560000"
+          }
+        ]
+      }
+    ]
+  },
+  "decisions": [                  // kosong sampai ada yang memutuskan
+    { "userId": "…", "role": "KEPALA_SPPG", "decision": "APPROVE", "reason": null,
+      "payloadHashSeen": "4f3c…", "createdAt": "2027-01-04T06:00:00.000Z" }
+  ],
+  "context": {                    // baris 4: aturan yang gagal
+    "complianceVerdict": "PASS_WITH_WARNINGS",
+    "failedRuleCodes": [],
+    "checkedAt": "2027-01-04T05:59:00.000Z"
+  }
+}
+```
+
+Semua uang adalah **string digit rupiah** dan semua kuantitas string 3 desimal — format, jangan hitung di kartu. Skemanya ada di `@dapurjaga/shared`: `ApprovalDetailSchema`, `ApprovalListSchema`, `ApprovalDecisionRequestSchema`, `ApprovalDecisionResponseSchema`.
+
+**Jawaban keputusan** (`POST /approvals/:id/decision`) mengembalikan `{ approvalId, status, decidedAt, awaitingRoles, runStatus }`. `awaitingRoles` kosong berarti sudah lengkap; untuk G4 ia masih memuat peran kedua. `runStatus` `RESUMABLE` berarti agen akan melanjutkan begitu stream dibuka lagi.
+
+**Penolakan yang harus ditampilkan apa adanya** (BACKEND.md §3): 403 `SELF_APPROVAL_FORBIDDEN` dan `APPROVAL_ROLE_FORBIDDEN`, 409 `APPROVAL_ALREADY_DECIDED` dan `APPROVAL_CONSUMED`, 410 `APPROVAL_EXPIRED`, 422 `APPROVAL_HASH_MISMATCH` ("muat ulang kartu"), 400 `VALIDATION_ERROR` untuk `REJECT` tanpa alasan.
+
+**`approval.requested` bukan event terminal.** Stream tetap dibuka sesudahnya, karena `approval.decided` menyusul di stream yang sama saat seseorang memutuskan.
+
 ## 6. Gaya visual
 
 - Pakai token Tailwind + tema shadcn; jangan hardcode warna di komponen.

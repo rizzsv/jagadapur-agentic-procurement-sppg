@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 
+import { ApprovalModule } from '../approval/approval.module.js';
+import { ApprovalToolsService } from '../approval/application/approval-tools.service.js';
 import { AuditModule } from '../audit/audit.module.js';
 import { MockModule } from '../mock/mock.module.js';
 import { QuoteModule } from '../quote/quote.module.js';
@@ -28,9 +30,16 @@ import { ToolsRepository } from './tools.repository.js';
  * convenience: `ReadToolsService` writes nothing at all, `SourcingToolsService`
  * sends RFQs, and `AllocationService` is the only one that writes purchase
  * order drafts.
+ *
+ * `ApprovalModule` is imported for two things at once (T-38): `request_approval`
+ * joins the registry like any other source, and `ApprovalGateService` is bound
+ * to `APPROVAL_GATE`, which is what `runFromRegistry` consults before it lets an
+ * `external` tool run at all. The dependency points this way and only this way
+ * — the approval module imports no tools module — so the two can know about
+ * each other without a cycle.
  */
 @Module({
-  imports: [AuditModule, RulesModule, MockModule, QuoteModule],
+  imports: [ApprovalModule, AuditModule, RulesModule, MockModule, QuoteModule],
   providers: [
     ToolsRepository,
     AllocationRepository,
@@ -45,7 +54,13 @@ import { ToolsRepository } from './tools.repository.js';
       // `ToolRegistryService`, which only ever asks a source for its entries.
       provide: TOOL_REGISTRY_SOURCES,
       useFactory: (...sources: ToolRegistrySource[]): ToolRegistrySource[] => sources,
-      inject: [ReadToolsService, SourcingToolsService, AllocationService, ComplianceService],
+      inject: [
+        ReadToolsService,
+        SourcingToolsService,
+        AllocationService,
+        ComplianceService,
+        ApprovalToolsService,
+      ],
     },
     ToolRegistryService,
   ],

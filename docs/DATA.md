@@ -54,12 +54,41 @@
 | Perencanaan | `Period`, `MenuPlan`, `Ingredient`, `ReferencePrice`, `StockItem` |
 | Pemasok | `Supplier` (isLocal, bankAccountHash), `Quote` |
 | Transaksi | `PurchaseOrder`, `GoodsReceipt`, `Invoice`, `Payment` |
-| Kontrol | `Approval`, `AgentRun`, `AgentStep`, `AuditEvent` |
+| Kontrol | `Approval`, `ApprovalDecision` (model ke-21, T-38), `AgentRun`, `AgentStep`, `AuditEvent` |
 | Integrasi | `OutboxMessage` (model ke-18; dipakai di kedua jalur ADR-004) |
 | Parameter | `RuleConfig` (model ke-19; parameter R1–R10 berversi, ADR-008) |
 | Batas laju | `RfqDispatch` (model ke-20; satu baris mengklaim satu hari untuk satu pemasok, T-28) |
 
-T-20 di sheet masih menulis 17 model → OutboxMessage ditambah di T-20, `RuleConfig` di T-26, `RfqDispatch` di T-28. Jumlah sekarang **20**.
+T-20 di sheet masih menulis 17 model → OutboxMessage ditambah di T-20, `RuleConfig` di T-26, `RfqDispatch` di T-28, `ApprovalDecision` di T-38. Jumlah sekarang **21**.
+
+### `Approval` dan `ApprovalDecision` (T-38)
+
+| Kolom `Approval` | Isi |
+|---|---|
+| `gate` | `G1`…`G5` |
+| `status` | `PENDING` → `APPROVED` \| `REJECTED` \| `EXPIRED`, lalu `APPROVED` → `CONSUMED` |
+| `payload` | Cuplikan isi yang ditandatangani, dibangun **server-side dari basis data**, bukan dari argumen model |
+| `payloadHash` | `sha256(canonicalJson(payload))`, fungsi yang sama dengan rantai audit (ADR-003) |
+| `summary` | Satu baris untuk antrean dan kartu: "G1 · Kirim 15 PO, total Rp27.612.000" |
+| `agentReason` | Alasan agen meminta, dari argumen `request_approval` |
+| `requiredRoles` | `UserRole[]`. G1/G2/G3/G5 `[KEPALA_SPPG]`, G4 `[KEPALA_SPPG, MITRA]` |
+| `createdById` | Orang yang memulai run — pembanding maker-checker |
+| `expiresAt` | `createdAt + 12 jam`, dari clock yang disuntik |
+| `consumedAt`, `consumedByTool` | Terisi saat satu tool eksternal memakainya, sekali |
+| `failedRules` | Tetap ada untuk pengecualian G2 yang dibaca `ComplianceRepository` |
+
+`requiredRoles` disimpan **di barisnya**, bukan disimpulkan dari `gate` saat dibaca: siapa yang boleh memutuskan adalah fakta tentang approval itu pada saat ia dibuat, dan aturan per gerbang bisa berubah antara permintaan dan keputusan.
+
+| Kolom `ApprovalDecision` | Isi |
+|---|---|
+| `userId`, `role` | Siapa memutuskan, dengan peran yang ia pegang **saat itu** |
+| `decision` | `APPROVE` \| `REJECT` |
+| `reason` | Wajib ≥ 5 karakter untuk `REJECT` |
+| `payloadHashSeen` | Hash yang benar-benar dilihat pemutus |
+
+Unik pada `(approvalId, userId)`: satu orang satu keputusan. Itulah yang membuat "dua penyetuju berbeda" untuk G4 berarti dua orang, bukan satu orang dua kali.
+
+`Approval.payload` **tidak pernah memuat nomor rekening**: kartunya dirender di peramban, dan rekening di dalam muatan adalah rekening di dalam page source penyetuju, lalu di dalam `data` jejak audit sesudahnya (SECURITY.md).
 
 `RfqDispatch` ada karena batas "1 RFQ per pemasok per hari" tidak bisa dinyatakan di `Quote`: satu RFQ mencakup beberapa bahan sehingga menulis beberapa baris Quote, dan kunci unik `Quote` per periode, bukan per hari kalender. Indeks unik `(supplierId, dispatchDate)` **adalah** batas itu, dan `dispatchDate` adalah hari kalender Asia/Jakarta sebagai `DATE` (BACKEND.md §6c).
 

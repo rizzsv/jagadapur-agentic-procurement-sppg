@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { AgentPlan, AgentRunStatus, AgentPhase, ToolName, UserRole } from '@dapurjaga/shared';
+import { z } from 'zod';
 
 import { AuditService } from '../../audit/application/audit.service.js';
 import type { AuditRecordInput } from '../../audit/domain/event.js';
@@ -40,10 +41,26 @@ export interface CreateRunInput {
   startedAt: Date;
   createdById: string;
   goal: string;
+  /** The days the request named, kept so a resumed run rebuilds the same prompt. */
+  serviceDates: readonly string[];
   promptVersion: string;
   model: string;
   ruleConfigVersion: number;
   mode: 'LIVE' | 'REPLAY' | 'MANUAL';
+}
+
+/** Everything `Orchestrator.resume` needs to rebuild a paused run (T-38). */
+export interface ResumeTargetRow {
+  runId: string;
+  status: AgentRunStatus;
+  goal: string;
+  serviceDates: string[];
+  sppgId: string;
+  sppgName: string;
+  periodId: string;
+  ruleConfigVersion: number;
+  /** The run's own clock, so a resumed run reads the same day it planned for. */
+  startedAt: Date;
 }
 
 export interface RecordStepInput {
@@ -156,6 +173,7 @@ export class AgentRunRepository {
           periodId: input.periodId,
           createdById: input.createdById,
           goal: input.goal,
+          serviceDates: [...input.serviceDates],
           status: 'PLANNING',
           phase: 'PLAN',
           mode: input.mode,
@@ -316,9 +334,87 @@ export class AgentRunRepository {
         select: { id: true },
       });
 
+      if (input.type === 'TOOL_CALL') {
+        // Counted as it happens, not only when the run finishes (T-38).
+        //
+        // A run that pauses on an approval never reaches `finishRun`, and
+        // before this the column stayed at zero for as long as the gate was
+        // open — so the panel read "0 tool call" for a run that had just made
+        // eight. The orchestrator still writes the absolute figure when it
+        // finishes, and the two agree because a resumed run restores its count
+        // from these same rows.
+        await tx.agentRun.update({
+          where: { id: input.agentRunId },
+          data: { toolCallCount: { increment: 1 } },
+        });
+      }
+
       if (input.audit !== null) {
         await this.audit.record(tx, { ...input.audit, stepId: step.id });
       }
+    });
+  }
+
+  /**
+   * The paused run, as `resume` needs it (T-38 decision 6).
+   *
+   * `startedAt` comes back as the run's clock rather than `now`, so a run that
+   * resumes twelve hours later still reads the service day it planned for and
+   * the mock still answers the same way. A resumed run that silently moved to
+   * today would be a different run wearing the same id (NFR-3).
+   */
+  public async findResumeTarget(runId: string): Promise<ResumeTargetRow | null> {
+    const run = await this.prisma.agentRun.findUnique({
+      where: { id: runId },
+      select: {
+        id: true,
+        status: true,
+        goal: true,
+        serviceDates: true,
+        periodId: true,
+        ruleConfigVersion: true,
+        startedAt: true,
+        period: { select: { sppgId: true, sppg: { select: { name: true } } } },
+      },
+    });
+    if (run === null) {
+      return null;
+    }
+
+    const dates = z.array(z.string()).safeParse(run.serviceDates);
+    return {
+      runId: run.id,
+      status: run.status,
+      goal: run.goal,
+      serviceDates: dates.success ? dates.data : [],
+      sppgId: run.period.sppgId,
+      sppgName: run.period.sppg.name,
+      periodId: run.periodId,
+      ruleConfigVersion: run.ruleConfigVersion,
+      startedAt: run.startedAt,
+    };
+  }
+
+  /**
+   * Every turn of a run, with Gemini's own content, for a resume (T-38).
+   *
+   * The one read in this repository that selects `modelContent`, and it does
+   * not serve it over the API: a paused run is continued by replaying those
+   * turns verbatim, because a thought signature rebuilt from text is rejected
+   * on exactly this path (AI_AGENT.md §6). It goes from the database into the
+   * next request to Gemini and nowhere else.
+   */
+  public async findStepsForResume(runId: string): Promise<StoredStepRow[]> {
+    return this.prisma.agentStep.findMany({
+      where: { agentRunId: runId },
+      orderBy: { sequence: 'asc' },
+      select: {
+        type: true,
+        toolName: true,
+        result: true,
+        isError: true,
+        modelContent: true,
+      },
     });
   }
 
@@ -424,6 +520,14 @@ const FINISH_ACTIONS: Partial<Record<AgentRunStatus, AuditRecordInput['action']>
  */
 function toJson(value: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull {
   return value ?? Prisma.DbNull;
+}
+
+export interface StoredStepRow {
+  type: string;
+  toolName: string | null;
+  result: unknown;
+  isError: boolean;
+  modelContent: unknown;
 }
 
 export interface AgentStepRow {

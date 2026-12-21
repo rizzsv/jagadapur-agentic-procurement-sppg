@@ -41,6 +41,11 @@
             "id": "s7",
             "tujuan": "Periksa aturan atas draf",
             "tool": "check_compliance"
+          },
+          {
+            "id": "s8",
+            "tujuan": "Minta persetujuan G1 sebelum PO dikirim",
+            "tool": "request_approval"
           }
         ]
       },
@@ -223,15 +228,42 @@
     }
   },
   {
-    "event": "run.completed",
+    "event": "step.started",
     "data": {
-      "event": "run.completed",
+      "event": "step.started",
       "runId": "run-golden-2027-01-04",
       "at": "2027-01-03T17:00:15.000Z",
-      "status": "COMPLETED",
-      "phase": "SOURCE",
-      "toolCallCount": 7,
-      "summary": "Belanja 4 Januari sudah dialokasikan dari penawaran yang masuk.\nAlokasi: OK, 15 pemasok, pangsa terbesar 1669 basis poin, 15 draf PO, 0 baris butuh pengecualian harga.\nPemeriksaan aturan terakhir: PASS_WITH_WARNINGS."
+      "sequence": 8,
+      "toolName": "request_approval",
+      "planStepId": null
+    }
+  },
+  {
+    "event": "step.completed",
+    "data": {
+      "event": "step.completed",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:16.000Z",
+      "sequence": 8,
+      "toolName": "request_approval",
+      "ok": true,
+      "summary": "request_approval selesai",
+      "errorCode": null,
+      "durationMs": 0
+    }
+  },
+  {
+    "event": "approval.requested",
+    "data": {
+      "event": "approval.requested",
+      "runId": "run-golden-2027-01-04",
+      "at": "2027-01-03T17:00:17.000Z",
+      "approvalId": "apr-golden-2027-01-04-g1",
+      "gate": "G1",
+      "summary": "G1 · Kirim 15 PO, total Rp25.776.112",
+      "payloadHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "expiresAt": "2027-01-04T15:00:00.000Z",
+      "requiredRoles": ["KEPALA_SPPG"]
     }
   }
 ]

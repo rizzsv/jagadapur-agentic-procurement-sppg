@@ -8,6 +8,7 @@ import type { Env } from './config/env.schema.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
 import { RolesGuard } from './common/guards/roles.guard.js';
 import { AgentModule } from './modules/agent/agent.module.js';
+import { ApprovalModule } from './modules/approval/approval.module.js';
 import { AuditModule } from './modules/audit/audit.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { DashboardModule } from './modules/dashboard/dashboard.module.js';
@@ -44,6 +45,7 @@ export class AppModule {
         DashboardModule,
         RulesModule,
         MockModule,
+        ApprovalModule,
         ToolsModule,
         AgentModule,
         // The mock services themselves are always registered: a tool calls

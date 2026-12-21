@@ -15,7 +15,14 @@
 import { z } from 'zod';
 
 import { AgentPlanSchema } from './plan.js';
-import { AgentRunStatusSchema, AgentPhaseSchema } from '../enums.js';
+import { ApprovalDecisionTypeSchema } from '../approval/gate.js';
+import {
+  AgentRunStatusSchema,
+  AgentPhaseSchema,
+  ApprovalGateSchema,
+  ApprovalStatusSchema,
+  UserRoleSchema,
+} from '../enums.js';
 import { ToolNameSchema } from '../tools/tool-declaration.js';
 
 /** The SSE event names, which are also the `event:` field on the wire. */
@@ -23,6 +30,8 @@ export const AgentEventNameSchema = z.enum([
   'plan.created',
   'step.started',
   'step.completed',
+  'approval.requested',
+  'approval.decided',
   'run.completed',
   'run.failed',
   'run.stopped',
@@ -71,6 +80,50 @@ export const StepCompletedEventSchema = z.strictObject({
   durationMs: z.int().nonnegative(),
 });
 
+/**
+ * A gate opened and the run stopped (T-38 decision 5, FRONTEND.md §4).
+ *
+ * Carries exactly what the panel badge and the approval card's first paint
+ * need, and nothing that would put the orders themselves on the wire twice: the
+ * payload is read from `GET /approvals/:id` by whoever is allowed to decide,
+ * which is not necessarily whoever is watching the run.
+ */
+export const ApprovalRequestedEventSchema = z.strictObject({
+  event: z.literal('approval.requested'),
+  runId: runIdSchema,
+  at: atSchema,
+  approvalId: z.string().min(1),
+  gate: ApprovalGateSchema,
+  /** The card's title line, e.g. `G1 · Kirim 15 PO, total Rp27.612.000`. */
+  summary: z.string().min(1).max(200),
+  payloadHash: z.string().length(64),
+  expiresAt: atSchema,
+  requiredRoles: z.array(UserRoleSchema).min(1),
+});
+
+/**
+ * Somebody decided (decision 6).
+ *
+ * `status` is the approval's, not the decision's: for G4 the first APPROVE
+ * leaves it `PENDING`, and a panel that read the decision alone would announce
+ * a payment as approved when one of two approvers had signed.
+ *
+ * The rejection reason travels because the panel shows it and the agent is
+ * about to be handed the same sentence as its new constraint (US-2). It is
+ * written by a signed-in approver, not by a supplier.
+ */
+export const ApprovalDecidedEventSchema = z.strictObject({
+  event: z.literal('approval.decided'),
+  runId: runIdSchema,
+  at: atSchema,
+  approvalId: z.string().min(1),
+  gate: ApprovalGateSchema,
+  decision: ApprovalDecisionTypeSchema,
+  decidedByRole: UserRoleSchema,
+  status: ApprovalStatusSchema,
+  reason: z.string().max(500).nullable(),
+});
+
 export const RunCompletedEventSchema = z.strictObject({
   event: z.literal('run.completed'),
   runId: runIdSchema,
@@ -104,6 +157,8 @@ export const AgentEventSchema = z.discriminatedUnion('event', [
   PlanCreatedEventSchema,
   StepStartedEventSchema,
   StepCompletedEventSchema,
+  ApprovalRequestedEventSchema,
+  ApprovalDecidedEventSchema,
   RunCompletedEventSchema,
   RunFailedEventSchema,
   RunStoppedEventSchema,
@@ -113,11 +168,21 @@ export type AgentEvent = z.infer<typeof AgentEventSchema>;
 export type PlanCreatedEvent = z.infer<typeof PlanCreatedEventSchema>;
 export type StepStartedEvent = z.infer<typeof StepStartedEventSchema>;
 export type StepCompletedEvent = z.infer<typeof StepCompletedEventSchema>;
+export type ApprovalRequestedEvent = z.infer<typeof ApprovalRequestedEventSchema>;
+export type ApprovalDecidedEvent = z.infer<typeof ApprovalDecidedEventSchema>;
 export type RunCompletedEvent = z.infer<typeof RunCompletedEventSchema>;
 export type RunFailedEvent = z.infer<typeof RunFailedEventSchema>;
 export type RunStoppedEvent = z.infer<typeof RunStoppedEventSchema>;
 
-/** The events after which no further event arrives on a stream. */
+/**
+ * The events after which no further event arrives on a stream.
+ *
+ * `approval.requested` is deliberately **not** one of them, although the run
+ * stops there. A run waiting on a gate is paused, not finished: the next thing
+ * the panel must see is `approval.decided`, on the same stream, possibly hours
+ * later (ARCHITECTURE.md §1.4). Treating the pause as terminal would close the
+ * stream at exactly the moment a human is expected to act on it.
+ */
 export const TERMINAL_AGENT_EVENTS: readonly AgentEventName[] = [
   'run.completed',
   'run.failed',

@@ -21,6 +21,13 @@ export const AuditActionSchema = z.enum([
   'RFQ_DISPATCHED',
   'PO_DRAFTS_CREATED',
   'COMPLIANCE_CHECKED',
+  // The approval gate (T-38). `APPROVAL_DECIDED` is the only one a person
+  // causes; the rest are the agent or the system acting on a gate.
+  'APPROVAL_REQUESTED',
+  'APPROVAL_DECIDED',
+  'APPROVAL_EXPIRED',
+  'APPROVAL_CONSUMED',
+  'APPROVAL_GATE_REJECTED',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 
