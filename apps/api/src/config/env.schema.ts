@@ -107,6 +107,33 @@ export const EnvSchema = z
     GEMINI_FALLBACK_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
     GEMINI_API_KEY: z.string().min(1).optional(),
 
+    /**
+     * How long the model may think before answering (KAN-21).
+     *
+     * The first live run spent 163 seconds on the planning turn alone, for
+     * 1.776 input tokens and 318 output tokens, and the run was stopped by its
+     * own five-minute limit after two tool calls. Nothing was wrong with the
+     * prompt: the model was thinking, and gemini-3's default thinking budget is
+     * dynamic, which means "as long as it likes".
+     *
+     * `low` by default, because the PRD asks for menu→G1 inside five minutes
+     * and a run has eight turns to make. Raise it when a run needs to reason
+     * harder and the clock allows; `minimal` is the floor the model accepts.
+     */
+    GEMINI_THINKING_LEVEL: z.enum(['minimal', 'low', 'medium', 'high', 'xhigh']).default('low'),
+
+    /**
+     * How long one model call may take before it is abandoned.
+     *
+     * A turn that never comes back used to be unstoppable: the run's time limit
+     * is checked between turns, so a single slow call ran past five minutes
+     * with nobody able to interrupt it. Abandoning the call turns that into a
+     * `SERVER_ERROR`, which the retry ladder and the fallback model already
+     * know how to answer — and the fallback answered the live run's failed turn
+     * in one second (AI_AGENT.md §6).
+     */
+    GEMINI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(45_000),
+
     /** At least 32 bytes of randomness (INFRA.md §2). */
     JWT_SECRET: z.string().min(32, 'JWT_SECRET minimal 32 karakter').optional(),
 

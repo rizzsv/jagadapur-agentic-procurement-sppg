@@ -18,6 +18,7 @@ import {
   type AgentRunRow,
   type RunTargetRow,
 } from '../infrastructure/agent-run.repository.js';
+import { canTransition } from '../domain/run-state.js';
 import { PROMPT_VERSION } from '../prompts/system.js';
 
 import { AgentRunSupport } from './agent-run-support.js';
@@ -129,6 +130,50 @@ export class AgentRunService {
 
   public stream(runId: string): Observable<AgentEvent> {
     return this.support.events.stream(runId);
+  }
+
+  /**
+   * Stops a run that is still going, from outside the loop (KAN-21 decision 5).
+   *
+   * For the one caller that has no other way to end one: the live smoke script,
+   * whose watch can time out while the orchestrator is still awaiting a model
+   * in the background. Closing the process then left the row `RUNNING` for
+   * ever, which is a lie about a run nobody is driving any more.
+   *
+   * A no-op on a run that has already finished, so a race with the loop's own
+   * ending is a shrug rather than a state-machine error. It does not interrupt
+   * the loop: the orchestrator discovers the row changed when it next writes.
+   */
+  public async stop(runId: string, reason: string): Promise<boolean> {
+    const run = await this.runs.findStopTarget(runId);
+    if (run === null) {
+      throw new NotFoundException({
+        error: { code: 'AGENT_RUN_NOT_FOUND', message: `Run ${runId} tidak ada`, details: {} },
+      });
+    }
+    if (!canTransition(run.status, 'STOPPED')) {
+      return false;
+    }
+
+    await this.runs.finishRun({
+      sppgId: run.sppgId,
+      runId,
+      status: 'STOPPED',
+      phase: run.phase,
+      toolCallCount: run.toolCallCount,
+      stoppedReason: reason,
+      errorCode: null,
+      errorMessage: null,
+      finishedAt: new Date(),
+    });
+    this.support.events.emit({
+      event: 'run.stopped',
+      runId,
+      at: new Date().toISOString(),
+      reason,
+      toolCallCount: run.toolCallCount,
+    });
+    return true;
   }
 
   /**

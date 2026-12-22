@@ -22,6 +22,7 @@ import {
   type LlmContent,
   type LlmFunctionCall,
   type LlmTurnResult,
+  type LlmUsage,
 } from '../domain/llm-port.js';
 import {
   approvalDecisionObservation,
@@ -181,6 +182,7 @@ export class Orchestrator {
         model: turn.model,
         promptTokens: turn.usage?.promptTokens ?? null,
         responseTokens: turn.usage?.responseTokens ?? null,
+        thoughtTokens: turn.usage?.thoughtTokens ?? null,
         // The planning turn's own event is `AGENT_PLAN_CREATED`, written with
         // the plan below. A rejected attempt writes no event: nothing changed.
         audit: null,
@@ -240,6 +242,7 @@ export class Orchestrator {
         emit,
         turnContent: turn.content,
         deferred: turn.functionCalls.slice(1),
+        usage: turn.usage,
       });
       if (paused !== null) {
         return paused;
@@ -291,6 +294,14 @@ export class Orchestrator {
     turnContent: LlmContent;
     /** The other calls in the same turn, which this loop does not run. */
     deferred: readonly LlmFunctionCall[];
+    /**
+     * What the turn that made this call cost.
+     *
+     * Recorded on the step, which it was not before: every tool-call row said
+     * `promptTokens: null`, so a run's tokens and its thinking time were
+     * invisible on exactly the eight rows that spend them (KAN-21 decision 4).
+     */
+    usage: LlmUsage | null;
   }): Promise<RunOutcome | null> {
     const { session, call, emit } = request;
     const sequence = session.nextSequence();
@@ -326,8 +337,9 @@ export class Orchestrator {
       startedAt: new Date(startedAt),
       durationMs,
       model: session.model,
-      promptTokens: null,
-      responseTokens: null,
+      promptTokens: request.usage?.promptTokens ?? null,
+      responseTokens: request.usage?.responseTokens ?? null,
+      thoughtTokens: request.usage?.thoughtTokens ?? null,
       audit: this.toolAudit({ session, call, observation, durationMs }),
     });
 
@@ -536,6 +548,23 @@ export class Orchestrator {
   }
 
   private async fail(session: RunSession, error: unknown, emit: Emit): Promise<RunOutcome> {
+    // A run that is out of time stopped; it did not fail.
+    //
+    // The limit used to be checked only between turns, so a turn that hung for
+    // three minutes ran past five minutes unchallenged. The adapter now
+    // abandons such a call, which arrives here as an error — and reporting
+    // "the model did not answer" for a run whose real problem is that its time
+    // is up would put the blame in the wrong place. The user sees the same
+    // `run.stopped` reason they would have seen had the breach been noticed
+    // one turn earlier (AI_AGENT.md §2, KAN-21 decision 3).
+    const breach = findLimitBreach(session.progress(this.runtime.clock()), this.runtime.limits);
+    if (breach?.limit === 'DURATION') {
+      this.logger.warn(
+        `Run ${session.runId} kehabisan waktu di tengah giliran; dihentikan, bukan digagalkan.`,
+      );
+      return this.stop(session, breach.reason, emit);
+    }
+
     const code = error instanceof LlmError ? error.code : 'RUN_FAILED';
     const ourMessage =
       error instanceof Error ? error.message : 'Run gagal karena kesalahan tak terduga.';
@@ -590,6 +619,11 @@ export class Orchestrator {
       systemInstruction: session.systemPrompt,
       contents: session.history,
       tools,
+      // What is left of the run, handed to the adapter so the limit bites
+      // *inside* a turn as well as between turns. A model that has not
+      // answered by the time the run is out of time has nothing useful left to
+      // say (AI_AGENT.md §2, KAN-21 decision 3).
+      budgetMs: this.remainingMs(session, startedAt),
     });
     session.lastTurnMs = Math.max(0, this.runtime.clock().getTime() - startedAt.getTime());
     session.push(result.content);
@@ -601,6 +635,12 @@ export class Orchestrator {
       await this.runs.setModel(session.runId, result.model);
     }
     return result;
+  }
+
+  /** How long the run may still take, never below zero. */
+  private remainingMs(session: RunSession, now: Date): number {
+    const { elapsedMs } = session.progress(now);
+    return Math.max(0, this.runtime.limits.maxRunMs - elapsedMs);
   }
 
   private async recordModelMessage(session: RunSession, turn: LlmTurnResult): Promise<void> {
@@ -620,6 +660,7 @@ export class Orchestrator {
       model: turn.model,
       promptTokens: turn.usage?.promptTokens ?? null,
       responseTokens: turn.usage?.responseTokens ?? null,
+      thoughtTokens: turn.usage?.thoughtTokens ?? null,
       // No event: a model message changes nothing. The run's own ending is
       // recorded by `finishRun`.
       audit: null,

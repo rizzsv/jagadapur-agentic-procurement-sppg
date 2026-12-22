@@ -24,10 +24,11 @@
 
 import { NestFactory } from '@nestjs/core';
 import { Logger } from '@nestjs/common';
-import { isTerminalAgentEvent, type AgentRunDetail } from '@dapurjaga/shared';
+import { isTerminalAgentEvent, type AgentRunDetail, type AgentStepDetail } from '@dapurjaga/shared';
 
 import { AppModule } from '../app.module.js';
 import { parseEnv } from '../config/env.schema.js';
+import { AgentHistoryReader } from '../modules/agent/application/agent-history.reader.js';
 import { AgentRunService } from '../modules/agent/application/agent-run.service.js';
 import { AuthRepository } from '../modules/auth/auth.repository.js';
 
@@ -85,9 +86,23 @@ async function main(): Promise<number> {
 
     const watched = await watch(runs, started.runId, logger);
     const elapsedMs = Date.now() - startedAt;
-    const detail = await runs.findOne(started.runId);
 
-    report(detail, elapsedMs, logger);
+    // A run nobody is driving any more must not be left saying `RUNNING`.
+    // The watch gives up at six minutes; the orchestrator's own limit should
+    // have ended the run a minute before that, so reaching here means
+    // something is genuinely wedged (KAN-21 decision 5).
+    if (watched === 'TIMEOUT') {
+      const stopped = await runs.stop(
+        started.runId,
+        'Smoke test berhenti menunggu setelah enam menit; run dihentikan dari luar loop.',
+      );
+      logger.warn(stopped ? 'Run dihentikan sebagai STOPPED.' : 'Run sudah selesai sendiri.');
+    }
+
+    const detail = await runs.findOne(started.runId);
+    const steps = await app.get(AgentHistoryReader).findSteps(started.runId);
+
+    report({ detail, steps: steps.steps, elapsedMs }, logger);
 
     // A non-zero exit on a run that did not get where it should, so this is
     // usable as a check before a demo and not only as something to read.
@@ -111,19 +126,31 @@ async function main(): Promise<number> {
  * the one line that was missing when the first live run died on a bare
  * `INVALID_REQUEST` (KAN-21 decision 4).
  */
-function report(detail: AgentRunDetail, elapsedMs: number, logger: Logger): void {
+function report(
+  run: { detail: AgentRunDetail; steps: readonly AgentStepDetail[]; elapsedMs: number },
+  logger: Logger,
+): void {
+  const { detail, steps, elapsedMs } = run;
   logger.log(
     `Run selesai: status ${detail.status}, ${String(detail.toolCallCount)} panggilan tool, ${String(detail.steps.length)} langkah tercatat, model ${detail.model}, prompt ${detail.promptVersion}.`,
   );
   logger.log(`Total dari mulai sampai berhenti: ${seconds(elapsedMs)}.`);
 
-  for (const step of detail.steps) {
+  for (const step of steps) {
     const tool = step.toolName ?? '—';
     const took = step.durationMs === null ? 'durasi tidak tercatat' : seconds(step.durationMs);
     const failure = step.ok ? '' : ` [${step.errorCode ?? 'GAGAL'}]`;
-    logger.log(`  #${String(step.sequence)} ${step.type} ${tool} (${took})${failure}`);
+    logger.log(
+      `  #${String(step.sequence)} ${step.type} ${tool} (${took}) ${step.model ?? 'tanpa model'}${failure}`,
+    );
+    logger.log(`      ${tokensOf(step)}`);
     logger.log(`      ${step.summary}`);
+    if (step.errorMessage !== null) {
+      logger.log(`      ${step.errorMessage}`);
+    }
   }
+
+  logger.log(`Giliran paling lambat: ${slowest(steps)}.`);
 
   if (detail.errorMessage !== null) {
     logger.error(`Alasan gagal: ${detail.errorCode ?? 'RUN_FAILED'} — ${detail.errorMessage}`);
@@ -135,6 +162,42 @@ function report(detail: AgentRunDetail, elapsedMs: number, logger: Logger): void
 
 function seconds(ms: number): string {
   return `${(ms / 1_000).toFixed(1)} detik`;
+}
+
+/**
+ * What one turn cost in tokens, thinking included.
+ *
+ * The thinking count is the point of printing any of this: the live run spent
+ * 163 detik producing 318 tokens of answer, and only the thinking count says
+ * where the rest of the time went (KAN-21 decision 4).
+ */
+function tokensOf(step: AgentStepDetail): string {
+  if (step.promptTokens === null && step.responseTokens === null && step.thoughtTokens === null) {
+    return 'token tidak dilaporkan';
+  }
+  return [
+    `masuk ${count(step.promptTokens)}`,
+    `keluar ${count(step.responseTokens)}`,
+    `berpikir ${count(step.thoughtTokens)}`,
+  ].join(', ');
+}
+
+function count(value: number | null): string {
+  return value === null ? '—' : value.toLocaleString('id-ID');
+}
+
+/** The turn worth looking at first when a run misses its five minutes. */
+function slowest(steps: readonly AgentStepDetail[]): string {
+  let worst: AgentStepDetail | null = null;
+  for (const step of steps) {
+    if (step.durationMs !== null && (worst === null || step.durationMs > (worst.durationMs ?? 0))) {
+      worst = step;
+    }
+  }
+  if (worst === null) {
+    return 'tidak ada durasi yang tercatat';
+  }
+  return `#${String(worst.sequence)} ${worst.type} ${worst.toolName ?? '—'} (${seconds(worst.durationMs ?? 0)}, berpikir ${count(worst.thoughtTokens)} token)`;
 }
 
 /** Follows the stream until the run ends, pauses at a gate, or the watch times out. */

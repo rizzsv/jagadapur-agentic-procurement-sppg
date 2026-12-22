@@ -24,6 +24,8 @@ const REQUEST: LlmTurnRequest = {
   systemInstruction: 'Peran: agen pengadaan.',
   contents: [{ role: 'user', parts: [{ text: 'Susun rencana.' }] }],
   tools: [{ name: 'get_menu_plan', description: 'menu', parameters: { type: 'object' } }],
+  // No ceiling from the run: these tests are about the adapter's own.
+  budgetMs: null,
 };
 
 function envWith(overrides: Partial<Env> = {}): ConfigService {
@@ -31,6 +33,10 @@ function envWith(overrides: Partial<Env> = {}): ConfigService {
     GEMINI_MODEL: 'model-utama',
     GEMINI_FALLBACK_MODEL: 'model-cadangan',
     GEMINI_API_KEY: 'kunci-palsu-untuk-test',
+    // The same defaults `parseEnv` would supply. Spelled out because this
+    // helper builds an `Env` by hand and the adapter now reads both.
+    GEMINI_THINKING_LEVEL: 'low',
+    GEMINI_TIMEOUT_MS: 45_000,
     AGENT_MODE: 'live',
     ...overrides,
   } as Env);
@@ -45,10 +51,27 @@ function answer(text: string, modelVersion = 'model-utama'): GenerateContentResp
   } as unknown as GenerateContentResponse;
 }
 
+/** An answer that reports thinking tokens, as the live run's did. */
+function thinkingAnswer(): GenerateContentResponse {
+  return {
+    candidates: [{ content: { role: 'model', parts: [{ text: '{"steps":[]}' }] } }],
+    modelVersion: 'model-utama',
+    usageMetadata: {
+      promptTokenCount: 1_776,
+      candidatesTokenCount: 318,
+      totalTokenCount: 4_194,
+      thoughtsTokenCount: 2_100,
+    },
+    functionCalls: [],
+  } as unknown as GenerateContentResponse;
+}
+
 /** An adapter whose SDK call is a script. Records which model was asked. */
 class FakeGemini extends GeminiLlmAdapter {
   public readonly asked: string[] = [];
   public readonly slept: number[] = [];
+  /** Every set of parameters the SDK would have been called with. */
+  public readonly params: GenerateContentParameters[] = [];
 
   public constructor(
     config: ConfigService,
@@ -66,7 +89,47 @@ class FakeGemini extends GeminiLlmAdapter {
     const model = params.model;
     const attempt = this.asked.filter((name) => name === model).length;
     this.asked.push(model);
+    this.params.push(params);
     return Promise.resolve(this.script(model, attempt));
+  }
+}
+
+/**
+ * An adapter whose primary model never answers at all.
+ *
+ * The failure the deadline exists for: not an error, but silence. The call
+ * resolves only when its own abort signal fires, which is what a real hanging
+ * request does — and what no previous test could express, because the adapter
+ * had no deadline to fire.
+ */
+class HangingGemini extends FakeGemini {
+  public constructor(
+    config: ConfigService,
+    private readonly hangingModel: string,
+    answerWith: (model: string, attempt: number) => GenerateContentResponse,
+  ) {
+    super(config, answerWith);
+  }
+
+  protected override async send(
+    params: GenerateContentParameters,
+  ): Promise<GenerateContentResponse> {
+    if (params.model !== this.hangingModel) {
+      return super.send(params);
+    }
+    this.asked.push(params.model);
+    this.params.push(params);
+    const signal = params.config?.abortSignal;
+    if (signal === undefined) {
+      throw new Error(
+        'Adapter tidak mengirim abortSignal, jadi panggilan ini tidak bisa dibatalkan.',
+      );
+    }
+    return new Promise<GenerateContentResponse>((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        reject(signal.reason as Error);
+      });
+    });
   }
 }
 
@@ -230,6 +293,89 @@ describe('GeminiLlmAdapter', () => {
     expect(captured[0]?.config?.automaticFunctionCalling?.disable).toBe(true);
     expect(captured[0]?.config?.temperature).toBe(0.2);
     expect(captured[0]?.config?.systemInstruction).toBe(REQUEST.systemInstruction);
+  });
+
+  it('mengirim thinkingConfig sesuai GEMINI_THINKING_LEVEL', async () => {
+    // Left unsaid, gemini-3 thinks for as long as it likes, and the first live
+    // run spent 163 detik on one planning turn for 318 token jawaban (KAN-21).
+    const adapter = new FakeGemini(envWith({ GEMINI_THINKING_LEVEL: 'minimal' }), () =>
+      answer('{"steps":[]}'),
+    );
+
+    await adapter.generate(REQUEST);
+
+    expect(adapter.params[0]?.config?.thinkingConfig).toEqual({ thinkingLevel: 'MINIMAL' });
+  });
+
+  it('memakai level low kalau env tidak menyebut apa-apa', async () => {
+    const adapter = new FakeGemini(envWith(), () => answer('{"steps":[]}'));
+
+    await adapter.generate(REQUEST);
+
+    expect(adapter.params[0]?.config?.thinkingConfig).toEqual({ thinkingLevel: 'LOW' });
+  });
+
+  it('mencatat token berpikir yang dilaporkan model', async () => {
+    const adapter = new FakeGemini(envWith(), () => thinkingAnswer());
+
+    const result = await adapter.generate(REQUEST);
+
+    expect(result.usage).toEqual({
+      promptTokens: 1_776,
+      responseTokens: 318,
+      totalTokens: 4_194,
+      thoughtTokens: 2_100,
+    });
+  });
+
+  it('membatalkan panggilan yang melewati batas waktu lalu memakai model cadangan', async () => {
+    // The whole point of the deadline: a turn that never comes back used to be
+    // unstoppable, and the run died of old age with nothing to show. The
+    // fallback is a different model on a different quota — in the live run it
+    // answered in one second what the primary had not answered in three
+    // minutes.
+    const adapter = new HangingGemini(envWith({ GEMINI_TIMEOUT_MS: 1_000 }), 'model-utama', () =>
+      answer('{"steps":[]}', 'model-cadangan'),
+    );
+
+    const result = await adapter.generate(REQUEST);
+
+    expect(result.model).toBe('model-cadangan');
+    // Three attempts on the primary, each abandoned, then the fallback.
+    expect(adapter.asked).toEqual(['model-utama', 'model-utama', 'model-utama', 'model-cadangan']);
+  });
+
+  it('berhenti tanpa memanggil model kedua kalau sisa waktu run sudah habis', async () => {
+    // Decision 3: the run's clock outranks the adapter's. A run with nothing
+    // left must not spend another 45 seconds discovering that.
+    const adapter = new HangingGemini(envWith(), 'model-utama', () => answer('tidak dipakai'));
+
+    const failure = await adapter
+      .generate({ ...REQUEST, budgetMs: 0 })
+      .catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(LlmError);
+    expect(failure).toMatchObject({ code: 'SERVER_ERROR' });
+    expect(adapter.asked).toEqual([]);
+  });
+
+  it('memotong batas satu panggilan ke sisa waktu run kalau sisa waktu lebih pendek', async () => {
+    // The run's clock outranks the adapter's: 900 ms left means the call gets
+    // 900 ms, not the 60 detik this adapter is configured for, and once those
+    // are gone no further model is asked. The orchestrator then reports the
+    // run as stopped by its time limit rather than failed.
+    const adapter = new HangingGemini(envWith({ GEMINI_TIMEOUT_MS: 60_000 }), 'model-utama', () =>
+      answer('{"steps":[]}', 'model-cadangan'),
+    );
+
+    const startedAt = Date.now();
+    const failure = await adapter
+      .generate({ ...REQUEST, budgetMs: 900 })
+      .catch((error: unknown) => error);
+
+    expect(Date.now() - startedAt).toBeLessThan(10_000);
+    expect(failure).toMatchObject({ code: 'SERVER_ERROR' });
+    expect(adapter.asked).toEqual(['model-utama']);
   });
 
   it('menyimpan pesan asli Gemini di detail, bukan membuangnya', async () => {
