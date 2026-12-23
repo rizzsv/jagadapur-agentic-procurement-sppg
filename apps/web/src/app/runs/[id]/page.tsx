@@ -317,6 +317,16 @@ export default function AgentRunPage() {
     );
   }
 
+  const complianceSteps = steps.filter((s) => s.toolName === 'check_compliance');
+  const hadComplianceFail = complianceSteps.some(
+    (s) => s.status === 'error' || /gagal|melanggar|ditolak|fail/i.test(s.summary),
+  );
+  const lastComplianceStep = complianceSteps.at(-1) ?? null;
+  const selfRecoveredCompliance =
+    hadComplianceFail &&
+    lastComplianceStep?.status === 'ok' &&
+    !/gagal|melanggar|ditolak|fail/i.test(lastComplianceStep.summary);
+
   const streamBadge: { variant: 'pass' | 'warn' | 'fail' | 'neutral'; label: string } =
     streamState === 'streaming'
       ? { variant: 'pass', label: 'SSE Aktif' }
@@ -499,9 +509,16 @@ export default function AgentRunPage() {
                 <Wrench className="h-4 w-4 text-primary" aria-hidden="true" />
                 <CardTitle className="text-base">Timeline Pemanggilan Tool</CardTitle>
               </div>
-              <Badge variant="neutral" className="tabular text-xs">
-                {steps.length} langkah
-              </Badge>
+              <div className="flex items-center gap-1.5">
+                {selfRecoveredCompliance ? (
+                  <Badge variant="pass" className="border-none px-2.5 py-0.5 text-[11px]">
+                    Pemulihan Aturan: Merah → Hijau
+                  </Badge>
+                ) : null}
+                <Badge variant="neutral" className="tabular text-xs">
+                  {steps.length} langkah
+                </Badge>
+              </div>
             </div>
             <CardDescription>
               Setiap aksi baca, perhitungan aturan R1–R10, dan pengajuan gerbang tercatat berurutan.
@@ -515,38 +532,65 @@ export default function AgentRunPage() {
               </div>
             ) : (
               <ol className="space-y-2.5">
-                {steps.map((step) => (
-                  <li
-                    key={step.sequence}
-                    className="rounded-xl border border-border bg-surface p-3.5 transition-colors hover:bg-muted/30"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        {step.status === 'running' ? (
-                          <Loader2 className="h-4 w-4 animate-spin text-warn" aria-hidden="true" />
-                        ) : step.status === 'ok' ? (
-                          <CheckCircle2 className="h-4 w-4 text-pass" aria-hidden="true" />
-                        ) : (
-                          <XCircle className="h-4 w-4 text-fail" aria-hidden="true" />
-                        )}
-                        <span className="font-mono text-xs font-semibold text-foreground">
-                          #{step.sequence} · {step.toolName}
-                        </span>
+                {steps.map((step) => {
+                  const isCompliance = step.toolName === 'check_compliance';
+                  const complianceRed =
+                    isCompliance &&
+                    (step.status === 'error' || /gagal|melanggar|ditolak|fail/i.test(step.summary));
+                  const complianceGreen = isCompliance && step.status === 'ok' && !complianceRed;
+
+                  return (
+                    <li
+                      key={step.sequence}
+                      className={`rounded-xl border p-3.5 transition-colors ${
+                        complianceRed
+                          ? 'border-fail/35 bg-fail-surface/70'
+                          : complianceGreen
+                            ? 'border-pass/35 bg-pass-surface/70'
+                            : 'border-border bg-surface hover:bg-muted/30'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          {step.status === 'running' ? (
+                            <Loader2
+                              className="h-4 w-4 animate-spin text-warn"
+                              aria-hidden="true"
+                            />
+                          ) : complianceRed || step.status === 'error' ? (
+                            <XCircle className="h-4 w-4 text-fail" aria-hidden="true" />
+                          ) : (
+                            <CheckCircle2 className="h-4 w-4 text-pass" aria-hidden="true" />
+                          )}
+                          <span className="font-mono text-xs font-semibold text-foreground">
+                            #{step.sequence} · {step.toolName}
+                          </span>
+                          {isCompliance ? (
+                            <Badge
+                              variant={complianceRed ? 'fail' : 'pass'}
+                              className="border-none px-2 py-0.5 text-[10.5px]"
+                            >
+                              {complianceRed
+                                ? 'Aturan R1–R10: Perlu Perbaikan'
+                                : 'Aturan R1–R10: Lolos'}
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                          {step.durationMs !== null ? (
+                            <span className="tabular">{step.durationMs} ms</span>
+                          ) : null}
+                          {step.errorCode ? (
+                            <Badge variant="fail" className="px-2 py-0.5 text-[11px]">
+                              {step.errorCode}
+                            </Badge>
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        {step.durationMs !== null ? (
-                          <span className="tabular">{step.durationMs} ms</span>
-                        ) : null}
-                        {step.errorCode ? (
-                          <Badge variant="fail" className="px-2 py-0.5 text-[11px]">
-                            {step.errorCode}
-                          </Badge>
-                        ) : null}
-                      </div>
-                    </div>
-                    <p className="mt-1.5 text-sm text-muted-foreground">{step.summary}</p>
-                  </li>
-                ))}
+                      <p className="mt-1.5 text-sm text-muted-foreground">{step.summary}</p>
+                    </li>
+                  );
+                })}
               </ol>
             )}
           </CardContent>

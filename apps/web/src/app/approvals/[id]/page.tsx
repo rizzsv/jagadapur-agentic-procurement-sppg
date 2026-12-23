@@ -11,7 +11,6 @@ import {
 import {
   AlertTriangle,
   ArrowLeft,
-  CheckCircle2,
   ChevronDown,
   Clock,
   Fingerprint,
@@ -23,6 +22,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
+import { SlideToApprove } from '@/components/approval/slide-to-approve';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ApiError, decideApproval, fetchApprovalDetail, probeApprovalDecisionRaw } from '@/lib/api';
@@ -55,6 +55,15 @@ interface ProbeResult {
   readonly message: string;
 }
 
+function formatRemainingTtl(expiresAtIso: string, nowMs: number): string {
+  const diffSec = Math.floor((Date.parse(expiresAtIso) - nowMs) / 1000);
+  if (Number.isNaN(diffSec) || diffSec <= 0) return 'Kedaluwarsa';
+  const hours = Math.floor(diffSec / 3600);
+  const minutes = Math.floor((diffSec % 3600) / 60);
+  const seconds = diffSec % 60;
+  return `Sisa ${String(hours)}j ${String(minutes).padStart(2, '0')}m ${String(seconds).padStart(2, '0')}d`;
+}
+
 export default function ApprovalDetailPage() {
   const params = useParams<{ id: string }>();
   const approvalId = params.id;
@@ -62,6 +71,7 @@ export default function ApprovalDetailPage() {
 
   const [detail, setDetail] = useState<ApprovalDetail | null>(null);
   const [loading, setLoading] = useState(true);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [submitting, setSubmitting] = useState<'APPROVE' | 'REJECT' | null>(null);
   const [rejectMode, setRejectMode] = useState(false);
   const [reason, setReason] = useState('');
@@ -95,6 +105,15 @@ export default function ApprovalDetailPage() {
   useEffect(() => {
     void loadDetail();
   }, [loadDetail]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => {
+      clearInterval(timer);
+    };
+  }, []);
 
   async function handleDecide(decision: 'APPROVE' | 'REJECT'): Promise<void> {
     if (!session || !detail) return;
@@ -241,9 +260,12 @@ export default function ApprovalDetailPage() {
           <span>
             {detail.payload.orderCount} PO · Aturan v{detail.payload.ruleConfigVersion}
           </span>
-          <span className="inline-flex items-center gap-1 tabular">
+          <span
+            className="inline-flex items-center gap-1 tabular"
+            title={formatWib(detail.expiresAt)}
+          >
             <Clock className="h-3 w-3" aria-hidden="true" />
-            s.d. {formatWib(detail.expiresAt)}
+            {isPending ? formatRemainingTtl(detail.expiresAt, nowMs) : formatWib(detail.expiresAt)}
           </span>
         </div>
       </div>
@@ -368,28 +390,27 @@ export default function ApprovalDetailPage() {
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-2.5 [container-type:inline-size]">
+                <SlideToApprove
+                  label="Geser untuk Setujui"
+                  busyLabel="Menyimpan keputusan..."
+                  disabled={submitting !== null}
+                  busy={submitting === 'APPROVE'}
+                  onConfirm={() => {
+                    void handleDecide('APPROVE');
+                  }}
+                />
                 <Button
                   variant="danger-outline"
-                  size="lg"
+                  size="md"
+                  className="w-full"
                   disabled={submitting !== null}
                   onClick={() => {
                     setRejectMode(true);
                   }}
                 >
                   <XCircle className="h-4 w-4" aria-hidden="true" />
-                  Tolak
-                </Button>
-                <Button
-                  variant="primary"
-                  size="lg"
-                  disabled={submitting !== null}
-                  onClick={() => {
-                    void handleDecide('APPROVE');
-                  }}
-                >
-                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  {submitting === 'APPROVE' ? 'Menyimpan...' : 'Setujui'}
+                  Tolak dengan Alasan (Agen Menyusun Ulang)
                 </Button>
               </div>
             )}
