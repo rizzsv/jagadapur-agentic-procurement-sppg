@@ -14,9 +14,10 @@ export interface ParsedSseMessage {
  * Pure SSE frame parser so `fetch` + `ReadableStream` can carry the
  * `Authorization: Bearer` header (EventSource cannot; FRONTEND.md §3.6).
  */
-export function parseSseChunk(
-  buffer: string,
-): { readonly messages: ParsedSseMessage[]; readonly remainder: string } {
+export function parseSseChunk(buffer: string): {
+  readonly messages: ParsedSseMessage[];
+  readonly remainder: string;
+} {
   const normalized = buffer.replaceAll('\r\n', '\n');
   const blocks = normalized.split('\n\n');
   const remainder = blocks.pop() ?? '';

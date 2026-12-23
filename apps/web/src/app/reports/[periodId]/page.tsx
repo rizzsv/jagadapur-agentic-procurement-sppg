@@ -8,14 +8,7 @@ import {
   type AuditVerification,
   type PeriodDashboard,
 } from '@dapurjaga/shared';
-import {
-  ArrowRight,
-  FileBarChart2,
-  Lock,
-  Printer,
-  RefreshCw,
-  ShieldCheck,
-} from 'lucide-react';
+import { ArrowRight, FileBarChart2, Lock, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';

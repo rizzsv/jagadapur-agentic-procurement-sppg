@@ -199,9 +199,7 @@ export default function ApprovalsQueuePage() {
                       <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                       Kedaluwarsa: <span className="tabular">{formatWib(item.expiresAt)}</span>
                     </span>
-                    <span>
-                      Wajib: {item.requiredRoles.map((r) => ROLE_LABELS[r]).join(' + ')}
-                    </span>
+                    <span>Wajib: {item.requiredRoles.map((r) => ROLE_LABELS[r]).join(' + ')}</span>
                   </div>
                 </div>
                 <ArrowRight className="mt-1 h-5 w-5 shrink-0 text-muted-foreground" />

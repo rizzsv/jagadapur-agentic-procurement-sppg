@@ -322,7 +322,10 @@ export default function DashboardPage() {
               <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-foreground">
                 Menunggu Persetujuan Manusia
               </h2>
-              <Link href="/approvals" className="text-xs font-semibold text-primary hover:underline">
+              <Link
+                href="/approvals"
+                className="text-xs font-semibold text-primary hover:underline"
+              >
                 Lihat semua ({pendingApprovals.length})
               </Link>
             </div>

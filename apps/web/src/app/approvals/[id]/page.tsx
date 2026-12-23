@@ -311,9 +311,7 @@ export default function ApprovalDetailPage() {
           <div
             role="alert"
             className={`rounded-2xl px-4 py-3 text-xs font-medium ${
-              feedback.kind === 'pass'
-                ? 'bg-pass-surface text-pass'
-                : 'bg-fail-surface text-fail'
+              feedback.kind === 'pass' ? 'bg-pass-surface text-pass' : 'bg-fail-surface text-fail'
             }`}
           >
             {feedback.text}
@@ -332,7 +330,10 @@ export default function ApprovalDetailPage() {
 
             {rejectMode ? (
               <div className="space-y-2.5 rounded-2xl bg-surface p-3.5">
-                <label htmlFor="reject-reason" className="block text-xs font-semibold text-foreground">
+                <label
+                  htmlFor="reject-reason"
+                  className="block text-xs font-semibold text-foreground"
+                >
                   Alasan penolakan (min. {REJECTION_REASON_MIN_LENGTH} karakter):
                 </label>
                 <textarea

@@ -279,11 +279,14 @@ export default function AuditReplayPage() {
                       </Badge>
                       <span className="font-semibold text-foreground">{ev.action}</span>
                     </div>
-                    <span className="tabular text-muted-foreground">{formatWib(ev.occurredAt)}</span>
+                    <span className="tabular text-muted-foreground">
+                      {formatWib(ev.occurredAt)}
+                    </span>
                   </div>
                   <p className="mt-1.5 text-muted-foreground">
-                    Aktor: <strong className="text-foreground">{ev.actorRole ?? ev.actorType}</strong>{' '}
-                    · Entitas: <code>{ev.entityType}</code>
+                    Aktor:{' '}
+                    <strong className="text-foreground">{ev.actorRole ?? ev.actorType}</strong> ·
+                    Entitas: <code>{ev.entityType}</code>
                   </p>
                   <p className="mt-1 font-mono text-[11px] text-muted-foreground">
                     prev:{formatShortHash(ev.prevHash)} → hash:{formatShortHash(ev.hash)}

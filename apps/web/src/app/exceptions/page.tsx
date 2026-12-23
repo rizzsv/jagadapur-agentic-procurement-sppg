@@ -1,10 +1,6 @@
 'use client';
 
-import {
-  formatShortHash,
-  formatWib,
-  type ApprovalSummaryView,
-} from '@dapurjaga/shared';
+import { formatShortHash, formatWib, type ApprovalSummaryView } from '@dapurjaga/shared';
 import { AlertTriangle, ArrowRight, Ban, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState, useSyncExternalStore } from 'react';
@@ -118,14 +114,14 @@ export default function ExceptionsPage() {
       <Card className="bg-surface">
         <CardHeader className="flex-row items-center justify-between space-y-0">
           <div>
-            <CardTitle className="text-base">Permintaan Pengecualian (G2 / G3) &amp; Penolakan</CardTitle>
+            <CardTitle className="text-base">
+              Permintaan Pengecualian (G2 / G3) &amp; Penolakan
+            </CardTitle>
             <CardDescription>
               Setiap pengecualian yang disetujui otomatis tercatat di laporan periode.
             </CardDescription>
           </div>
-          <Badge variant={pending.length > 0 ? 'warn' : 'pass'}>
-            {pending.length} menunggu
-          </Badge>
+          <Badge variant={pending.length > 0 ? 'warn' : 'pass'}>{pending.length} menunggu</Badge>
         </CardHeader>
         <CardContent className="space-y-3">
           {pending.length === 0 && rejected.length === 0 ? (
@@ -141,14 +137,19 @@ export default function ExceptionsPage() {
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <Badge variant={item.status === 'REJECTED' ? 'fail' : 'warn'} className="text-xs">
+                    <Badge
+                      variant={item.status === 'REJECTED' ? 'fail' : 'warn'}
+                      className="text-xs"
+                    >
                       {item.gate} · {item.status}
                     </Badge>
                     <span className="font-mono text-xs text-muted-foreground">
                       {formatShortHash(item.payloadHash)}
                     </span>
                   </div>
-                  <p className="mt-1 truncate text-sm font-medium text-foreground">{item.summary}</p>
+                  <p className="mt-1 truncate text-sm font-medium text-foreground">
+                    {item.summary}
+                  </p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     Dibuat: <span className="tabular">{formatWib(item.createdAt)}</span>
                   </p>
@@ -176,7 +177,10 @@ export default function ExceptionsPage() {
             >
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2">
-                  <Badge variant={rule.exemptible ? 'neutral' : 'fail'} className="px-2 py-0.5 text-xs">
+                  <Badge
+                    variant={rule.exemptible ? 'neutral' : 'fail'}
+                    className="px-2 py-0.5 text-xs"
+                  >
                     {rule.code}
                   </Badge>
                   <span className="text-sm font-medium text-foreground">{rule.title}</span>

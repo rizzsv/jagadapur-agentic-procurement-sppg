@@ -30,9 +30,7 @@ describe('parseSseChunk', () => {
   it('handles CRLF line endings and multi-line data fields', () => {
     const chunk = 'event: step.completed\r\ndata: line1\r\ndata: line2\r\n\r\n';
     const parsed = parseSseChunk(chunk);
-    expect(parsed.messages).toEqual([
-      { id: null, event: 'step.completed', data: 'line1\nline2' },
-    ]);
+    expect(parsed.messages).toEqual([{ id: null, event: 'step.completed', data: 'line1\nline2' }]);
     expect(parsed.remainder).toBe('');
   });
 });
