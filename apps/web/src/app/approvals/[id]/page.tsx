@@ -25,7 +25,6 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ApiError, decideApproval, fetchApprovalDetail, probeApprovalDecisionRaw } from '@/lib/api';
 import { getSession, ROLE_LABELS, subscribeSession } from '@/lib/auth';
 
@@ -34,11 +33,19 @@ function getServerSnapshot(): null {
 }
 
 const GATE_CONSEQUENCE: Readonly<Record<ApprovalGate, string>> = {
-  G1: 'Menyetujui akan mengirim seluruh draf PO di bawah ke portal pemasok dan mengikat komitmen pagu periode.',
-  G2: 'Menyetujui akan mencatat pengecualian aturan secara tertulis dan memasukkannya otomatis ke laporan periode.',
-  G3: 'Menyetujui akan mengirim usulan retur atau pemotongan tagihan ke pemasok terkait.',
-  G4: 'Menyetujui akan menjadwalkan pembayaran ke rekening terverifikasi pemasok setelah kedua pihak (Kepala SPPG + Mitra) setuju.',
-  G5: 'Menyetujui akan mengunci laporan periode secara permanen; data periode tidak dapat diubah lagi setelah dikunci.',
+  G1: 'Mengirim seluruh rancangan PO ke portal pemasok dan mengikat komitmen pagu periode.',
+  G2: 'Mencatat pengecualian aturan secara tertulis dan memasukkannya otomatis ke laporan periode.',
+  G3: 'Mengirim usulan retur atau pemotongan tagihan ke pemasok terkait.',
+  G4: 'Menjadwalkan pembayaran ke rekening terverifikasi pemasok setelah Kepala SPPG + Mitra setuju.',
+  G5: 'Mengunci laporan periode secara permanen; data tidak bisa diubah lagi sesudah dikunci.',
+};
+
+const WALLET_PASS_CLASS: Readonly<Record<ApprovalGate, string>> = {
+  G1: 'wallet-pass-g1',
+  G2: 'wallet-pass-g2',
+  G3: 'wallet-pass-g3',
+  G4: 'wallet-pass-g4',
+  G5: 'wallet-pass-g5',
 };
 
 interface ProbeResult {
@@ -111,7 +118,7 @@ export default function ApprovalDetailPage() {
         kind: 'pass',
         text:
           result.awaitingRoles.length > 0
-            ? `Keputusan tercatat. Masih menunggu persetujuan: ${result.awaitingRoles.map((r) => ROLE_LABELS[r]).join(', ')}.`
+            ? `Keputusan tercatat. Menunggu: ${result.awaitingRoles.map((r) => ROLE_LABELS[r]).join(', ')}.`
             : `Keputusan ${decision} berhasil disimpan. Status gerbang: ${result.status}.`,
       });
       setRejectMode(false);
@@ -159,332 +166,286 @@ export default function ApprovalDetailPage() {
 
   if (!session) {
     return (
-      <Card className="mx-auto max-w-lg bg-surface">
-        <CardHeader>
-          <CardTitle>Masuk untuk Meninjau Kartu Persetujuan</CardTitle>
-          <CardDescription>
-            Halaman ini dioptimalkan untuk layar HP 360px bagi Kepala SPPG dan Mitra.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Link
-            href="/login"
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-          >
-            Masuk Peran Demo
-          </Link>
-        </CardContent>
-      </Card>
+      <div className="mx-auto max-w-md rounded-3xl bg-grouped p-6 text-center">
+        <h1 className="text-lg font-bold text-foreground">Masuk untuk Meninjau Kartu Gerbang</h1>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Kartu ini dioptimalkan untuk layar HP 360px bagi Kepala SPPG &amp; Mitra.
+        </p>
+        <Link
+          href="/login"
+          className="mt-4 inline-flex h-10 items-center rounded-full bg-primary px-5 text-sm font-semibold text-primary-foreground"
+        >
+          Masuk Peran Demo
+        </Link>
+      </div>
     );
   }
 
   if (loading && !detail) {
     return (
-      <div className="mx-auto max-w-lg space-y-4">
-        <div className="h-80 animate-pulse rounded-card border border-border bg-muted/60" />
+      <div className="mx-auto max-w-md space-y-3">
+        <div className="h-44 animate-pulse rounded-[24px] bg-grouped" />
+        <div className="h-56 animate-pulse rounded-2xl bg-grouped" />
       </div>
     );
   }
 
   if (!detail) {
     return (
-      <Card className="mx-auto max-w-lg bg-surface">
-        <CardHeader>
-          <CardTitle>Persetujuan Tidak Ditemukan</CardTitle>
-          <CardDescription>{feedback?.text ?? 'Data tidak tersedia.'}</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Link href="/approvals" className="text-sm font-medium text-primary hover:underline">
-            ← Kembali ke Antrean
-          </Link>
-        </CardContent>
-      </Card>
+      <div className="mx-auto max-w-md rounded-3xl bg-grouped p-6">
+        <p className="font-semibold text-foreground">Persetujuan Tidak Ditemukan</p>
+        <p className="mt-1 text-sm text-muted-foreground">{feedback?.text ?? 'Data tidak ada.'}</p>
+        <Link href="/approvals" className="mt-4 inline-block text-xs font-semibold text-primary">
+          ← Kembali ke Antrean
+        </Link>
+      </div>
     );
   }
 
   const isPending = detail.status === 'PENDING';
   const userCanDecideRole = detail.requiredRoles.includes(session.user.role);
-  const alreadyDecidedByRole = detail.decisions.some((d) => d.role === session.user.role);
 
   return (
-    <div className="mx-auto max-w-lg space-y-4">
+    <div className="mx-auto max-w-md space-y-4">
       <Link
         href="/approvals"
-        className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+        className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-        Kembali ke Antrean Persetujuan
+        Antrean Persetujuan
       </Link>
 
-      {/* Primary Mobile-First 1-Screen Approval Card (NFR-7) */}
-      <Card className="overflow-hidden border-border bg-surface shadow-sm">
-        <div className="border-b border-border bg-muted/40 px-5 py-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Badge
-              variant={
-                detail.status === 'PENDING'
-                  ? 'warn'
-                  : detail.status === 'APPROVED' || detail.status === 'CONSUMED'
-                    ? 'pass'
-                    : 'fail'
-              }
-            >
-              {detail.gate} · {detail.status}
-            </Badge>
-            <span
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-xs text-foreground"
-              title={`SHA-256 penuh: ${detail.payloadHash}`}
-            >
-              <Fingerprint className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              {formatShortHash(detail.payloadHash)}
-            </span>
-          </div>
-
-          <h1 className="mt-3 text-lg leading-snug font-semibold text-foreground">
-            {detail.summary}
-          </h1>
-
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            <span className="inline-flex items-center gap-1">
-              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-              Berlaku s.d. <span className="tabular">{formatWib(detail.expiresAt)}</span>
-            </span>
-          </div>
+      {/* Signature iOS Wallet Pass Card */}
+      <div className={`rounded-[24px] p-5 text-white ${WALLET_PASS_CLASS[detail.gate]}`}>
+        <div className="flex items-center justify-between gap-2">
+          <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide backdrop-blur-md">
+            GERBANG {detail.gate} · {detail.status}
+          </span>
+          <span
+            className="inline-flex items-center gap-1 rounded-full bg-black/20 px-2.5 py-0.5 font-mono text-[11px]"
+            title={`SHA-256 penuh: ${detail.payloadHash}`}
+          >
+            <Fingerprint className="h-3 w-3" aria-hidden="true" />
+            {formatShortHash(detail.payloadHash)}
+          </span>
         </div>
 
-        <CardContent className="space-y-4 p-5">
-          {/* Key Figures from Payload */}
-          <div className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-muted/30 p-3.5">
-            <div>
-              <p className="text-xs text-muted-foreground">Total Nilai</p>
-              <p className="tabular mt-0.5 text-base font-semibold text-foreground">
-                {formatRupiah(detail.payload.grandTotalRupiah)}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Jumlah Pemasok / PO</p>
-              <p className="tabular mt-0.5 text-base font-semibold text-foreground">
-                {detail.payload.orderCount} PO · Aturan v{detail.payload.ruleConfigVersion}
-              </p>
-            </div>
-          </div>
+        <p className="mt-4 text-xs text-white/75">Total Nilai Pengajuan</p>
+        <p className="tabular mt-0.5 text-3xl font-bold tracking-[-0.03em]">
+          {formatRupiah(detail.payload.grandTotalRupiah)}
+        </p>
 
-          {/* Agent Reason + Compliance Verdict */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                Alasan Agen &amp; Kepatuhan
-              </p>
-              {detail.context.complianceVerdict ? (
-                <Badge
-                  variant={detail.context.complianceVerdict === 'PASS' ? 'pass' : 'fail'}
-                  className="px-2 py-0.5 text-xs"
-                >
-                  Aturan: {detail.context.complianceVerdict}
-                </Badge>
-              ) : null}
-            </div>
-            <p className="text-sm leading-relaxed text-foreground">{detail.agentReason}</p>
-            {detail.context.failedRuleCodes.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {detail.context.failedRuleCodes.map((code) => (
-                  <Badge key={code} variant="fail" className="px-2 py-0.5 text-xs">
-                    {code}
-                  </Badge>
-                ))}
-              </div>
+        <p className="mt-2 text-sm leading-snug font-medium text-white/95">{detail.summary}</p>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/15 pt-3 text-[11.5px] text-white/80">
+          <span>
+            {detail.payload.orderCount} PO · Aturan v{detail.payload.ruleConfigVersion}
+          </span>
+          <span className="inline-flex items-center gap-1 tabular">
+            <Clock className="h-3 w-3" aria-hidden="true" />
+            s.d. {formatWib(detail.expiresAt)}
+          </span>
+        </div>
+      </div>
+
+      {/* iOS Grouped Inset Container */}
+      <div className="space-y-3 rounded-3xl bg-grouped p-3.5">
+        {/* Agent Reason & Compliance */}
+        <div className="rounded-2xl bg-surface p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Alasan Agen
+            </p>
+            {detail.context.complianceVerdict ? (
+              <Badge
+                variant={detail.context.complianceVerdict === 'PASS' ? 'pass' : 'fail'}
+                className="border-none px-2 py-0.5 text-[11px]"
+              >
+                R1–R10: {detail.context.complianceVerdict}
+              </Badge>
             ) : null}
           </div>
-
-          {/* Explicit Consequence Notice (NFR-7) */}
-          <div className="flex items-start gap-2.5 rounded-xl border border-warn/30 bg-warn-surface/60 p-3 text-xs text-foreground">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
-            <p>
-              <strong>Akibat jika disetujui:</strong> {GATE_CONSEQUENCE[detail.gate]}
-            </p>
-          </div>
-
-          {/* Approver Roles Tracker (handles single & dual-approver G4) */}
-          <div className="space-y-2">
-            <p className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-              Penyetuju Wajib
-            </p>
-            <div className="space-y-1.5">
-              {detail.requiredRoles.map((role) => {
-                const match = detail.decisions.find((d) => d.role === role);
-                return (
-                  <div
-                    key={role}
-                    className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs"
-                  >
-                    <span className="font-medium text-foreground">{ROLE_LABELS[role]}</span>
-                    {match ? (
-                      <Badge
-                        variant={match.decision === 'APPROVE' ? 'pass' : 'fail'}
-                        className="px-2 py-0.5 text-[11px]"
-                      >
-                        {match.decision} · {formatWib(match.createdAt)}
-                      </Badge>
-                    ) : (
-                      <Badge variant="neutral" className="px-2 py-0.5 text-[11px]">
-                        Menunggu
-                      </Badge>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Feedback Banner */}
-          {feedback ? (
-            <div
-              role="alert"
-              className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-                feedback.kind === 'pass'
-                  ? 'border-pass/30 bg-pass-surface text-pass'
-                  : 'border-fail/30 bg-fail-surface text-fail'
-              }`}
-            >
-              {feedback.text}
+          <p className="mt-1.5 text-[13px] leading-relaxed text-foreground">{detail.agentReason}</p>
+          {detail.context.failedRuleCodes.length > 0 ? (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {detail.context.failedRuleCodes.map((code) => (
+                <Badge key={code} variant="fail" className="border-none px-2 py-0.5 text-[11px]">
+                  {code}
+                </Badge>
+              ))}
             </div>
           ) : null}
+        </div>
 
-          {/* Decision Actions */}
-          {isPending ? (
-            <div className="space-y-3 border-t border-border pt-4">
-              {!userCanDecideRole ? (
-                <p className="text-xs text-muted-foreground">
-                  Anda masuk sebagai <strong>{ROLE_LABELS[session.user.role]}</strong>. Anda tetap
-                  bisa menekan tombol di bawah untuk menguji penolakan <code>403</code> dari backend
-                  (maker ≠ checker).
-                </p>
-              ) : alreadyDecidedByRole ? (
-                <p className="text-xs text-pass">
-                  Peran Anda sudah memberikan keputusan pada gerbang ini.
-                </p>
-              ) : null}
+        {/* Consequence Callout (NFR-7) */}
+        <div className="flex items-start gap-2.5 rounded-2xl bg-warn-surface px-4 py-3 text-xs text-foreground">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
+          <p>
+            <strong>Akibat jika disetujui:</strong> {GATE_CONSEQUENCE[detail.gate]}
+          </p>
+        </div>
 
-              {rejectMode ? (
-                <div className="space-y-2.5">
-                  <label htmlFor="reject-reason" className="block text-xs font-medium text-foreground">
-                    Alasan penolakan (wajib, min. {REJECTION_REASON_MIN_LENGTH} karakter — dipakai
-                    agen untuk menyusun ulang):
-                  </label>
-                  <textarea
-                    id="reject-reason"
-                    rows={3}
-                    value={reason}
-                    onChange={(e) => {
-                      setReason(e.target.value);
-                    }}
-                    placeholder="Contoh: Ganti pemasok cabai yang di atas HAP dengan pemasok lokal lain."
-                    className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground"
-                  />
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <Button
-                      variant="secondary"
-                      onClick={() => {
-                        setRejectMode(false);
-                      }}
-                    >
-                      Batal
-                    </Button>
-                    <Button
-                      variant="danger"
-                      disabled={submitting !== null}
-                      onClick={() => {
-                        void handleDecide('REJECT');
-                      }}
-                    >
-                      <XCircle className="h-4 w-4" aria-hidden="true" />
-                      {submitting === 'REJECT' ? 'Mengirim...' : 'Kirim Penolakan'}
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 gap-2.5">
+        {/* Required Approvers Inset Cells */}
+        <div className="divide-y divide-border overflow-hidden rounded-2xl bg-surface">
+          {detail.requiredRoles.map((role) => {
+            const match = detail.decisions.find((d) => d.role === role);
+            return (
+              <div key={role} className="flex items-center justify-between px-4 py-3 text-xs">
+                <span className="font-semibold text-foreground">{ROLE_LABELS[role]}</span>
+                {match ? (
+                  <Badge
+                    variant={match.decision === 'APPROVE' ? 'pass' : 'fail'}
+                    className="border-none px-2 py-0.5 text-[11px]"
+                  >
+                    {match.decision} · {formatWib(match.createdAt)}
+                  </Badge>
+                ) : (
+                  <span className="text-muted-foreground">Menunggu</span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {feedback ? (
+          <div
+            role="alert"
+            className={`rounded-2xl px-4 py-3 text-xs font-medium ${
+              feedback.kind === 'pass'
+                ? 'bg-pass-surface text-pass'
+                : 'bg-fail-surface text-fail'
+            }`}
+          >
+            {feedback.text}
+          </div>
+        ) : null}
+
+        {/* Tactile Apple Decision Controls */}
+        {isPending ? (
+          <div className="space-y-2.5 pt-1">
+            {!userCanDecideRole ? (
+              <p className="px-1 text-[11.5px] text-muted-foreground">
+                Masuk sebagai <strong>{ROLE_LABELS[session.user.role]}</strong>. Menekan tombol akan
+                membuktikan penolakan <code>403</code> backend (maker ≠ checker).
+              </p>
+            ) : null}
+
+            {rejectMode ? (
+              <div className="space-y-2.5 rounded-2xl bg-surface p-3.5">
+                <label htmlFor="reject-reason" className="block text-xs font-semibold text-foreground">
+                  Alasan penolakan (min. {REJECTION_REASON_MIN_LENGTH} karakter):
+                </label>
+                <textarea
+                  id="reject-reason"
+                  rows={3}
+                  value={reason}
+                  onChange={(e) => {
+                    setReason(e.target.value);
+                  }}
+                  placeholder="Contoh: Ganti pemasok cabai yang di atas HAP dengan pemasok lokal."
+                  className="w-full rounded-xl border border-border bg-grouped px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground"
+                />
+                <div className="grid grid-cols-2 gap-2">
                   <Button
-                    variant="danger-outline"
-                    size="lg"
+                    variant="secondary"
+                    onClick={() => {
+                      setRejectMode(false);
+                    }}
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    variant="danger"
                     disabled={submitting !== null}
                     onClick={() => {
-                      setRejectMode(true);
+                      void handleDecide('REJECT');
                     }}
                   >
                     <XCircle className="h-4 w-4" aria-hidden="true" />
-                    Tolak
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="lg"
-                    disabled={submitting !== null}
-                    onClick={() => {
-                      void handleDecide('APPROVE');
-                    }}
-                  >
-                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                    {submitting === 'APPROVE' ? 'Menyimpan...' : 'Setujui'}
+                    {submitting === 'REJECT' ? 'Mengirim...' : 'Tolak'}
                   </Button>
                 </div>
-              )}
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 rounded-xl border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground">
-              <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
-              <span>
-                Gerbang sudah berstatus <strong>{detail.status}</strong>
-                {detail.consumedByTool ? ` (dipakai oleh ${detail.consumedByTool})` : ''}.
-              </span>
-            </div>
-          )}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2.5">
+                <Button
+                  variant="danger-outline"
+                  size="lg"
+                  disabled={submitting !== null}
+                  onClick={() => {
+                    setRejectMode(true);
+                  }}
+                >
+                  <XCircle className="h-4 w-4" aria-hidden="true" />
+                  Tolak
+                </Button>
+                <Button
+                  variant="primary"
+                  size="lg"
+                  disabled={submitting !== null}
+                  onClick={() => {
+                    void handleDecide('APPROVE');
+                  }}
+                >
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                  {submitting === 'APPROVE' ? 'Menyimpan...' : 'Setujui'}
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 rounded-2xl bg-surface px-4 py-3 text-xs text-muted-foreground">
+            <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+            <span>
+              Gerbang selesai dengan status <strong>{detail.status}</strong>.
+            </span>
+          </div>
+        )}
 
-          {/* Expandable PO Line Details (Native HTML details) */}
-          <details className="rounded-xl border border-border bg-muted/20">
-            <summary className="flex cursor-pointer list-none items-center justify-between px-3.5 py-2.5 text-xs font-medium text-foreground">
-              <span>Rincian {detail.payload.orders.length} Rancangan PO</span>
-              <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-            </summary>
-            <div className="divide-y divide-border border-t border-border px-3.5 py-2 text-xs">
-              {detail.payload.orders.map((order) => (
-                <div key={order.poDraftId} className="py-2.5">
-                  <div className="flex items-center justify-between gap-2 font-medium text-foreground">
-                    <span>
-                      {order.number} · {order.supplierName}
-                    </span>
-                    <span className="tabular">{formatRupiah(order.totalRupiah)}</span>
-                  </div>
-                  <ul className="mt-1 space-y-0.5 text-muted-foreground">
-                    {order.lines.map((line) => (
-                      <li key={line.lineId} className="flex justify-between gap-2">
-                        <span className="truncate">
-                          {line.listingName ?? line.ingredientCode} ({line.quantity} {line.unit})
-                        </span>
-                        <span className="tabular shrink-0">{formatRupiah(line.lineTotalRupiah)}</span>
-                      </li>
-                    ))}
-                  </ul>
+        {/* Expandable PO Breakdown */}
+        <details className="overflow-hidden rounded-2xl bg-surface">
+          <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-xs font-semibold text-foreground">
+            <span>Rincian {detail.payload.orders.length} Rancangan PO</span>
+            <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+          </summary>
+          <div className="divide-y divide-border border-t border-border px-4 py-2 text-xs">
+            {detail.payload.orders.map((order) => (
+              <div key={order.poDraftId} className="py-2.5">
+                <div className="flex items-center justify-between gap-2 font-semibold text-foreground">
+                  <span>
+                    {order.number} · {order.supplierName}
+                  </span>
+                  <span className="tabular">{formatRupiah(order.totalRupiah)}</span>
                 </div>
-              ))}
-            </div>
-          </details>
-        </CardContent>
-      </Card>
+                <ul className="mt-1 space-y-0.5 text-muted-foreground">
+                  {order.lines.map((line) => (
+                    <li key={line.lineId} className="flex justify-between gap-2">
+                      <span className="truncate">
+                        {line.listingName ?? line.ingredientCode} ({line.quantity} {line.unit})
+                      </span>
+                      <span className="tabular shrink-0">{formatRupiah(line.lineTotalRupiah)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </details>
+      </div>
 
-      {/* T-45 Jury Integrity Test Panel */}
-      <details className="rounded-card border border-border bg-surface shadow-xs">
-        <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-3.5 text-xs font-semibold text-foreground">
+      {/* T-45 Jury Integrity Probe */}
+      <details className="overflow-hidden rounded-2xl border border-border bg-surface">
+        <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-xs font-semibold text-foreground">
           <span className="inline-flex items-center gap-2">
             <FlaskConical className="h-4 w-4 text-primary" aria-hidden="true" />
             Mode Uji Juri (T-45): Buktikan Penolakan Backend
           </span>
           <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
         </summary>
-        <div className="space-y-3 border-t border-border px-5 py-4 text-xs">
+        <div className="space-y-3 border-t border-border px-4 py-3.5 text-xs">
           <p className="text-muted-foreground">
-            Mengirim permintaan langsung ke <code>POST /api/v1/approvals/:id/decision</code> dengan
-            hash diubah atau tanpa otorisasi untuk membuktikan gerbang ditegakkan di backend, bukan
-            di UI.
+            Uji langsung bahwa backend menolak persetujuan jika hash diubah (<code>422</code>) atau
+            tanpa token (<code>401</code>).
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -509,7 +470,7 @@ export default function ApprovalDetailPage() {
             </Button>
           </div>
           {probeResult ? (
-            <div className="rounded-lg border border-fail/30 bg-fail-surface p-3 text-fail">
+            <div className="rounded-xl bg-fail-surface p-3 text-fail">
               <p className="font-semibold">
                 HTTP {probeResult.status} · {probeResult.code}
               </p>

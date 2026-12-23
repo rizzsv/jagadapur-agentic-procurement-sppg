@@ -1,13 +1,12 @@
 'use client';
 
 import { APP_DISPLAY_NAME, SYNTHETIC_DATA_NOTICE } from '@dapurjaga/shared';
-import { LogIn, LogOut, ShieldCheck, UserCircle2 } from 'lucide-react';
+import { LogIn, LogOut, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useSyncExternalStore } from 'react';
 
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { clearSession, getSession, ROLE_LABELS, subscribeSession } from '@/lib/auth';
 
 function getServerSnapshot(): null {
@@ -15,8 +14,8 @@ function getServerSnapshot(): null {
 }
 
 /**
- * Header for every page. The synthetic-data label is required on all of them
- * (FRONTEND.md §6), so it lives here rather than being repeated per route.
+ * macOS-inspired translucent toolbar. The synthetic-data notice stays visible
+ * on every route (FRONTEND.md §6).
  */
 export function AppHeader() {
   const router = useRouter();
@@ -28,53 +27,50 @@ export function AppHeader() {
   }
 
   return (
-    <header className="sticky top-0 z-30 border-b border-border bg-surface/85 backdrop-blur-xl">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-3">
-          <Link href="/dashboard" className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+    <header className="sticky top-0 z-30 h-14 border-b border-border bg-surface/80 backdrop-blur-2xl">
+      <div className="flex h-full items-center justify-between gap-3 px-4 sm:px-6">
+        <Link href="/dashboard" className="flex items-center gap-2.5">
+          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+          </span>
+          <div className="flex items-baseline gap-2">
+            <span className="text-[14px] font-semibold tracking-[-0.02em] text-foreground">
+              {APP_DISPLAY_NAME}
             </span>
-            <div className="leading-tight">
-              <p className="text-sm font-semibold tracking-tight text-foreground">
-                {APP_DISPLAY_NAME}
-              </p>
-              <p className="hidden text-xs text-muted-foreground sm:block">
-                SPPG Melati · Pengadaan &amp; Kepatuhan
-              </p>
-            </div>
-          </Link>
-        </div>
+            <span className="hidden text-xs text-muted-foreground sm:inline">
+              SPPG Melati · Zona 1
+            </span>
+          </div>
+        </Link>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="warn" className="text-xs">
+        <div className="flex items-center gap-2">
+          <Badge variant="warn" className="border-none px-2.5 py-0.5 text-[11px] font-semibold">
             {SYNTHETIC_DATA_NOTICE}
           </Badge>
 
           {session ? (
-            <div className="flex items-center gap-2 rounded-full border border-border bg-muted/60 py-1 pr-1.5 pl-3">
-              <UserCircle2 className="h-4 w-4 text-primary" aria-hidden="true" />
+            <div className="flex items-center gap-1 rounded-full bg-foreground/[0.05] p-1 pl-3">
               <span className="text-xs font-medium text-foreground">
-                {session.user.name}{' '}
+                {session.user.name}
                 <span className="hidden text-muted-foreground sm:inline">
+                  {' '}
                   · {ROLE_LABELS[session.user.role]}
                 </span>
               </span>
-              <Button
-                variant="ghost"
-                size="sm"
+              <button
+                type="button"
                 onClick={handleLogout}
-                className="h-6 rounded-full px-2 text-xs"
+                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full bg-surface px-2.5 text-[11px] font-semibold text-foreground shadow-xs transition-transform active:scale-95"
                 title="Ganti peran demo"
               >
-                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="sr-only sm:not-sr-only">Ganti</span>
-              </Button>
+                <LogOut className="h-3 w-3" aria-hidden="true" />
+                <span className="hidden sm:inline">Ganti</span>
+              </button>
             </div>
           ) : (
             <Link
               href="/login"
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-muted"
+              className="inline-flex h-8 items-center gap-1.5 rounded-full bg-foreground px-3.5 text-xs font-semibold text-surface transition-transform active:scale-95"
             >
               <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
               Masuk Demo
