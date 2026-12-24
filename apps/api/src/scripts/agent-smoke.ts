@@ -184,7 +184,7 @@ function report(
     logger.error(`Alasan gagal: ${detail.errorCode ?? 'RUN_FAILED'} — ${detail.errorMessage}`);
   }
   if (detail.stoppedReason !== null) {
-    logger.warn(`Alasan berhenti: ${detail.errorCode ?? 'BATAS'} — ${detail.stoppedReason}`);
+    logger.warn(`Alasan berhenti: ${detail.errorCode ?? 'tanpa kode'} — ${detail.stoppedReason}`);
   }
 }
 

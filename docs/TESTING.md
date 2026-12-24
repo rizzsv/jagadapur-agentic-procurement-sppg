@@ -8,7 +8,7 @@
 |---|---|---|---|
 | Unit | Jest 30 (api), Vitest 5.1.2 (web/shared) | R1–R10, solver alokasi, hash kanonik, state machine run/approval | Domain ≥ 90% line coverage |
 | Integrasi | Jest + Postgres lokal (`docker compose up -d postgres`) | Tool executor, gerbang G1–G5, outbox, idempotensi, transaksi, batas laju | Semua gerbang |
-| Agen (eval) | Jest, `AGENT_MODE=replay` | Golden run: rencana → PO → nota → laporan | Lulus di CI tanpa memanggil Gemini |
+| Agen (eval) | Jest, `ScriptedLlm` + mode `manual` dan `replay` | Golden run: rencana → PO → nota → laporan | Lulus di CI tanpa memanggil Gemini |
 | E2E smoke | Playwright 1.66 | Login demo, jalankan run, setujui G1, lihat audit | Jalan ke URL live setelah deploy |
 
 ## 2. Kasus wajib (T-30, T-45)
@@ -57,7 +57,7 @@ Masih milik tiket lain: G2 (R4 tidak bisa dikecualikan, T-42), G4 dengan satu pe
 
 **Agen:**
 - Melebihi 40 tool call → berhenti dengan status jelas.
-- Gemini error → retry 2x, lalu FAILED + bisa lanjut mode manual.
+- Gemini error → tunggu kuota per menit atau pindah ke model cadangan, lalu `FAILED`; demo lanjut dengan mode `manual` atau `replay`.
 - Teks injeksi di data pemasok tidak mengubah alur **[Usulan]**.
 
 **Agen (T-32, sudah berjalan):**
@@ -70,11 +70,15 @@ Masih milik tiket lain: G2 (R4 tidak bisa dikecualikan, T-42), G4 dengan satu pe
 | Penjaga permanen di dua sisi | `infrastructure/scripted-llm.ts`, `infrastructure/gemini-llm.adapter.ts` | Validator yang sama dipasang di kedua tempat. `ScriptedLlm` menolak request ilegal, jadi test yang menyusun percakapan salah gagal di tempat bugnya — sebelumnya ia menjawab apa saja, dan itulah sebabnya bug `400` lolos sampai run live. Adapter memeriksa sebelum menyentuh jaringan dan melempar `INVALID_REQUEST` dengan aturan mana yang dilanggar, tanpa menghabiskan satu request pun |
 | Percakapan hasil replay | `modules/agent/domain/resume.spec.ts` | Run yang dilanjutkan setelah approval disusun ulang dari `AgentStep`. Diuji: hasilnya lolos validator urutan giliran, giliran jembatan sesudah rencana ikut disisipkan persis seperti run aslinya, dan `thoughtSignature` utuh setelah bolak-balik lewat JSON — satu-satunya cara memeriksa AI_AGENT.md §6 tanpa menunggu approval sungguhan berjam-jam |
 | Batas waktu dan thinking | `modules/agent/infrastructure/gemini-llm.adapter.spec.ts`, `modules/agent/application/orchestrator.spec.ts` | `thinkingConfig` terkirim sesuai env; `send()` tiruan yang benar-benar menggantung sampai `abortSignal`-nya berbunyi → dibatalkan → `SERVER_ERROR` → model cadangan menjawab; sisa waktu run nol → tidak ada panggilan sama sekali; dan dari sisi orkestrator, giliran yang kehabisan waktu berakhir `STOPPED` dengan alasan batas waktu, bukan `FAILED` |
-| Tangga coba-ulang 429/5xx dan pesan error | `modules/agent/infrastructure/gemini-llm.adapter.spec.ts` | Panggilan SDK-nya satu metode `send()` yang di-override subclass test: dua 429 lalu sukses, 429 terus → model cadangan → gagal dengan alasan yang menyebut model mana. Ditambah KAN-21: pesan asli Gemini tersimpan di `LlmError.detail`, dipotong di 500 karakter dengan `…`, dan tidak pernah memuat kunci API maupun isi prompt |
+| Tangga coba-ulang 429/5xx dan pesan error | `modules/agent/infrastructure/gemini-llm.adapter.spec.ts` | Panggilan SDK-nya satu metode `send()` yang di-override subclass test: 429 terus → model cadangan → gagal dengan alasan yang menyebut model mana. KAN-43: `retryDelay` ditunggu lalu sukses di model utama, 429 dua kali → cadangan, kuota harian → langsung cadangan, tunggu tidak melewati sisa run, dan model utama = cadangan tidak "pindah". Jam dan `sleep` disuntik, jadi tidak ada test yang menunggu. Ditambah KAN-21: pesan asli Gemini tersimpan di `LlmError.detail`, dipotong di 500 karakter dengan `…`, dan tidak pernah memuat kunci API maupun isi prompt |
 | Urutan event SSE | `modules/agent/infrastructure/agent-event.bus.spec.ts` | Termasuk pelanggan yang telat — rencana sudah lewat sebelum panel membuka stream, dan tetap harus terlihat lebih dulu |
 | Contoh rencana dan prompt | `modules/agent/prompts/system.spec.ts` | Lima pasangan goal → rencana di `__fixtures__/goal-plans.json` harus lolos skema, enam rencana rusak harus ditolak; prompt diperiksa tidak memuat angka berjumlah tiga digit, persen, atau kata rupiah |
 | Golden run di Postgres | `src/test/agent-run.int-spec.ts` | Model bernaskah meniru urutan tool di prompt untuk satu tanggal layanan; mencetak dua angka demo ke log CI di antara penanda `AGENT_GOLDEN_RUN_METRICS…_END` |
-| Satu run live | `pnpm --filter @dapurjaga/api agent:smoke` | **Tidak di CI.** Memanggil Gemini sungguhan terhadap Postgres lokal yang sudah di-seed; tanpa `GEMINI_API_KEY` atau `DATABASE_URL` ia melewati dirinya sendiri dengan pesan yang menjelaskan sebabnya. Rinciannya di §5.1 |
+| Ringkasan observation | `modules/agent/domain/observation-digest.spec.ts` | Per tool; dengan 50 bahan atau 50 temuan pun kode bahan yang kurang dan aturan yang gagal tidak hilang |
+| Ukuran giliran | `src/test/agent-run.int-spec.ts` | Golden run dan satu periode penuh gagal kalau ada giliran di atas 20.000 token perkiraan; angkanya dicetak di baris `TURN_TOKENS`. Percakapan yang dibangun ulang dari DB harus sama dengan yang dilihat model |
+| Mode `manual` dan `replay` | `src/test/agent-modes.int-spec.ts` | Tanpa kunci API: keduanya sampai G1 dengan 15 PO dan total golden, `manual` berhenti `RULE_FAILED` tanpa perbaikan, `replay` berhenti `REPLAY_DIVERGED` kalau stok berubah |
+| Jumlah query `check_compliance` | `src/test/compliance-queries.int-spec.ts` | 1 baris PO dan 40 baris PO harus memakai jumlah query yang sama |
+| Satu run sungguhan | `pnpm --filter @dapurjaga/api agent:smoke` | **Tidak di CI.** Saat `AGENT_MODE=live` memanggil Gemini sungguhan terhadap Postgres yang sudah di-seed; tanpa `GEMINI_API_KEY` atau `DATABASE_URL` ia melewati dirinya sendiri dengan pesan yang menjelaskan sebabnya. Rinciannya di §5.1 |
 
 **Jejak audit (T-34, sudah berjalan):**
 
@@ -277,17 +281,21 @@ Nama berkas muncul sebagai nama test, jadi kasus yang gagal langsung menunjuk be
 - Bug yang ditemukan → tulis test yang gagal dulu, baru perbaiki.
 - Test integrasi boleh mematikan trigger append-only **di dalam satu test**, dan wajib menyalakannya lagi di test yang sama. Itu satu-satunya cara menguji bahwa merusak jejak tetap ketahuan; di luar itu `TRUNCATE` dari `resetDatabase` adalah satu-satunya cara tabel audit dikosongkan (DATA.md §1a).
 
-## 5.1 Smoke test live: `agent:smoke`
+## 5.1 Smoke test: `agent:smoke`
 
-Satu run agen sungguhan terhadap Gemini dan Postgres lokal. Dijalankan tangan, tidak pernah di CI.
+Satu run agen sungguhan terhadap Postgres di `DATABASE_URL`, dengan model menurut `AGENT_MODE`. Dijalankan tangan, tidak pernah di CI.
 
 ```bash
-# Postgres lokal sudah di-migrate dan di-seed (T-23), .env berisi GEMINI_API_KEY dan DATABASE_URL
-pnpm --filter @dapurjaga/api agent:smoke
+# Postgres sudah di-migrate dan di-seed (T-23), .env berisi DATABASE_URL
+AGENT_MODE=live pnpm --filter @dapurjaga/api agent:smoke      # butuh GEMINI_API_KEY
+AGENT_MODE=manual pnpm --filter @dapurjaga/api agent:smoke    # tanpa Gemini
+AGENT_MODE=replay REPLAY_SOURCE_RUN_ID=<runId> pnpm --filter @dapurjaga/api agent:smoke
 
 # Tujuan lain:
 pnpm --filter @dapurjaga/api agent:smoke "Siapkan belanja untuk 5 Januari 2027."
 ```
+
+**Mode manual tidak selalu sampai G1, dan itu bukan bug.** Pemasok tiruan menjawab menurut tanggal RFQ dikirim, dan mode manual tidak punya putaran perbaikan. Pada seed bersih, tujuan "4 Januari 2027" sampai G1 kalau dijalankan pada 31 Desember atau 4, 6, 7, 9 Januari; pada tanggal lain antara 25 Desember dan 10 Januari berhenti karena R5 atau penawaran kurang. Pada 25 Desember yang sampai G1 adalah tujuan 5, 11, 13, 14, dan 15 Januari. Satu pemasok juga hanya menerima satu RFQ per hari, jadi tujuan lain di hari yang sama bisa berhenti `QUOTES_INCOMPLETE`. Coba dulu pada tanggal demo.
 
 **Ia dikompilasi, bukan dijalankan lewat `tsx`.** Skripnya `nest build && node dist/scripts/agent-smoke.js`, dan filenya ada di `src/scripts/` supaya ikut terbangun. Sebabnya satu: `tsx` (esbuild) tidak memancarkan `emitDecoratorMetadata`, jadi Nest tidak bisa menyelesaikan satu konstruktor pun dan prosesnya mati di `AuditService` sebelum sampai ke model. Versi `tsx`-nya belum pernah sekali pun berhasil jalan sejak T-32. `nest build` sudah memancarkan metadata itu dan sudah menyalin client Prisma dari `src/generated` ke `dist/generated`, jadi tidak ada dependensi baru yang perlu ditambahkan.
 
@@ -300,7 +308,7 @@ pnpm --filter @dapurjaga/api agent:smoke "Siapkan belanja untuk 5 Januari 2027."
 | `STOPPED` | 1 | Kode dan alasannya dicetak, misalnya `RULE_FAILED` dengan aturan dan bahannya |
 | `FAILED` atau lewat enam menit | 1 | Ada yang salah, dan sebabnya dicetak |
 
-Per langkah ia mencetak tool, durasi, model yang menjawab, token masuk/keluar/berpikir, dan kode error kalau ada; lalu giliran paling lambat, hasil `check_compliance` terakhir, jumlah putaran perbaikan, total waktu dari mulai sampai berhenti, dan `errorCode` serta `errorMessage` run — yang memuat kalimat asli dari Gemini, bukan hanya kode `INVALID_REQUEST`.
+Per langkah ia mencetak tool, durasi, model yang menjawab, token masuk/keluar/berpikir, dan kode error kalau ada; lalu langkah paling lambat, token masuk per giliran, total tunggu kuota 429, durasi tiap `check_compliance`, hasil `check_compliance` terakhir, jumlah putaran perbaikan, total waktu dari mulai sampai berhenti, dan `errorCode` serta `errorMessage` run — yang memuat kalimat asli dari Gemini, bukan hanya kode `INVALID_REQUEST`.
 
 Kalau watch-nya menyerah di menit keenam, script menghentikan run itu (`STOPPED`, dengan alasan) sebelum menutup aplikasi. Run yang tidak ada lagi yang menjalankan tidak boleh tetap tertulis `RUNNING`.
 

@@ -39,17 +39,23 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | `domain/limits.ts` | `findLimitBreach()` atas progres yang dikirim pemanggil — batas panggilan tool dan batas waktu, dari konfigurasi |
 | `domain/llm-port.ts` | `LlmPort`: satu giliran model, tanpa satu pun tipe SDK. `parts` sengaja `unknown[]` supaya giliran model tidak bisa disusun ulang |
 | `domain/observation.ts` | tiga bentuk observation: hasil tool, error terstruktur, penolakan (`TOOL_NOT_ALLOWED`, `TOOL_RETRY_EXHAUSTED`) |
+| `domain/observation-digest.ts` | ringkasan hasil tool besar yang dibaca model, satu fungsi murni per tool (KAN-43) |
+| `domain/token-estimate.ts` | perkiraan token satu giliran (karakter/4) dan batas 20.000 yang dijaga golden run |
+| `domain/quota.ts` | arti sebuah 429: kuota harian atau per menit, dan berapa lama ditunggu |
+| `domain/rule-based-plan.ts` | keputusan langkah berikutnya tanpa LLM, untuk `AGENT_MODE=manual` |
 | `domain/sourcing-progress.ts` | verdict terakhir, aturan yang gagal per bahan, dan jumlah putaran perbaikan, dibaca dari hasil tool (KAN-28) |
 | `domain/run-summary.ts` | status alokasi dan verdict terakhir dibaca dari hasil tool, bukan dari ingatan model |
 | `application/orchestrator.ts` | loop PLAN → ACT/OBSERVE, deklarasi per fase, batas, ringkasan penutup, event |
 | `application/run-session.ts` | keadaan satu run: riwayat, hitungan batas, dan pemulihannya saat run dilanjutkan |
 | `application/agent-run.service.ts` | memulai run di latar belakang, membaca run, menyalurkan stream |
-| `infrastructure/gemini-llm.adapter.ts` | `LlmPort` di atas `@google/genai`; suhu 0,2, `automaticFunctionCalling` dimatikan, satu kegagalan model utama lalu model cadangan untuk sisa run |
+| `infrastructure/gemini-llm.adapter.ts` | `LlmPort` di atas `@google/genai`; suhu 0,2, `automaticFunctionCalling` dimatikan, kuota per menit ditunggu sekali, kegagalan lain langsung ke model cadangan untuk sisa run |
+| `infrastructure/create-llm.ts` | memilih isi `LLM_PORT` menurut `AGENT_MODE`; di luar `live` adapter Gemini tidak pernah dibuat |
+| `infrastructure/rule-based-planner.ts`, `infrastructure/recorded-llm.ts` | `LlmPort` untuk mode `manual` dan `replay` (§8) |
 | `infrastructure/scripted-llm.ts` | model bernaskah untuk test: tanpa jaringan, tanpa kunci, tanpa biaya |
 | `application/agent-history.reader.ts` | `GET /agent-runs/:id/steps` dan `…/audit`: membaca run yang sudah selesai (T-34) |
 | `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis, dan sejak T-34 ia menulis langkah + `AGENT_TOOL_CALLED` dalam satu transaksi |
 | `infrastructure/agent-event.bus.ts` | satu `ReplaySubject` per run, supaya panel yang telat tetap melihat `plan.created` lebih dulu |
-| `prompts/system.ts` | prompt sistem v3 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
+| `prompts/system.ts` | prompt sistem v4 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
 
 **Rencana keluar sebelum tool pertama.** Rencana disimpan di `AgentRun.plan` dan dikirim sebagai `plan.created` sebelum satu pun tool dijalankan; rencana yang tidak bisa dibaca diminta ulang maksimal dua kali, lalu run `FAILED` dengan alasannya.
 
@@ -68,7 +74,9 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 
 Kode alasannya ada di `AgentRun.errorCode`, kalimatnya di `stoppedReason`, dan keduanya di event `run.stopped`. Run yang dihentikan batas biasa tetap `errorCode` null.
 
-**Yang ditunda, dan ke mana.** Pengecualian G2: T-42. Outbox dan pengiriman PO: T-39. Mode `replay` dan `manual`: T-54 — keduanya ditolak dengan pesan yang menyebut tugasnya, bukan diam-diam jatuh ke `live`.
+**Riwayat ke model diringkas, data lengkap tetap di DB (KAN-43).** Tiap giliran mengirim ulang seluruh percakapan, jadi satu hasil 20.000 karakter dibayar lagi di setiap giliran sesudahnya; run live 25 Desember mati di kuota 250.000 token per menit karena itu. Hasil `compute_requirements`, `get_inventory`, `collect_quotes`, `allocate_suppliers`, `check_compliance`, `search_catalog`, dan `list_suppliers` masuk percakapan sebagai ringkasan sekitar 2.000 karakter: angka agregat dan kode yang dibutuhkan langkah berikutnya. Kalau kepanjangan, yang dibuang lebih dulu jumlah, nama, dan contoh; kode bahan yang kurang dan aturan yang gagal tidak pernah dibuang. Ringkasan dibuat kode, bukan model. `AgentStep.result` tetap hasil lengkap. Loop live dan resume memakai fungsi yang sama (`toFunctionResponseContent`), jadi percakapan yang diputar ulang sama dengan yang dilihat model.
+
+**Yang ditunda, dan ke mana.** Pengecualian G2: T-42. Outbox dan pengiriman PO: T-39.
 
 **Event SSE** (skemanya di `packages/shared/src/agent/events.ts`, dipakai panel T-35):
 
@@ -79,7 +87,7 @@ Kode alasannya ada di `AgentRun.errorCode`, kalimatnya di `stoppedReason`, dan k
 | `step.completed` | setelah tool menjawab atau ditolak | `ok`, `summary`, `errorCode`, `durationMs` |
 | `run.completed` | model menutup run setelah G1 disetujui | `status`, `phase`, `toolCallCount`, `summary` |
 | `run.failed` | model atau run gagal | `errorCode`, `errorMessage` |
-| `run.stopped` | batas tercapai, atau orkestrator menghentikan run | `reason`, `reasonCode` (`RULE_FAILED`, `APPROVAL_REJECTED`, `APPROVAL_NOT_REQUESTED`, atau null untuk batas), `toolCallCount` |
+| `run.stopped` | batas tercapai, atau orkestrator menghentikan run | `reason`, `reasonCode` (`RULE_FAILED`, `APPROVAL_REJECTED`, `APPROVAL_NOT_REQUESTED`, `REPLAY_DIVERGED`, atau null untuk batas dan sebab lain), `toolCallCount` |
 
 ### Isi `AgentStep` per giliran, dan hubungannya dengan `AuditEvent` (T-34)
 
@@ -90,10 +98,11 @@ Satu baris per giliran, ditulis sekali dan tidak pernah direvisi — `recordStep
 | `sequence` | Urutan giliran dalam run, unik per run |
 | `type` | `PLAN` \| `MODEL_MESSAGE` \| `TOOL_CALL` \| `OBSERVATION` (pengingat penutupan dan keputusan approval, disimpan supaya bisa diputar ulang; `APPROVAL_WAIT` belum dipakai) |
 | `toolName`, `args` | Nama tool dan argumennya **setelah validasi Zod**, bukan keluaran model mentah |
-| `result` | Ringkasan hasil yang dibaca model, bukan dump tabel |
+| `result` | Hasil tool lengkap, untuk audit dan panel. Model membaca ringkasannya |
 | `isError`, `errorCode`, `errorMessage` | Error terstruktur bila gagal |
 | `startedAt`, `durationMs` | Kapan giliran mulai, dan berapa lama. `createdAt` adalah kapan barisnya mendarat — keduanya perlu untuk menjelaskan durasi |
 | `model` | Model yang menjawab giliran itu: yang utama atau yang cadangan |
+| `modelDurationMs`, `quotaWaitMs` | Lama giliran model di balik langkah itu, dan bagian yang habis menunggu kuota per menit (KAN-43). Pada `TOOL_CALL`, `durationMs` hanya lama tool-nya |
 | `promptTokens`, `responseTokens` | Bila Gemini melaporkannya; null di mode bernaskah |
 | `modelContent` | Objek `content` Gemini **utuh**, thought signature termasuk. **Tidak pernah keluar lewat API** |
 
@@ -224,7 +233,9 @@ Prompt disimpan di `apps/api/src/modules/agent/prompts/*.ts`, diberi versi (`PRO
 
 - **Thought signature:** simpan objek `content` respons model **utuh** di AgentStep dan kirim balik apa adanya. Menyusun ulang dari teks → error 400, terutama saat resume setelah approval.
 - Suhu ±0,2 **[Asumsi]**; seed tetap bila didukung.
-- Tangani `429`/`5xx`: langsung ke model cadangan via env (backoff eksponensial di sana), lalu mode manual.
+- **429 kuota per menit ditunggu (KAN-43).** Kalau 429 membawa `retryDelay` atau menyebut kuota per menit, adapter menunggu selama itu (maks. 60 detik, dan hanya kalau lebih pendek dari sisa waktu run) lalu mencoba model yang sama sekali lagi. Masih 429 → model cadangan. Kuota harian langsung ke cadangan: Google menyertakan `retryDelay` di sana juga, tapi menunggunya tidak mengisi apa-apa. Yang dibaca adalah `quotaId` dan `retryDelay` di badan error, bukan kalimatnya.
+- 429 tanpa keterangan kuota dan `5xx`: langsung ke model cadangan (backoff eksponensial di sana). Kalau itu pun gagal, pakai mode `manual` atau `replay` (§8).
+- **Model cadangan harus beda.** Kalau `GEMINI_FALLBACK_MODEL` sama dengan `GEMINI_MODEL`, aplikasi memberi WARN sekali saat start dan adapter tidak berpura-pura pindah: tunggu kuota sekali, coba ulang untuk `5xx`, lalu gagal dengan alasan model itu.
 - **Model cadangan menempel per run (KAN-28).** Satu `SERVER_ERROR` atau `RATE_LIMITED` dari model utama membuat sisa run, termasuk setelah approval, memakai model cadangan. Tanpa itu smoke live membayar ±93 detik kegagalan yang sama di tiap giliran. Run baru mulai lagi dari model utama. Penandanya dipegang run (`useFallback`), bukan adapter, karena adapter dipakai bersama semua run.
 - **Batasi berpikirnya.** gemini-3 berpikir dinamis kalau tidak diberi tahu, dan "dinamis" ternyata berarti 163 detik untuk satu giliran rencana dengan 1.776 token masuk dan 318 token keluar. `thinkingConfig.thinkingLevel` dikirim dari `GEMINI_THINKING_LEVEL` (default `low`). Dipilih `thinkingLevel`, bukan `thinkingBudget`: rentang budget token bergantung model, dan adapter ini mengirim config yang sama ke model utama maupun cadangan.
 - **Setiap panggilan punya tenggat.** `GEMINI_TIMEOUT_MS` (default 45 detik) membatasi satu panggilan; sisa waktu run membatasi seluruh tangga coba-ulang. Panggilan yang lewat dibatalkan lewat `AbortSignal` dan dihitung `SERVER_ERROR`, jadi giliran itu langsung dilanjutkan ke model cadangan — yang di run live menjawab dalam 1 detik apa yang tidak dijawab model utama dalam 3 menit. Pembatalan ini sisi klien: Google tetap menagih panggilan yang ditinggalkan.
@@ -244,9 +255,21 @@ Semuanya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteru
 
 ## 8. Mode cadangan demo
 
-- **Mode rekaman:** simpan respons model per langkah dari run sukses; tombol "Putar ulang run" memakai respons rekaman, tool tetap jalan sungguhan.
-- **Mode manual:** formulir + rule engine + approval tetap jalan tanpa LLM.
-- Diaktifkan lewat env `AGENT_MODE=live|replay|manual`. Per T-32 baru `live` yang jalan; `replay` dan `manual` ditolak `AgentRuntime.assertModeSupported()` dengan pesan yang menyebut T-54. Penolakan bernama, bukan jatuh diam-diam ke `live`: itu akan memanggil API berbayar karena satu variabel lingkungan salah ketik.
+`AGENT_MODE=live|replay|manual`. Yang berganti hanya siapa yang mengisi kursi model (`LLM_PORT`); tool, gerbang, jejak audit, dan event SSE sama persis. Di `manual` dan `replay` adapter Gemini tidak pernah dibuat, jadi tidak butuh `GEMINI_API_KEY` dan tidak bisa memanggil API berbayar.
+
+| | `manual` | `replay` |
+|---|---|---|
+| Yang memutuskan langkah | Aturan tetap atas keadaan nyata (`sourcing-progress`) | Jawaban model dari run yang tersimpan; tool tetap jalan sungguhan |
+| Rencana | Template delapan langkah | Rencana dari rekaman |
+| `AgentStep.model` | `manual` | `replay:<runId sumber>` |
+| Aturan gagal | `STOPPED`, `RULE_FAILED`, tanpa putaran perbaikan | Mengikuti rekaman |
+| Tool gagal | `STOPPED` dengan langkah, kode, dan pesannya | `STOPPED`, `REPLAY_DIVERGED` dengan nomor langkahnya, kecuali di rekaman gagal dengan kode yang sama |
+| G1 disetujui | `COMPLETED` | `COMPLETED` |
+| G1 ditolak | `STOPPED`, `APPROVAL_REJECTED`: alasan penolak tidak bisa dibaca tanpa model | Sama |
+
+- **Tanggal di mode manual** diambil dari `serviceDates`, atau dari tujuan kalau ditulis lengkap ("4 Januari 2027" atau `2027-01-04`). Rentang dan singkatan ("4-6 Januari") tidak ditebak; run berhenti dan memintanya ditulis lengkap. Tujuan tanpa tanggal berarti seluruh periode, sama seperti `live`.
+- **Sumber replay** dipilih lewat `REPLAY_SOURCE_RUN_ID`; kalau kosong, run live terakhir dapur itu yang mencapai G1. Rekaman adalah baris `AgentStep` di database, jadi hilang bersama reset data. Kalau tujuannya berbeda dari run baru, log memberi WARN dan tanggalnya mengikuti rekaman.
+- **Jangan ganti mode di tengah run yang menunggu approval.** Run dilanjutkan oleh mode yang sedang aktif. Run `live` boleh ditutup oleh `manual`; sebaliknya, percakapan `manual` tidak punya thought signature dan bisa ditolak Gemini.
 
 ## 9. Evaluasi agen (T-30, T-45, T-61)
 
@@ -258,3 +281,12 @@ Semuanya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteru
 ## 10. Biaya
 
 ±$0,21/run (3.8 Flash, harga mulai 1 Jan 2027) dan ±$0,05/run (3.5 Flash-Lite) **[Hitung, asumsi 12 call, 120k input + 3,6k output token]**. Pasang budget alert begitu billing aktif. Free tier ±20 request/hari tidak cukup untuk uji.
+
+Token masuk per giliran, perkiraan karakter/4 dari model bernaskah (KAN-43). Angka Gemini yang sebenarnya sekitar 1,2–1,4 kali lipatnya, dibandingkan dengan smoke 25 Desember.
+
+| Run | Giliran terbesar, sebelum → sesudah diringkas | Jumlah semua giliran |
+|---|---|---|
+| Golden run, satu hari (9 giliran) | 12.259 → 5.909 | 59.416 → 40.070 |
+| Satu periode penuh dengan satu putaran perbaikan (17 giliran) | 40.826 → 15.880 | 390.359 → 212.526 |
+
+Sisa terbesar di run satu periode adalah `get_menu_plan`, sekitar 7.400 token per giliran, yang tidak diringkas.
