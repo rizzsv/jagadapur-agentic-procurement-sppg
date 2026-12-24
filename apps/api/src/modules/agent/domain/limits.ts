@@ -51,6 +51,12 @@ export function findLimitBreach(progress: RunProgress, limits: RunLimits): Limit
 
 /** Most times one step may be retried after the model sent bad arguments. */
 export const MAX_ARGUMENT_RETRIES_PER_STEP = 2;
+/** Most times a run is told it may not close before asking for G1 (KAN-28). */
+export const MAX_CLOSING_REMINDERS = 2;
+/** Most reallocate-and-recheck rounds after the rules first fail (KAN-28). */
+export const MAX_REPAIR_ROUNDS = 2;
+/** Most times a gate may be asked for again after a rejection (US-2, KAN-28). */
+export const MAX_REPLANS_AFTER_REJECTION = 2;
 /** Most times the planning turn may be asked again for a valid plan. */
 export const MAX_PLAN_RETRIES = 2;
 /** Most times one model call is retried after 429 or 5xx, per model. */

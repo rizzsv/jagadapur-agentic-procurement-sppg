@@ -734,6 +734,11 @@ model AgentStep {
   /// turn — 318 tokens of answer after 163 seconds says nothing until you see
   /// how many were spent before the answer began.
   thoughtTokens  Int?
+  /// How long the model turn behind this step took, quota waits included
+  /// (KAN-43). On a TOOL_CALL `durationMs` is the tool's own time.
+  modelDurationMs Int?
+  /// How much of that turn was spent waiting for a per-minute quota.
+  quotaWaitMs     Int?
 
   createdAt    DateTime @default(now())
 

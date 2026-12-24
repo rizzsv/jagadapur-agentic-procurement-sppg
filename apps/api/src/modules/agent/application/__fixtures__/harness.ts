@@ -5,10 +5,12 @@ import { ToolError } from '../../../tools/domain/errors.js';
 import { toolFailure, type ToolOutcome } from '../../../tools/tool-registry.js';
 import type { ToolRegistryService } from '../../../tools/tool-registry.service.js';
 import type { ToolContext } from '../../../tools/domain/context.js';
-import type { LlmContent, LlmFunctionCall, LlmTurnResult } from '../../domain/llm-port.js';
+import { MAX_REPAIR_ROUNDS } from '../../domain/limits.js';
+import type { LlmContent, LlmFunctionCall, LlmPort, LlmTurnResult } from '../../domain/llm-port.js';
 import type { AgentRunRepository } from '../../infrastructure/agent-run.repository.js';
 import type { AgentRuntime } from '../../infrastructure/agent-runtime.js';
 import { ScriptedLlm, type ScriptedTurn } from '../../infrastructure/scripted-llm.js';
+import type { StoredStep } from '../../domain/resume.js';
 import { Orchestrator, type RunInput } from '../orchestrator.js';
 
 /**
@@ -63,6 +65,19 @@ export function textTurn(text: string, model = 'gemini-3.8-flash'): ScriptedTurn
   };
 }
 
+/**
+ * A model that keeps closing the run, whatever it is told.
+ *
+ * Three texts: the loop answers the first two with a reminder and stops the run
+ * on the third (KAN-28). For the tests that are about something earlier in the
+ * run and only need it to end.
+ */
+export const GIVE_UP: readonly ScriptedTurn[] = [
+  textTurn('Selesai.'),
+  textTurn('Selesai.'),
+  textTurn('Selesai.'),
+];
+
 export const VALID_PLAN = JSON.stringify({
   steps: [
     { id: 's1', tujuan: 'Lihat menu hari itu', tool: 'get_menu_plan' },
@@ -75,12 +90,15 @@ export interface RecordedStep {
   sequence: number;
   type: string;
   toolName: string | null;
+  args: unknown;
   result: unknown;
   modelContent: unknown;
   isError: boolean;
   errorCode: string | null;
   model: string | null;
   startedAt: Date | null;
+  modelDurationMs: number | null;
+  quotaWaitMs: number | null;
   /** The audit event the step carried, if any (T-34). */
   audit: Record<string, unknown> | null;
 }
@@ -105,14 +123,16 @@ export interface Harness {
 
 export interface HarnessOptions {
   turns: readonly ScriptedTurn[];
+  /** Another planner in the model's seat, in place of the script. */
+  llm?: LlmPort;
   /** Answers per tool name; a missing tool behaves as unknown. */
   tools?: Partial<Record<ToolName, () => ToolOutcome>>;
   /** Tools declared in each phase. Defaults to the two the plan uses. */
   declared?: readonly ToolName[];
   limits?: { maxToolCalls: number; maxRunMs: number };
   tickMs?: number;
-  /** Raised instead of running, for the unsupported-mode test. */
-  modeError?: Error;
+  /** Zero is what `AGENT_MODE=manual` runs with. */
+  maxRepairRounds?: number;
 }
 
 /**
@@ -158,6 +178,8 @@ export function buildHarness(options: HarnessOptions): Harness {
       harness.savedPlan = input.plan;
       return Promise.resolve();
     }),
+    // A resume reads back what this same run wrote, as it would from Postgres.
+    findStepsForResume: jest.fn(async (): Promise<StoredStep[]> => Promise.resolve([...steps])),
     setStatus: jest.fn(async () => Promise.resolve()),
     setModel: jest.fn(async () => Promise.resolve()),
     finishRun: jest.fn(async (input: Record<string, unknown>) => {
@@ -174,12 +196,15 @@ export function buildHarness(options: HarnessOptions): Harness {
         sequence: Number(input.sequence),
         type: String(input.type),
         toolName: (input.toolName as string | null) ?? null,
+        args: input.args,
         result: input.result,
         modelContent: input.modelContent,
         isError: Boolean(input.isError),
         errorCode: (input.errorCode as string | null) ?? null,
         model: (input.model as string | null) ?? null,
         startedAt: (input.startedAt as Date | null) ?? null,
+        modelDurationMs: (input.modelDurationMs as number | null) ?? null,
+        quotaWaitMs: (input.quotaWaitMs as number | null) ?? null,
         audit: (input.audit as Record<string, unknown> | null) ?? null,
       });
       return Promise.resolve();
@@ -206,16 +231,13 @@ export function buildHarness(options: HarnessOptions): Harness {
   } as unknown as ToolRegistryService;
 
   const runtime = {
-    llm: harness.llm,
+    llm: options.llm ?? harness.llm,
     clock,
     mode: 'live',
     model: 'gemini-3.8-flash',
+    fallbackModel: 'gemini-3.5-flash-lite',
     limits: options.limits ?? { maxToolCalls: 40, maxRunMs: 300_000 },
-    assertModeSupported: () => {
-      if (options.modeError !== undefined) {
-        throw options.modeError;
-      }
-    },
+    maxRepairRounds: options.maxRepairRounds ?? MAX_REPAIR_ROUNDS,
   } as unknown as AgentRuntime;
 
   harness.orchestrator = new Orchestrator(runs, registry, runtime);

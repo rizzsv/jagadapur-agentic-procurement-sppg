@@ -28,9 +28,16 @@ export interface MarketplacePort {
   searchListings(request: SearchListingsRequest): Promise<SearchListingsResult>;
 }
 
+export interface SellersRequest {
+  supplierIds: readonly string[];
+  ingredientCodes: readonly string[];
+}
+
 /** The mock supplier portal: offerings, RFQ answers, PO acknowledgements. */
 export interface SupplierPortalPort {
   getOfferings(supplierId: string): Promise<GetOfferingsResult>;
+  /** Which of these suppliers sell each of these commodities, without prices. */
+  findSellers(request: SellersRequest): Promise<Map<string, string[]>>;
   receiveRfq(request: RfqRequest): Promise<RfqResponse>;
   receivePurchaseOrder(request: ReceivePurchaseOrderRequest): Promise<PurchaseOrderAck>;
 }

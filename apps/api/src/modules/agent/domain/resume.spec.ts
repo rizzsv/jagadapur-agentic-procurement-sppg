@@ -109,6 +109,63 @@ describe('rebuildConversation', () => {
     expect(resumed.nextSequence).toBe(3);
   });
 
+  it('menjawab panggilan yang ditunda, seperti run aslinya', () => {
+    // Gemini may call several tools in one turn; the live loop runs the first
+    // and declines the rest. A replay that answers only the first is refused.
+    const stored = steps();
+    const both = {
+      role: 'model',
+      parts: [
+        { functionCall: { name: 'get_menu_plan', args: {} } },
+        { functionCall: { name: 'get_inventory', args: {} } },
+      ],
+    };
+    stored[1] = { ...stored[1]!, modelContent: both };
+
+    const { history } = rebuildConversation(stored);
+
+    expect(findTurnSequenceViolations(history)).toEqual([]);
+    expect(JSON.stringify(history)).toContain('CALL_DEFERRED');
+  });
+
+  it('mengirim ulang hasil tool persis seperti yang dibaca model', () => {
+    const stored = steps();
+    const payload = { ok: false, kode: 'QUOTES_INCOMPLETE', pesan: 'Kurang TELUR.' };
+    stored[1] = { ...stored[1]!, result: payload, isError: true };
+
+    const { history } = rebuildConversation(stored);
+
+    expect(history[4]?.parts).toEqual([
+      { functionResponse: { name: 'get_menu_plan', response: payload } },
+    ]);
+  });
+
+  it('memutar ulang giliran orkestrator dan melewati giliran model yang kosong', () => {
+    const reminder = { role: 'user', parts: [{ text: 'Run belum boleh ditutup.' }] };
+    const stored: StoredStep[] = [
+      ...steps(),
+      {
+        type: 'MODEL_MESSAGE',
+        toolName: null,
+        result: { teks: null },
+        isError: false,
+        modelContent: { role: 'model', parts: [] },
+      },
+      {
+        type: 'OBSERVATION',
+        toolName: null,
+        result: {},
+        isError: false,
+        modelContent: reminder,
+      },
+    ];
+
+    const { history } = rebuildConversation(stored);
+
+    expect(history.at(-1)).toEqual(reminder);
+    expect(findTurnSequenceViolations(history)).toEqual([]);
+  });
+
   it('tidak menyisipkan giliran jembatan untuk rencana yang ditolak', () => {
     // A failed plan attempt is followed by the retry prompt, not by "the plan
     // is accepted". Saying both would tell the model its rejected plan stood.

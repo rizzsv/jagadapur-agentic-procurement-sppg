@@ -66,23 +66,22 @@ describe('ringkasan penutup', () => {
     expect(summary).toContain('Pemeriksaan aturan terakhir: PASS.');
   });
 
-  it('menyebut gerbang persetujuan saat verdict butuh pengecualian', () => {
+  it('menyebut belanja belum bisa dikirim saat verdict butuh pengecualian', () => {
     const summary = composeRunSummary('Selesai.', {
       allocation: readAllocationFacts(ALLOCATION),
       verdict: 'NEEDS_EXCEPTION',
     });
     expect(summary).toContain('belum bisa dikirim');
-    expect(summary).toContain('T-38');
   });
 
-  it('menyebut gerbang persetujuan saat verdict memblokir', () => {
+  it('menyebut belanja belum bisa dikirim saat verdict memblokir', () => {
     const summary = composeRunSummary('Selesai.', { allocation: null, verdict: 'BLOCKED' });
     expect(summary).toContain('belum bisa dikirim');
   });
 
-  it('tidak menyebut gerbang saat pemeriksaan lolos', () => {
+  it('tidak menyebut halangan saat pemeriksaan lolos', () => {
     const summary = composeRunSummary('Selesai.', { allocation: null, verdict: 'PASS' });
-    expect(summary).not.toContain('T-38');
+    expect(summary).not.toContain('belum bisa dikirim');
   });
 
   it('tetap mengembalikan kalimat kalau model tidak menulis apa-apa', () => {

@@ -42,6 +42,23 @@ function isBetter(candidate: ReferencePriceRow, incumbent: ReferencePriceRow): b
   return KIND_PRECEDENCE[candidate.kind] > KIND_PRECEDENCE[incumbent.kind];
 }
 
+/** The row in force at `at`, or null when none has taken effect yet. */
+export function findEffectiveReferencePrice(
+  prices: readonly ReferencePriceRow[],
+  at: Date,
+): ReferencePriceRow | null {
+  let best: ReferencePriceRow | null = null;
+  for (const price of prices) {
+    if (price.effectiveFrom.getTime() > at.getTime()) {
+      continue;
+    }
+    if (best === null || isBetter(price, best)) {
+      best = price;
+    }
+  }
+  return best;
+}
+
 /**
  * The ceiling in force at `at`: the latest row whose `effectiveFrom` has
  * passed. A row dated after `at` is ignored, so a price published today does
@@ -56,17 +73,8 @@ export function resolveEffectiveReferencePrice(
   at: Date,
   commodityLabel: string,
 ): ReferencePriceRow {
-  let best: ReferencePriceRow | undefined;
-  for (const price of prices) {
-    if (price.effectiveFrom.getTime() > at.getTime()) {
-      continue;
-    }
-    if (best === undefined || isBetter(price, best)) {
-      best = price;
-    }
-  }
-
-  if (best === undefined) {
+  const best = findEffectiveReferencePrice(prices, at);
+  if (best === null) {
     throw new RuleConfigError(
       'REFERENCE_PRICE_NOT_FOUND',
       `Tidak ada harga acuan (HET/HAP) untuk ${commodityLabel} yang berlaku pada ${at.toISOString()}`,

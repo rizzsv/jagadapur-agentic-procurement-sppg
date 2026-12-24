@@ -52,6 +52,11 @@ import { Orchestrator } from '../modules/agent/application/orchestrator.js';
 import type { AuditService } from '../modules/audit/application/audit.service.js';
 import { realAudit } from '../modules/audit/test-doubles.js';
 import { AgentEventBus } from '../modules/agent/infrastructure/agent-event.bus.js';
+import { rebuildConversation } from '../modules/agent/domain/resume.js';
+import {
+  estimateRequestTokens,
+  MAX_ESTIMATED_TURN_TOKENS,
+} from '../modules/agent/domain/token-estimate.js';
 import { AgentRunRepository } from '../modules/agent/infrastructure/agent-run.repository.js';
 import type { AgentRuntime } from '../modules/agent/infrastructure/agent-runtime.js';
 import { ScriptedLlm, type ScriptedTurn } from '../modules/agent/infrastructure/scripted-llm.js';
@@ -130,6 +135,20 @@ function textTurn(text: string): ScriptedTurn {
     },
   };
 }
+
+/** Prints the estimated size of every turn, and hands it back to assert on. */
+function reportTurnTokens(label: string, llm: ScriptedLlm): number[] {
+  const tokens = llm.requests.map((request) => estimateRequestTokens(request));
+  process.stdout.write(`TURN_TOKENS ${label} ${JSON.stringify(tokens)}\n`);
+  return tokens;
+}
+
+/** A model that keeps closing the run: two reminders, then the loop stops it. */
+const GIVE_UP: readonly ScriptedTurn[] = [
+  textTurn('Selesai.'),
+  textTurn('Selesai.'),
+  textTurn('Selesai.'),
+];
 
 const PLAN = JSON.stringify({
   steps: [
@@ -270,7 +289,7 @@ describe('golden run agen di atas Postgres', () => {
       mode: 'live',
       model: 'scripted',
       limits: { maxToolCalls: 40, maxRunMs: 300_000 },
-      assertModeSupported: () => undefined,
+      maxRepairRounds: 2,
     } as unknown as AgentRuntime;
 
     return {
@@ -512,6 +531,12 @@ describe('golden run agen di atas Postgres', () => {
     );
     expect(llm.violations).toEqual([]);
 
+    // What each turn would have cost, since every turn resends the whole
+    // conversation and the quota is counted per minute (KAN-43 decision 2).
+    expect(Math.max(...reportTurnTokens('hari', llm))).toBeLessThanOrEqual(
+      MAX_ESTIMATED_TURN_TOKENS,
+    );
+
     expect(outcome.status).toBe('WAITING_APPROVAL');
     expect(run.status).toBe('WAITING_APPROVAL');
     expect(run.phase).toBe('SOURCE');
@@ -647,6 +672,63 @@ describe('golden run agen di atas Postgres', () => {
     expect(payloads.toLowerCase()).not.toContain('minyakita');
   });
 
+  it('menjaga ukuran giliran walau belanjanya satu periode penuh', async () => {
+    // The live run of 25 December: no service date given, so every tool answers
+    // for ten days, and the rules fail so the model goes round once more. It
+    // reached 55.026 input tokens a turn and died on the per-minute quota.
+    const requirements = payloadOf(await tools.runTool('compute_requirements', {}, ctx)) as {
+      lines: readonly { ingredientCode: string; shortfall: string }[];
+    };
+    const codes = requirements.lines
+      .filter((line) => Number(line.shortfall) > 0)
+      .map((line) => line.ingredientCode);
+    const runId = await startRun();
+    const { orchestrator, llm } = buildRun([
+      textTurn(PLAN),
+      callTurn('get_menu_plan', {}),
+      callTurn('compute_requirements', {}),
+      callTurn('get_inventory', {}),
+      callTurn('request_quotes', { ingredientCodes: codes.slice(0, RFQ_INGREDIENT_LIMIT) }),
+      callTurn('request_quotes', { ingredientCodes: codes.slice(RFQ_INGREDIENT_LIMIT) }),
+      callTurn('collect_quotes', {}),
+      callTurn('allocate_suppliers', {}),
+      callTurn('check_compliance', { phase: 'SOURCE' }),
+      callTurn('search_catalog', { query: 'a' }),
+      callTurn('list_suppliers', {}),
+      callTurn('collect_quotes', {}),
+      callTurn('allocate_suppliers', {}),
+      callTurn('check_compliance', { phase: 'SOURCE' }),
+      ...GIVE_UP,
+    ]);
+
+    await orchestrator.run(
+      {
+        runId,
+        goal: 'Siapkan belanja satu periode.',
+        serviceDates: [],
+        sppgName: 'SPPG Melati',
+        ctx,
+      },
+      () => undefined,
+    );
+
+    expect(llm.violations).toEqual([]);
+    expect(Math.max(...reportTurnTokens('periode', llm))).toBeLessThanOrEqual(
+      MAX_ESTIMATED_TURN_TOKENS,
+    );
+
+    // Only the conversation is shortened: the row keeps the tool's whole answer.
+    const stored = await runs.findStepsForResume(runId);
+    const checked = stored.find((step) => step.toolName === 'compute_requirements');
+    expect(checked?.result).toMatchObject({ ok: true, hasil: { lines: requirements.lines } });
+
+    // And a resume, reading those rows back through jsonb, rebuilds exactly the
+    // conversation the model took part in.
+    const lastSeen = llm.requests.at(-1)?.contents ?? [];
+    const { history: replayed } = rebuildConversation(stored);
+    expect(replayed.slice(0, lastSeen.length)).toEqual(lastSeen);
+  });
+
   it('melayani /agent-runs/:id/steps dan /agent-runs/:id/audit sesuai skema', async () => {
     const codes = await shortfallCodes();
     const runId = await startRun();
@@ -656,7 +738,7 @@ describe('golden run agen di atas Postgres', () => {
       callTurn('request_quotes', { ingredientCodes: codes }),
       callTurn('allocate_suppliers', { serviceDates: [SERVICE_DATE] }),
       callTurn('check_compliance', { phase: 'SOURCE' }),
-      textTurn('Belanja sudah disiapkan.'),
+      ...GIVE_UP,
     ]);
 
     await orchestrator.run(
@@ -722,7 +804,7 @@ describe('golden run agen di atas Postgres', () => {
       textTurn(PLAN),
       callTurn('get_menu_plan', { startDate: SERVICE_DATE, endDate: SERVICE_DATE }),
       callTurn('request_quotes', { ingredientCodes: codes }),
-      textTurn('Cukup sampai di sini.'),
+      ...GIVE_UP,
     ]);
 
     const names: string[] = [];
@@ -741,7 +823,7 @@ describe('golden run agen di atas Postgres', () => {
     );
 
     expect(names[0]).toBe('plan.created');
-    expect(names.at(-1)).toBe('run.completed');
+    expect(names.at(-1)).toBe('run.stopped');
     expect(names.filter((name) => name === 'step.started')).toHaveLength(2);
   });
 
@@ -753,7 +835,7 @@ describe('golden run agen di atas Postgres', () => {
       // so rather than throwing.
       callTurn('get_menu_plan', { startDate: '2026-12-31', endDate: '2026-12-31' }),
       callTurn('get_menu_plan', { startDate: SERVICE_DATE, endDate: SERVICE_DATE }),
-      textTurn('Menu hari itu sudah saya baca.'),
+      ...GIVE_UP,
     ]);
 
     const outcome = await orchestrator.run(
@@ -775,12 +857,53 @@ describe('golden run agen di atas Postgres', () => {
       select: { type: true, isError: true, errorCode: true, result: true },
     });
 
-    expect(outcome.status).toBe('COMPLETED');
+    expect(outcome.status).toBe('STOPPED');
     const failed = steps.filter((step) => step.isError);
     // Either the day was refused or it came back empty; both are honest answers
     // and neither may end the run. What matters is that the run continued and
     // the step was recorded as it happened.
     expect(steps.filter((step) => step.type === 'TOOL_CALL')).toHaveLength(2);
     expect(failed.length).toBeLessThanOrEqual(1);
+  });
+
+  it('berhenti RULE_FAILED dengan aturan dan bahan dari check_compliance yang asli', async () => {
+    const codes = await shortfallCodes();
+    const runId = await startRun();
+    payloadOf(await tools.runTool('request_quotes', { ingredientCodes: codes }, ctx));
+    // Every offer far above its reference price: no reallocation can repair it.
+    await prisma.$executeRaw`UPDATE "Quote" SET "unitPriceRupiah" = "unitPriceRupiah" * 10`;
+    const repair = [
+      callTurn('allocate_suppliers', { serviceDates: [SERVICE_DATE] }),
+      callTurn('check_compliance', { phase: 'SOURCE' }),
+    ];
+    const { orchestrator, llm } = buildRun([textTurn(PLAN), ...repair, ...repair, ...repair]);
+    const events: AgentEvent[] = [];
+
+    const outcome = await orchestrator.run(
+      {
+        runId,
+        goal: `Siapkan belanja untuk ${SERVICE_DATE}.`,
+        serviceDates: [SERVICE_DATE],
+        sppgName: 'SPPG Melati',
+        ctx,
+      },
+      (event) => {
+        events.push(event);
+      },
+    );
+
+    expect(llm.violations).toEqual([]);
+    expect(outcome.status).toBe('STOPPED');
+    expect(outcome.summary).toMatch(/R1 di \d+ bahan: [A-Z-]+/u);
+    expect(events.at(-1)).toMatchObject({
+      event: 'run.stopped',
+      reasonCode: 'RULE_FAILED',
+      reason: outcome.summary,
+    });
+    expect(await prisma.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({
+      status: 'STOPPED',
+      errorCode: 'RULE_FAILED',
+      stoppedReason: outcome.summary,
+    });
   });
 });

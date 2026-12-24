@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 
 import {
+  findEffectiveReferencePrice,
   resolveEffectiveReferencePrice,
   type ReferencePriceRow,
 } from './domain/reference-price.js';
@@ -11,6 +12,9 @@ import {
   type RuleConfigRecord,
 } from './domain/rule-config.js';
 import { RulesRepository } from './rules.repository.js';
+
+/** The ceiling of one commodity on one date, or null when none is published. */
+export type ReferencePriceLookup = (commodityCode: string, at: Date) => ReferencePriceRow | null;
 
 /**
  * Reads the rule parameters R1-R10 are judged against (T-26, ADR-008).
@@ -63,5 +67,26 @@ export class RulesService {
       at,
       `${commodityCode} (zona ${String(priceZone)})`,
     );
+  }
+
+  /**
+   * The ceilings of many commodities in one query (KAN-43 decision 5).
+   *
+   * `until` is the latest date the caller will ask about. The choice per date
+   * stays in the domain function, so this answers exactly what
+   * `getReferencePrice` would, one line at a time, for a single round trip.
+   */
+  public async getReferencePrices(
+    commodityCodes: readonly string[],
+    priceZone: number,
+    until: Date,
+  ): Promise<ReferencePriceLookup> {
+    const pricesByCode = await this.repository.findReferencePricesByCode(
+      commodityCodes,
+      priceZone,
+      until,
+    );
+    return (commodityCode, at) =>
+      findEffectiveReferencePrice(pricesByCode.get(commodityCode) ?? [], at);
   }
 }

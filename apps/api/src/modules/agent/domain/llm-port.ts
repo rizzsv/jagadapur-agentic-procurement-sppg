@@ -9,7 +9,10 @@
  * Pure module: types and errors only. Nothing here imports `@google/genai`.
  */
 
-import type { ToolFunctionDeclaration, ToolName } from '@dapurjaga/shared';
+import type { RunStopCode, ToolFunctionDeclaration, ToolName } from '@dapurjaga/shared';
+
+import type { QuotaLimit } from './quota.js';
+import type { SourcingProgress } from './sourcing-progress.js';
 
 /**
  * One turn of the conversation, kept **verbatim**.
@@ -33,6 +36,40 @@ export interface LlmFunctionCall {
   planStepId: string | null;
 }
 
+/**
+ * Where the run stands, for a planner that is not a language model (KAN-43).
+ *
+ * Gemini reads the conversation and ignores this. The rule-based planner and
+ * the recording read this and ignore the conversation. It is handed over on
+ * every turn, rather than remembered by the adapter, because one adapter serves
+ * every run and a run may be resumed in another process.
+ */
+export interface RunView {
+  runId: string;
+  sppgId: string;
+  goal: string;
+  serviceDates: readonly string[];
+  /** Model turns already taken in this run, so also this turn's index. */
+  turnIndex: number;
+  /** False while the plan is being asked for. */
+  acting: boolean;
+  /** What a human decided about G1, once they have. */
+  gate: 'NONE' | 'APPROVED' | 'REJECTED';
+  /** How the last tool call ended, or null before the first. */
+  lastCall: LastToolCall | null;
+  sourcing: SourcingProgress;
+  /** The model name the last turn answered with, empty before the first. */
+  model: string;
+}
+
+export interface LastToolCall {
+  /** The `AgentStep.sequence` it was stored under. */
+  sequence: number;
+  toolName: ToolName;
+  errorCode: string | null;
+  errorMessage: string | null;
+}
+
 export interface LlmTurnRequest {
   /** The system prompt. Never carries text written by a supplier (§7). */
   systemInstruction: string;
@@ -51,6 +88,16 @@ export interface LlmTurnRequest {
    * (AI_AGENT.md §2, KAN-21).
    */
   budgetMs: number | null;
+  /**
+   * Skip the primary model and go straight to the fallback.
+   *
+   * Set for the rest of a run once the primary has failed in it. The live runs
+   * of December paid for that failure again on every turn — ninety seconds of
+   * timeouts before a fallback that answered in two (KAN-28 decision 7). Held
+   * by the run rather than by the adapter, which every run shares.
+   */
+  useFallback?: boolean;
+  run: RunView;
 }
 
 export interface LlmUsage {
@@ -76,12 +123,16 @@ export interface LlmTurnResult {
   functionCalls: readonly LlmFunctionCall[];
   /** Which model actually answered — the fallback says so here. */
   model: string;
+  /** Whether the fallback model answered, so the run can stay on it. */
+  usedFallback?: boolean;
   usage: LlmUsage | null;
+  /** Of this turn's time, how much was spent waiting for a quota to refill. */
+  quotaWaitMs?: number;
 }
 
 /** What went wrong with a model call, in terms the orchestrator acts on. */
 export type LlmErrorCode =
-  /** 429. Retried with backoff, then the fallback model. */
+  /** 429. Waited out when the quota refills per minute, then the fallback model. */
   | 'RATE_LIMITED'
   /** 5xx or a transport failure. Same treatment. */
   | 'SERVER_ERROR'
@@ -111,11 +162,14 @@ export interface LlmErrorContext {
    * nothing of ours (SECURITY.md §3.7).
    */
   detail?: string | null;
+  /** The quota a 429 named, when it named one. */
+  quota?: QuotaLimit | null;
 }
 
 export class LlmError extends Error {
   public readonly model: string | null;
   public readonly detail: string | null;
+  public readonly quota: QuotaLimit | null;
 
   /**
    * Three parameters, with the last a bundle: `max-params` is 3 and the model
@@ -131,6 +185,7 @@ export class LlmError extends Error {
     this.name = 'LlmError';
     this.model = context.model ?? null;
     this.detail = context.detail ?? null;
+    this.quota = context.quota ?? null;
   }
 
   /** Whether another attempt could plausibly succeed. */
@@ -139,7 +194,22 @@ export class LlmError extends Error {
   }
 }
 
-/** One model call. Implementations throw `LlmError` and nothing else. */
+/**
+ * A planner ending the run on purpose, with the reason the user will read.
+ *
+ * Not a failure: nothing broke. The orchestrator turns it into `run.stopped`.
+ */
+export class RunStopError extends Error {
+  public constructor(
+    public readonly code: RunStopCode | null,
+    reason: string,
+  ) {
+    super(reason);
+    this.name = 'RunStopError';
+  }
+}
+
+/** One model turn. Implementations throw `LlmError` or `RunStopError` only. */
 export interface LlmPort {
   generate(request: LlmTurnRequest): Promise<LlmTurnResult>;
 }

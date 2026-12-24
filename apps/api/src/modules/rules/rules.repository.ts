@@ -5,6 +5,15 @@ import { PrismaService } from '../../prisma/prisma.service.js';
 import type { ReferencePriceRow } from './domain/reference-price.js';
 import type { RuleConfigRow } from './domain/rule-config.js';
 
+const REFERENCE_PRICE_SELECT = {
+  kind: true,
+  priceZone: true,
+  priceRupiah: true,
+  effectiveFrom: true,
+  source: true,
+  sourceNote: true,
+} as const;
+
 /**
  * Prisma access for the rule parameters (BACKEND.md §1).
  *
@@ -60,14 +69,30 @@ export class RulesRepository {
         ingredient: { code: commodityCode },
       },
       orderBy: { effectiveFrom: 'desc' },
-      select: {
-        kind: true,
-        priceZone: true,
-        priceRupiah: true,
-        effectiveFrom: true,
-        source: true,
-        sourceNote: true,
-      },
+      select: REFERENCE_PRICE_SELECT,
     });
+  }
+
+  /** The same rows for many commodities at once, grouped by code. */
+  public async findReferencePricesByCode(
+    commodityCodes: readonly string[],
+    priceZone: number,
+    until: Date,
+  ): Promise<Map<string, ReferencePriceRow[]>> {
+    const rows = await this.prisma.referencePrice.findMany({
+      where: {
+        priceZone,
+        effectiveFrom: { lte: until },
+        ingredient: { code: { in: [...commodityCodes] } },
+      },
+      orderBy: { effectiveFrom: 'desc' },
+      select: { ...REFERENCE_PRICE_SELECT, ingredient: { select: { code: true } } },
+    });
+
+    const byCode = new Map<string, ReferencePriceRow[]>();
+    for (const { ingredient, ...price } of rows) {
+      byCode.set(ingredient.code, [...(byCode.get(ingredient.code) ?? []), price]);
+    }
+    return byCode;
   }
 }

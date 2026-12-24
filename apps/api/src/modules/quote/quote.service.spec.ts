@@ -78,11 +78,15 @@ function fakeRepository(world: World): QuoteRepository {
       world.claimed.add(request.supplierId);
       return Promise.resolve({
         rfqId: `rfq-${request.supplierId}`,
+        messageId: `rfq-${request.supplierId}`,
         quoteIdByIngredientId: new Map(
           request.items.map((item) => [item.ingredientId, `quote-${item.ingredientId}`]),
         ),
       });
     },
+    // The day is somebody else's here; continuing one's own RFQ is proved against
+    // Postgres in `quote.int-spec.ts`, where the row that decides it is real.
+    continueRfq: () => Promise.resolve(null),
     findClaimedRfqId: (supplierId: string) => Promise.resolve(`rfq-${supplierId}`),
     recordOffers: (lines: readonly unknown[]) => {
       recorded.offers += lines.length;
@@ -97,6 +101,7 @@ function fakeRepository(world: World): QuoteRepository {
 
 function fakePortal(world: World): SupplierPortalPort {
   return {
+    findSellers: () => Promise.reject(new Error('Tidak dipakai saat mengirim RFQ.')),
     getOfferings: (supplierId: string) =>
       Promise.resolve({
         supplierId,

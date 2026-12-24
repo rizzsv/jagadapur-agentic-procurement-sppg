@@ -68,6 +68,7 @@ function runStopped(): AgentEvent {
     runId: RUN,
     at: '2027-01-03T03:05:00.000Z',
     reason: 'Batas 40 pemanggilan tool tercapai; run dihentikan sebelum panggilan berikutnya.',
+    reasonCode: null,
     toolCallCount: 40,
   };
 }

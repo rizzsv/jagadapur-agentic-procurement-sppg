@@ -206,4 +206,121 @@ describe('request_quotes against Postgres', () => {
     expect(summary.contactedCount).toBeGreaterThanOrEqual(4);
     expect(await prisma.rfqDispatch.count()).toBe(summary.contactedCount);
   });
+
+  /**
+   * Splitting one round over several calls (KAN-28 decision 1).
+   *
+   * `request_quotes` takes twenty commodities a call, so a period that needs
+   * more has to be asked in parts. The limit still has to hold between runs.
+   */
+  describe('RFQ yang dipecah ke beberapa panggilan', () => {
+    const TWO_WEEKS_LATER = new Date('2027-01-02T03:00:00.000Z');
+
+    async function startRun(): Promise<string> {
+      const user = await prisma.user.upsert({
+        where: { email: 'uji-rfq@contoh.id' },
+        update: {},
+        create: {
+          sppgId: fixture.sppgId,
+          email: 'uji-rfq@contoh.id',
+          name: 'Pengguna Uji',
+          role: 'PENGAWAS_KEUANGAN',
+        },
+        select: { id: true },
+      });
+      const run = await prisma.agentRun.create({
+        data: {
+          periodId: fixture.periodId,
+          createdById: user.id,
+          goal: 'Uji RFQ bertahap',
+          promptVersion: 'uji',
+          model: 'uji',
+          ruleConfigVersion: 1,
+        },
+        select: { id: true },
+      });
+      return run.id;
+    }
+
+    function ask(
+      code: string,
+      runId: string,
+      asOf = NOW,
+    ): ReturnType<QuoteService['requestQuotes']> {
+      const supplierId = fixture.supplierIdByCode['SUP-MAHAL-04'] ?? '';
+      return service.requestQuotes(
+        { ingredientCodes: [code], supplierIds: [supplierId] },
+        { ...ctx, runId, asOf },
+      );
+    }
+
+    it('menyambung RFQ hari itu untuk bahan yang belum ditanyakan', async () => {
+      const runId = await startRun();
+
+      const first = await ask('BERAS-PREMIUM', runId);
+      const second = await ask('BAWANG-MERAH', runId);
+
+      expect(second.suppliers[0]?.status).toBe('RESPONDED');
+      expect(second.suppliers[0]?.rfqId).toBe(first.suppliers[0]?.rfqId);
+      expect(await prisma.rfqDispatch.count()).toBe(1);
+      expect(await prisma.quote.count({ where: { status: 'RECEIVED' } })).toBe(2);
+    });
+
+    it('menolak bahan yang sama dua kali di hari yang sama', async () => {
+      const runId = await startRun();
+
+      await ask('BERAS-PREMIUM', runId);
+
+      expect((await ask('BERAS-PREMIUM', runId)).suppliers[0]?.status).toBe('RATE_LIMITED');
+    });
+
+    it('menolak run lain menyambung RFQ yang bukan miliknya', async () => {
+      await ask('BERAS-PREMIUM', await startRun());
+
+      const other = await ask('BAWANG-MERAH', await startRun());
+
+      expect(other.suppliers[0]?.status).toBe('RATE_LIMITED');
+    });
+
+    it('menanyakan ulang di hari lain bahan yang penawaran lamanya sudah lewat', async () => {
+      // The second live smoke in one period: every commodity already has a
+      // `Quote` row from the first run, and all of them have run out. The later
+      // parts of a split round must refresh them like the first part does.
+      const earlier = await startRun();
+      await ask('BERAS-PREMIUM', earlier);
+      await ask('BAWANG-MERAH', earlier);
+
+      const later = await startRun();
+      const first = await ask('BERAS-PREMIUM', later, TWO_WEEKS_LATER);
+      const second = await ask('BAWANG-MERAH', later, TWO_WEEKS_LATER);
+
+      expect(first.suppliers[0]?.status).not.toBe('RATE_LIMITED');
+      expect(second.suppliers[0]?.status).not.toBe('RATE_LIMITED');
+    });
+
+    it('membuka lagi penawaran basi kalau pemasoknya diam saat ditanya ulang', async () => {
+      // Left as `RECEIVED` with a dead price, the commodity would read as never
+      // asked for ever, and `allocate_suppliers` could not be satisfied.
+      const supplierId = fixture.supplierIdByCode['SUP-DIAM-02'] ?? '';
+      await prisma.quote.create({
+        data: {
+          supplierId,
+          ingredientId: fixture.ingredientIdByCode['BERAS-PREMIUM'] ?? '',
+          periodId: fixture.periodId,
+          unit: 'KG',
+          status: 'RECEIVED',
+          unitPriceRupiah: 14_000n,
+          validUntil: new Date('2026-12-01T00:00:00.000Z'),
+        },
+      });
+
+      await service.requestQuotes(
+        { ingredientCodes: ['BERAS-PREMIUM'], supplierIds: [supplierId] },
+        { ...ctx, runId: await startRun() },
+      );
+
+      const quote = await prisma.quote.findFirstOrThrow({ where: { supplierId } });
+      expect(quote).toMatchObject({ status: 'REQUESTED', unitPriceRupiah: null, validUntil: null });
+    });
+  });
 });

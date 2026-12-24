@@ -82,6 +82,28 @@ function readPart(part: unknown): ReadPart {
   };
 }
 
+/** The tools a turn called, in order, whether or not anybody declared them. */
+export function functionCallNames(turn: LlmContent): string[] {
+  return turn.parts.flatMap((part) => readPart(part).functionCallName ?? []);
+}
+
+/**
+ * Every call in a turn except the one that was run.
+ *
+ * Read off the turn itself rather than off the parsed calls, because a name
+ * that is no tool of ours is dropped from those and still needs an answer.
+ */
+export function unrunCallNames(turn: LlmContent, ran: string): string[] {
+  const names = functionCallNames(turn);
+  const at = names.indexOf(ran);
+  return names.filter((_name, index) => index !== at);
+}
+
+/** Whether a turn has nothing in it, which the API refuses to be sent (rule 4). */
+export function isEmptyTurn(turn: LlmContent): boolean {
+  return turn.parts.every((part) => readPart(part).empty);
+}
+
 /** Whether a turn says something the model can answer. */
 function carriesAnswerable(turn: LlmContent): boolean {
   return turn.parts.some((part) => {
@@ -122,7 +144,7 @@ export function findTurnSequenceViolations(
   }
 
   for (const [index, turn] of contents.entries()) {
-    if (turn.parts.length === 0 || turn.parts.every((part) => readPart(part).empty)) {
+    if (isEmptyTurn(turn)) {
       violations.push({
         rule: 'EMPTY_PARTS',
         index,

@@ -31,6 +31,7 @@ import { createTestPrisma, ensureInitialRuleConfig, resetDatabase } from './inte
 import {
   ACTIVE_PERIOD_SEQUENCE,
   CHILLI_ABOVE_HAP_RUPIAH,
+  MINYAKITA_LISTING_NAME,
   MINYAKITA_SUPPLIER_CODE,
   SPPG_CODE,
   seedAll,
@@ -148,12 +149,29 @@ describe('allocate_suppliers against Postgres', () => {
       where: { sppgId_sequence: { sppgId: sppg.id, sequence: ACTIVE_PERIOD_SEQUENCE } },
       select: { id: true },
     });
+    const user = await prisma.user.findFirstOrThrow({
+      where: { sppgId: sppg.id, role: 'PENGAWAS_KEUANGAN' },
+      select: { id: true },
+    });
+    // A real run, because only the run that holds a supplier's day may ask it
+    // about further commodities, and the period needs more than one call's worth.
+    const run = await prisma.agentRun.create({
+      data: {
+        periodId: period.id,
+        createdById: user.id,
+        goal: 'Uji alokasi satu periode',
+        promptVersion: 'uji',
+        model: 'uji',
+        ruleConfigVersion: 1,
+      },
+      select: { id: true },
+    });
     dayOneCtx = {
       sppgId: sppg.id,
       periodId: period.id,
       asOf: DAY_ONE,
       ruleConfigVersion: 1,
-      runId: null,
+      runId: run.id,
     };
     // The allocation itself happens on the second morning, after both rounds.
     ctx = { ...dayOneCtx, asOf: DAY_TWO };
@@ -165,10 +183,10 @@ describe('allocate_suppliers against Postgres', () => {
   /**
    * One RFQ round over the commodities the period actually needs.
    *
-   * One call, not one per commodity: a supplier may be sent one RFQ a day
-   * (BACKEND.md §5), so a second round would come back RATE_LIMITED for every
-   * supplier it had already reached and add nothing. Twenty codes is the
-   * per-call limit, which is also what one agent turn can ask for.
+   * Twenty codes is the per-call limit and the period is short of more, so the
+   * round is split. The later calls continue the same day's RFQ of the same run
+   * (BACKEND.md §6c), and `allocate_suppliers` refuses a round that stopped
+   * after the first one (KAN-28).
    */
   async function requestQuotesForPeriod(): Promise<string[]> {
     const requirements = payloadOf(await tools.runTool('compute_requirements', {}, ctx)) as {
@@ -176,18 +194,21 @@ describe('allocate_suppliers against Postgres', () => {
     };
     const codes = requirements.lines
       .filter((line) => Number(line.shortfall) > 0)
-      .map((line) => line.ingredientCode)
-      .slice(0, RFQ_INGREDIENT_LIMIT);
+      .map((line) => line.ingredientCode);
 
-    // Twenty codes a call is the per-call limit, which is also what one agent
-    // turn can ask for. The second round reaches the suppliers that said
-    // nothing on the first: asking the same supplier twice in one day comes
-    // back RATE_LIMITED and adds nothing (BACKEND.md §5).
+    // The second morning reaches the suppliers that said nothing on the first.
     now = DAY_ONE;
-    payloadOf(await tools.runTool('request_quotes', { ingredientCodes: codes }, dayOneCtx));
+    await requestInChunks(codes, dayOneCtx);
     now = DAY_TWO;
-    payloadOf(await tools.runTool('request_quotes', { ingredientCodes: codes }, ctx));
+    await requestInChunks(codes, ctx);
     return codes;
+  }
+
+  async function requestInChunks(codes: readonly string[], runCtx: ToolContext): Promise<void> {
+    for (let at = 0; at < codes.length; at += RFQ_INGREDIENT_LIMIT) {
+      const ingredientCodes = codes.slice(at, at + RFQ_INGREDIENT_LIMIT);
+      payloadOf(await tools.runTool('request_quotes', { ingredientCodes }, runCtx));
+    }
   }
 
   async function allocate(): Promise<AllocateSuppliersSummary> {
@@ -315,6 +336,21 @@ describe('allocate_suppliers against Postgres', () => {
 
   it('should drop the Minyakita listing before it can reach a draft', async () => {
     await requestQuotesForPeriod();
+    // Asking this supplier about oil replaces its seeded offer with a fresh,
+    // honest one, so the scenario is put back before the solver reads it.
+    await prisma.quote.updateMany({
+      where: {
+        supplier: { code: MINYAKITA_SUPPLIER_CODE },
+        ingredient: { code: 'MINYAK-GORENG' },
+      },
+      data: {
+        status: 'RECEIVED',
+        unitPriceRupiah: 16_000n,
+        quantityAvailable: '400.000',
+        validUntil: null,
+        supplierNote: `Tersedia ${MINYAKITA_LISTING_NAME}.`,
+      },
+    });
 
     const summary = await allocate();
     const drafts = await readDrafts();
@@ -346,6 +382,71 @@ describe('allocate_suppliers against Postgres', () => {
     expect(oilFromMinyakita).toStrictEqual([]);
     expect(results.filter((finding) => finding.rule === 'R4')).toStrictEqual([]);
     expect(summary.reasons.map((reason) => reason.code)).toContain('OFFER_REJECTED_FORBIDDEN_ITEM');
+  });
+
+  it('should refuse to plan until every short commodity has been asked about', async () => {
+    const requirements = payloadOf(await tools.runTool('compute_requirements', {}, ctx)) as {
+      lines: readonly { ingredientCode: string; shortfall: string }[];
+    };
+    const codes = requirements.lines
+      .filter((line) => Number(line.shortfall) > 0)
+      .map((line) => line.ingredientCode);
+    now = DAY_TWO;
+    payloadOf(
+      await tools.runTool(
+        'request_quotes',
+        { ingredientCodes: codes.slice(0, RFQ_INGREDIENT_LIMIT) },
+        ctx,
+      ),
+    );
+
+    const outcome = await tools.runTool('allocate_suppliers', {}, ctx);
+
+    // The smoke of 22 December, exactly: twenty commodities asked about, the
+    // rest not, and an allocation attempted anyway.
+    // Bar the commodities the seed already holds an offer for.
+    const seeded = ['MINYAK-GORENG', 'CABAI-MERAH-KERITING'];
+    const missing = codes.slice(RFQ_INGREDIENT_LIMIT).filter((code) => !seeded.includes(code));
+    expect(missing.length).toBeGreaterThan(0);
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.error.code).toBe('QUOTES_INCOMPLETE');
+      for (const code of missing) {
+        expect(outcome.error.message).toContain(code);
+      }
+    }
+    expect(await readDrafts()).toStrictEqual([]);
+  });
+
+  it('should report how many offers R4 removed, and what is left without a valid offer', async () => {
+    await requestQuotesForPeriod();
+    // Every oil offer becomes the prohibited one.
+    await prisma.quote.updateMany({
+      where: { ingredient: { code: 'MINYAK-GORENG' } },
+      data: { supplierNote: 'MinyaKita kemasan 1 L' },
+    });
+    const forbidden = await prisma.quote.count({
+      where: {
+        ingredient: { code: 'MINYAK-GORENG' },
+        status: 'RECEIVED',
+        OR: [{ validUntil: null }, { validUntil: { gte: ctx.asOf } }],
+      },
+    });
+
+    const summary = await allocate();
+    const oil = await prisma.ingredient.findUniqueOrThrow({
+      where: { code: 'MINYAK-GORENG' },
+      select: { id: true },
+    });
+
+    expect(forbidden).toBeGreaterThan(0);
+    expect(summary.forbiddenOfferCount).toBe(forbidden);
+    expect(summary.noValidOfferIngredients).toContain('MINYAK-GORENG');
+    expect(
+      (await readDrafts())
+        .flatMap((draft) => draft.lines)
+        .filter((line) => line.ingredientId === oil.id),
+    ).toStrictEqual([]);
   });
 
   it('should leave the above-HAP chilli alone while a cheaper offer has stock', async () => {

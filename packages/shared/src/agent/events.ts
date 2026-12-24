@@ -144,12 +144,32 @@ export const RunFailedEventSchema = z.strictObject({
   toolCallCount: z.int().nonnegative(),
 });
 
+/**
+ * Why a run was stopped, when the reason is about the work and not a limit
+ * (KAN-28).
+ *
+ *  - `RULE_FAILED` — the rules still failed after every repair round.
+ *  - `APPROVAL_REJECTED` — the gate was refused more often than it may be asked.
+ *  - `APPROVAL_NOT_REQUESTED` — the model kept closing the run without G1.
+ *  - `REPLAY_DIVERGED` — a tool answered differently from the recorded run, so
+ *    the rest of the recording no longer applies (KAN-43).
+ */
+export const RunStopCodeSchema = z.enum([
+  'RULE_FAILED',
+  'APPROVAL_REJECTED',
+  'APPROVAL_NOT_REQUESTED',
+  'REPLAY_DIVERGED',
+]);
+export type RunStopCode = z.infer<typeof RunStopCodeSchema>;
+
 export const RunStoppedEventSchema = z.strictObject({
   event: z.literal('run.stopped'),
   runId: runIdSchema,
   at: atSchema,
-  /** Which limit was reached, in words a user can act on. */
+  /** Why it stopped, in words a user can act on. */
   reason: z.string().min(1),
+  /** The same as a code to branch on; null when a limit or a person stopped it. */
+  reasonCode: RunStopCodeSchema.nullable(),
   toolCallCount: z.int().nonnegative(),
 });
 

@@ -195,6 +195,15 @@ describe('parseEnv', () => {
     expect(env.AGENT_MODE).toBe('replay');
   });
 
+  it('should read an empty optional variable as unset, the way .env.example ships it', () => {
+    const env = parseEnv({ ...validEnv, GEMINI_API_KEY: '', REPLAY_SOURCE_RUN_ID: '' });
+    expect(env.GEMINI_API_KEY).toBeUndefined();
+    expect(env.REPLAY_SOURCE_RUN_ID).toBeUndefined();
+    expect(parseEnv({ ...validEnv, REPLAY_SOURCE_RUN_ID: 'run-1' }).REPLAY_SOURCE_RUN_ID).toBe(
+      'run-1',
+    );
+  });
+
   it('should ignore REDIS_URL, which no code reads while ADR-004 is open', () => {
     const env = parseEnv({ ...validEnv, REDIS_URL: 'redis://localhost:6379' });
     expect(env).not.toHaveProperty('REDIS_URL');

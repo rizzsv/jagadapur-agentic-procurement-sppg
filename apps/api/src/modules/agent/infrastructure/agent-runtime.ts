@@ -2,11 +2,13 @@ import { Inject, Injectable, Optional } from '@nestjs/common';
 import type { AgentMode } from '@dapurjaga/shared';
 
 import { ConfigService } from '../../../config/config.service.js';
-import { LlmError, type LlmPort } from '../domain/llm-port.js';
-import type { RunLimits } from '../domain/limits.js';
+import type { LlmPort } from '../domain/llm-port.js';
+import { MAX_REPAIR_ROUNDS, type RunLimits } from '../domain/limits.js';
 
 /** The port's injection token, so a test can bind `ScriptedLlm` to it. */
 export const LLM_PORT = Symbol('LLM_PORT');
+
+const RUN_MODES = { live: 'LIVE', replay: 'REPLAY', manual: 'MANUAL' } as const;
 
 /**
  * What the orchestrator needs from the outside world besides the database and
@@ -30,8 +32,13 @@ export class AgentRuntime {
     return this.config.env.AGENT_MODE;
   }
 
+  /** Who answers at the start of a run. A replay names its source on turn one. */
   public get model(): string {
-    return this.config.env.GEMINI_MODEL;
+    return this.mode === 'live' ? this.config.env.GEMINI_MODEL : this.mode;
+  }
+
+  public get fallbackModel(): string {
+    return this.config.env.GEMINI_FALLBACK_MODEL;
   }
 
   public get limits(): RunLimits {
@@ -41,22 +48,18 @@ export class AgentRuntime {
     };
   }
 
+  /** How `AgentRun.mode` spells this mode. */
+  public get runMode(): 'LIVE' | 'REPLAY' | 'MANUAL' {
+    return RUN_MODES[this.mode];
+  }
+
   /**
-   * Refuses a mode that has no implementation yet.
+   * How often a failed check may be answered with a new plan.
    *
-   * `replay` and `manual` are real plans with a real purpose — they are the
-   * demo's fallback when the model is unreachable (AI_AGENT.md §8) — and they
-   * arrive with T-54. Until then the honest answer is a named refusal, not a
-   * silent fall through to `live`, which would call a paid API because an
-   * environment variable was misspelled.
+   * Never in `manual`: rules would only allocate the same quotes the same way
+   * again (KAN-43 decision 6).
    */
-  public assertModeSupported(): void {
-    if (this.mode === 'live') {
-      return;
-    }
-    throw new LlmError(
-      'NOT_CONFIGURED',
-      `AGENT_MODE=${this.mode} belum tersedia (T-54). Jalankan dengan AGENT_MODE=live.`,
-    );
+  public get maxRepairRounds(): number {
+    return this.mode === 'manual' ? 0 : MAX_REPAIR_ROUNDS;
   }
 }

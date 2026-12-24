@@ -1,5 +1,5 @@
 /**
- * One live agent run against a local database (T-32, fixed in KAN-21).
+ * One real agent run against a local database (T-32, fixed in KAN-21).
  *
  * Deliberately not in CI and not a test. A run here calls Gemini for real,
  * which costs money, needs a key, and fails for reasons that have nothing to do
@@ -20,6 +20,9 @@
  * the simplest fix was to let it compile this file too (TESTING.md §5).
  *
  *   pnpm --filter @dapurjaga/api agent:smoke
+ *
+ * `AGENT_MODE` picks who answers for the model. `manual` and `replay` need no
+ * key and cost nothing, and are held to the same finish line (KAN-43).
  */
 
 import { NestFactory } from '@nestjs/core';
@@ -30,7 +33,14 @@ import { AppModule } from '../app.module.js';
 import { parseEnv } from '../config/env.schema.js';
 import { AgentHistoryReader } from '../modules/agent/application/agent-history.reader.js';
 import { AgentRunService } from '../modules/agent/application/agent-run.service.js';
+import {
+  describeCompliance,
+  readSourcingProgress,
+} from '../modules/agent/domain/sourcing-progress.js';
 import { AuthRepository } from '../modules/auth/auth.repository.js';
+
+import { describeCost } from './smoke-cost.js';
+import { judgeSmoke } from './smoke-verdict.js';
 
 /** How long to follow the run before giving up on it. */
 const WATCH_TIMEOUT_MS = 6 * 60 * 1_000;
@@ -38,27 +48,27 @@ const WATCH_TIMEOUT_MS = 6 * 60 * 1_000;
 /**
  * How the watch ended, which is not the same as how the run ended.
  *
- * A run that stops at a gate is a *success*: G1 is where this checkpoint's
- * agent is supposed to end up, and a script that called that a failure would
- * report the finished feature as broken (T-38, KAN-21 decision 7).
+ * Stopping at a gate is the one success: G1 is where this checkpoint's agent is
+ * supposed to end up. A run that closed itself is not (`smoke-verdict.ts`).
  */
-type WatchResult = 'COMPLETED' | 'WAITING_APPROVAL' | 'ENDED' | 'TIMEOUT';
+type WatchResult = 'GATE_OPENED' | 'ENDED' | 'TIMEOUT';
 
 async function main(): Promise<number> {
   const logger = new Logger('agent:smoke');
 
-  if (process.env.GEMINI_API_KEY === undefined || process.env.GEMINI_API_KEY === '') {
-    logger.warn(
-      'GEMINI_API_KEY belum diisi, jadi smoke test live dilewati. Isi .env dengan kunci Anda sendiri lalu jalankan lagi.',
-    );
-    return 0;
-  }
   if (process.env.DATABASE_URL === undefined || process.env.DATABASE_URL === '') {
     logger.warn('DATABASE_URL belum diisi. Arahkan ke Postgres lokal yang sudah di-seed (T-23).');
     return 0;
   }
 
   const env = parseEnv(process.env);
+  logger.log(`Mode: ${env.AGENT_MODE}.`);
+  if (env.AGENT_MODE === 'live' && env.GEMINI_API_KEY === undefined) {
+    logger.warn(
+      'GEMINI_API_KEY belum diisi, jadi smoke test live dilewati. Isi .env dengan kunci Anda sendiri, atau jalankan dengan AGENT_MODE=manual.',
+    );
+    return 0;
+  }
   const app = await NestFactory.createApplicationContext(AppModule.forRoot(env), {
     bufferLogs: false,
   });
@@ -106,13 +116,17 @@ async function main(): Promise<number> {
 
     // A non-zero exit on a run that did not get where it should, so this is
     // usable as a check before a demo and not only as something to read.
-    const reached = watched === 'COMPLETED' || watched === 'WAITING_APPROVAL';
-    if (!reached) {
-      logger.error(`Run berakhir sebagai ${watched} dengan status ${detail.status}.`);
+    const verdict = judgeSmoke({
+      status: detail.status,
+      gateOpened: watched === 'GATE_OPENED',
+      stoppedReason: detail.stoppedReason,
+    });
+    if (verdict.exitCode === 0) {
+      logger.log(verdict.message);
+    } else {
+      logger.error(verdict.message);
     }
-    return reached && (detail.status === 'COMPLETED' || detail.status === 'WAITING_APPROVAL')
-      ? 0
-      : 1;
+    return verdict.exitCode;
   } finally {
     await app.close();
   }
@@ -132,16 +146,21 @@ function report(
 ): void {
   const { detail, steps, elapsedMs } = run;
   logger.log(
-    `Run selesai: status ${detail.status}, ${String(detail.toolCallCount)} panggilan tool, ${String(detail.steps.length)} langkah tercatat, model ${detail.model}, prompt ${detail.promptVersion}.`,
+    `Run selesai: mode ${detail.mode}, status ${detail.status}, ${String(detail.toolCallCount)} panggilan tool, ${String(detail.steps.length)} langkah tercatat, model ${detail.model}, prompt ${detail.promptVersion}.`,
   );
   logger.log(`Total dari mulai sampai berhenti: ${seconds(elapsedMs)}.`);
 
   for (const step of steps) {
     const tool = step.toolName ?? '—';
     const took = step.durationMs === null ? 'durasi tidak tercatat' : seconds(step.durationMs);
+    // A tool call's own time says nothing about the turn that asked for it.
+    const thinking =
+      step.type === 'TOOL_CALL' && step.modelDurationMs !== null
+        ? `, giliran model ${seconds(step.modelDurationMs)}`
+        : '';
     const failure = step.ok ? '' : ` [${step.errorCode ?? 'GAGAL'}]`;
     logger.log(
-      `  #${String(step.sequence)} ${step.type} ${tool} (${took}) ${step.model ?? 'tanpa model'}${failure}`,
+      `  #${String(step.sequence)} ${step.type} ${tool} (${took}${thinking}) ${step.model ?? 'tanpa model'}${failure}`,
     );
     logger.log(`      ${tokensOf(step)}`);
     logger.log(`      ${step.summary}`);
@@ -150,13 +169,22 @@ function report(
     }
   }
 
-  logger.log(`Giliran paling lambat: ${slowest(steps)}.`);
+  logger.log(`Langkah paling lambat: ${slowest(steps)}.`);
+  for (const line of describeCost(steps)) {
+    logger.log(line);
+  }
+
+  // Read back off the stored steps with the orchestrator's own reader, so this
+  // is the state the run was judged by and not a second opinion about it.
+  const sourcing = readSourcingProgress(steps.map((step) => ({ ...step, isError: !step.ok })));
+  logger.log(describeCompliance(sourcing));
+  logger.log(`Putaran perbaikan: ${String(sourcing.repairRounds)}.`);
 
   if (detail.errorMessage !== null) {
     logger.error(`Alasan gagal: ${detail.errorCode ?? 'RUN_FAILED'} — ${detail.errorMessage}`);
   }
   if (detail.stoppedReason !== null) {
-    logger.warn(`Alasan berhenti: ${detail.stoppedReason}`);
+    logger.warn(`Alasan berhenti: ${detail.errorCode ?? 'tanpa kode'} — ${detail.stoppedReason}`);
   }
 }
 
@@ -223,11 +251,11 @@ async function watch(runs: AgentRunService, runId: string, logger: Logger): Prom
         // (T-38). For this script it is the finish line.
         if (event.event === 'approval.requested') {
           logger.log(`Gerbang ${event.gate} terbuka: ${event.summary}`);
-          finish('WAITING_APPROVAL');
+          finish('GATE_OPENED');
           return;
         }
         if (isTerminalAgentEvent(event)) {
-          finish(event.event === 'run.completed' ? 'COMPLETED' : 'ENDED');
+          finish('ENDED');
         }
       },
       error: () => {

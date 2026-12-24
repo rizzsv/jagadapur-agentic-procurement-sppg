@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { LlmError } from '../domain/llm-port.js';
+import { LlmError, RunStopError, type LlmPort } from '../domain/llm-port.js';
 
 import {
   buildHarness,
@@ -8,6 +8,7 @@ import {
   CTX,
   emitTo,
   eventNames,
+  GIVE_UP,
   historyOf,
   invalidArgs,
   ok,
@@ -25,12 +26,11 @@ import {
  */
 
 const MENU = ok({ serviceDate: '2027-01-04', portions: 3000 });
-const COMPLIANCE = ok({ verdict: 'PASS', findings: [] });
 
 describe('orkestrator: rencana dulu', () => {
   it('menyimpan dan mengirim rencana sebelum tool pertama jalan', async () => {
     const harness = buildHarness({
-      turns: [textTurn(VALID_PLAN), callTurn('get_menu_plan'), textTurn('Selesai.')],
+      turns: [textTurn(VALID_PLAN), callTurn('get_menu_plan'), ...GIVE_UP],
       tools: { get_menu_plan: MENU },
     });
 
@@ -47,7 +47,7 @@ describe('orkestrator: rencana dulu', () => {
 
   it('mencatat rencana sebagai AgentStep pertama', async () => {
     const harness = buildHarness({
-      turns: [textTurn(VALID_PLAN), textTurn('Selesai.')],
+      turns: [textTurn(VALID_PLAN), ...GIVE_UP],
     });
 
     await harness.orchestrator.run(harness.input, emitTo(harness));
@@ -62,13 +62,14 @@ describe('orkestrator: rencana dulu', () => {
       turns: [
         textTurn('Tentu, ini rencananya: pertama saya lihat menu.'),
         textTurn(VALID_PLAN),
-        textTurn('Selesai.'),
+        ...GIVE_UP,
       ],
     });
 
     const outcome = await harness.orchestrator.run(harness.input, emitTo(harness));
 
-    expect(outcome.status).toBe('COMPLETED');
+    expect(outcome.status).not.toBe('FAILED');
+    expect(harness.savedPlan).not.toBeNull();
     expect(harness.steps[0]?.errorCode).toBe('BUKAN_JSON');
     // The retry says what was wrong with the previous answer, not the whole
     // instruction again.
@@ -100,7 +101,7 @@ describe('orkestrator: tool', () => {
         textTurn(VALID_PLAN),
         callTurn('get_menu_plan', { tanggal: 'besok' }),
         callTurn('get_menu_plan', { serviceDate: '2027-01-04' }),
-        textTurn('Selesai.'),
+        ...GIVE_UP,
       ],
       tools: {
         get_menu_plan: (() => {
@@ -118,7 +119,7 @@ describe('orkestrator: tool', () => {
 
     const outcome = await harness.orchestrator.run(harness.input, emitTo(harness));
 
-    expect(outcome.status).toBe('COMPLETED');
+    expect(outcome.status).not.toBe('FAILED');
     // The failure went back as data the model could read and correct, not as a
     // dead run.
     const observation = JSON.stringify(historyOf(harness, 2).at(-1));
@@ -136,7 +137,7 @@ describe('orkestrator: tool', () => {
         callTurn('get_menu_plan', { salah: 2 }),
         callTurn('get_menu_plan', { salah: 3 }),
         callTurn('get_menu_plan', { salah: 4 }),
-        textTurn('Menyerah, ini ringkasannya.'),
+        ...GIVE_UP,
       ],
       tools: { get_menu_plan: invalidArgs() },
     });
@@ -155,7 +156,7 @@ describe('orkestrator: tool', () => {
       turns: [
         textTurn(VALID_PLAN),
         callTurn('send_purchase_orders' as 'get_menu_plan'),
-        textTurn('Baik, saya hentikan.'),
+        ...GIVE_UP,
       ],
       declared: ['get_menu_plan', 'check_compliance'],
       tools: { get_menu_plan: MENU },
@@ -177,7 +178,7 @@ describe('orkestrator: tool', () => {
     const planTurn = textTurn(VALID_PLAN);
     const toolTurn = callTurn('get_menu_plan');
     const harness = buildHarness({
-      turns: [planTurn, toolTurn, textTurn('Selesai.')],
+      turns: [planTurn, toolTurn, ...GIVE_UP],
       tools: { get_menu_plan: MENU },
     });
 
@@ -202,7 +203,7 @@ describe('orkestrator: tool', () => {
 
   it('menyimpan content model utuh di AgentStep', async () => {
     const planTurn = textTurn(VALID_PLAN);
-    const harness = buildHarness({ turns: [planTurn, textTurn('Selesai.')] });
+    const harness = buildHarness({ turns: [planTurn, ...GIVE_UP] });
 
     await harness.orchestrator.run(harness.input, emitTo(harness));
 
@@ -253,7 +254,7 @@ describe('orkestrator: batas', () => {
     // checked *between* turns, and the second live run spent three minutes in
     // a single turn with nobody able to interrupt it (KAN-21 decision 3).
     const harness = buildHarness({
-      turns: [textTurn(VALID_PLAN), callTurn('get_menu_plan'), textTurn('Selesai.')],
+      turns: [textTurn(VALID_PLAN), callTurn('get_menu_plan'), ...GIVE_UP],
       tools: { get_menu_plan: MENU },
       limits: { maxToolCalls: 40, maxRunMs: 300_000 },
       tickMs: 1_000,
@@ -322,60 +323,25 @@ describe('orkestrator: kegagalan model', () => {
     expect(harness.toolCalls).toHaveLength(0);
   });
 
-  it('menolak mode yang belum tersedia tanpa memanggil model sama sekali', async () => {
-    const harness = buildHarness({
-      turns: [textTurn(VALID_PLAN)],
-      modeError: new LlmError('NOT_CONFIGURED', 'AGENT_MODE=replay belum tersedia (T-54).'),
-    });
+  it('menghentikan, bukan menggagalkan, run yang diakhiri perencananya', async () => {
+    // How `manual` and `replay` end a run on purpose, planning included.
+    const planner: LlmPort = {
+      generate: () => Promise.reject(new RunStopError('REPLAY_DIVERGED', 'Menyimpang di #3.')),
+    };
+    const harness = buildHarness({ turns: [], llm: planner });
 
     const outcome = await harness.orchestrator.run(harness.input, emitTo(harness));
 
-    expect(outcome.status).toBe('FAILED');
-    expect(harness.finished?.errorCode).toBe('NOT_CONFIGURED');
-    expect(harness.finished?.errorMessage).toContain('T-54');
-    // Not one model call: a mode nobody implemented must not silently fall
-    // through to the paid one.
-    expect(harness.llm.callCount).toBe(0);
-  });
-});
-
-describe('orkestrator: penutup', () => {
-  it('menutup run dengan angka dari tool, bukan dari model', async () => {
-    const harness = buildHarness({
-      turns: [
-        textTurn(VALID_PLAN),
-        callTurn('check_compliance'),
-        textTurn('Belanja sudah beres semua.'),
-      ],
-      tools: { check_compliance: ok({ verdict: 'NEEDS_EXCEPTION', findings: ['R6'] }) },
+    expect(outcome.status).toBe('STOPPED');
+    expect(harness.finished).toMatchObject({
+      status: 'STOPPED',
+      stoppedReason: 'Menyimpang di #3.',
+      errorCode: 'REPLAY_DIVERGED',
     });
-
-    const outcome = await harness.orchestrator.run(harness.input, emitTo(harness));
-
-    expect(outcome.status).toBe('COMPLETED');
-    // The model said "beres semua". The verdict says otherwise, and the summary
-    // carries the verdict and the missing gate — because there is no approval
-    // tool yet and a run that implies the PO is ready would be lying.
-    expect(outcome.summary).toContain('NEEDS_EXCEPTION');
-    expect(outcome.summary).toContain('T-38');
-  });
-
-  it('meminta ringkasan sekali kalau model berhenti tanpa berkata apa-apa', async () => {
-    const harness = buildHarness({
-      turns: [
-        textTurn(VALID_PLAN),
-        callTurn('check_compliance'),
-        { kind: 'result', result: { ...resultOf(textTurn('')), text: null } },
-        textTurn('Pemeriksaan aturan lolos.'),
-      ],
-      tools: { check_compliance: COMPLIANCE },
+    expect(harness.events.at(-1)).toMatchObject({
+      event: 'run.stopped',
+      reasonCode: 'REPLAY_DIVERGED',
     });
-
-    const outcome = await harness.orchestrator.run(harness.input, emitTo(harness));
-
-    expect(outcome.status).toBe('COMPLETED');
-    expect(outcome.summary).toContain('Pemeriksaan aturan lolos');
-    expect(outcome.summary).toContain('PASS');
   });
 });
 
@@ -389,7 +355,7 @@ describe('orkestrator: penutup', () => {
 describe('orkestrator: jejak audit', () => {
   it('mencatat AGENT_TOOL_CALLED untuk tiap panggilan tool', async () => {
     const harness = buildHarness({
-      turns: [textTurn(VALID_PLAN), callTurn('get_menu_plan'), textTurn('Selesai.')],
+      turns: [textTurn(VALID_PLAN), callTurn('get_menu_plan'), ...GIVE_UP],
       tools: { get_menu_plan: ok({ days: [] }) },
     });
 
@@ -410,7 +376,7 @@ describe('orkestrator: jejak audit', () => {
       turns: [
         textTurn(VALID_PLAN),
         callTurn('get_menu_plan', { startDate: '2027-01-04' }),
-        textTurn('Selesai.'),
+        ...GIVE_UP,
       ],
       tools: { get_menu_plan: ok({ catatanPemasok: 'MinyaKita 1L' }) },
     });
@@ -426,7 +392,7 @@ describe('orkestrator: jejak audit', () => {
 
   it('mencatat tool yang ditolak sebagai status kodenya, bukan sebagai sukses', async () => {
     const harness = buildHarness({
-      turns: [textTurn(VALID_PLAN), callTurn('request_quotes'), textTurn('Selesai.')],
+      turns: [textTurn(VALID_PLAN), callTurn('request_quotes'), ...GIVE_UP],
       declared: ['get_menu_plan'],
     });
 
@@ -438,7 +404,7 @@ describe('orkestrator: jejak audit', () => {
 
   it('tidak mencatat event untuk langkah rencana atau pesan penutup', async () => {
     const harness = buildHarness({
-      turns: [textTurn(VALID_PLAN), textTurn('Tidak ada yang perlu dibeli.')],
+      turns: [textTurn(VALID_PLAN), ...GIVE_UP],
     });
 
     await harness.orchestrator.run(harness.input, emitTo(harness));
@@ -447,9 +413,34 @@ describe('orkestrator: jejak audit', () => {
     expect(withoutTools.every((step) => step.audit === null)).toBe(true);
   });
 
+  it('mencatat lama giliran model dan waktu tunggu kuotanya di langkah tool', async () => {
+    const waited = resultOf(callTurn('get_menu_plan', {}));
+    const harness = buildHarness({
+      turns: [
+        textTurn(VALID_PLAN),
+        { kind: 'result', result: { ...waited, quotaWaitMs: 37_000 } },
+        ...GIVE_UP,
+      ],
+      tools: { get_menu_plan: ok({ menu: [] }) },
+      tickMs: 10,
+    });
+
+    await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    // `durationMs` of a tool call is the tool's own time, so without these two
+    // a run that sat out a quota looks slow for no reason (KAN-43).
+    const call = harness.steps.find((step) => step.type === 'TOOL_CALL');
+    expect(call?.quotaWaitMs).toBe(37_000);
+    expect(call?.modelDurationMs).toBeGreaterThan(0);
+    expect(harness.steps[0]?.quotaWaitMs).toBe(0);
+    // A reminder is ours: no model produced it, so it cost no turn.
+    const reminder = harness.steps.find((step) => step.type === 'OBSERVATION');
+    expect(reminder).toMatchObject({ quotaWaitMs: null, modelDurationMs: null });
+  });
+
   it('mencatat model dan waktu mulai pada tiap langkah model', async () => {
     const harness = buildHarness({
-      turns: [textTurn(VALID_PLAN), textTurn('Selesai.')],
+      turns: [textTurn(VALID_PLAN), ...GIVE_UP],
       tickMs: 1_000,
     });
 

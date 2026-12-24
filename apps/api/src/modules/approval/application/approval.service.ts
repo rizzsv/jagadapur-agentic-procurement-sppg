@@ -346,6 +346,8 @@ export class ApprovalService {
     approvalId: string;
     approved: boolean;
     reason: string | null;
+    /** Times this gate has been refused in this run, this one included. */
+    rejectionCount: number;
   } | null> {
     const approval = await this.approvals.findLatestDecidedForRun(runId);
     if (approval === null) {
@@ -357,6 +359,7 @@ export class ApprovalService {
       approvalId: approval.id,
       approved: approval.status === 'APPROVED',
       reason: rejection?.reason ?? null,
+      rejectionCount: await this.approvals.countRejected(runId, approval.gate),
     };
   }
 

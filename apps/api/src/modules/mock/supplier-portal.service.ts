@@ -19,7 +19,7 @@ import {
 
 import { deriveQuantityMilli } from './domain/pricing.js';
 import { anchorSupplierCode, sellsIngredient } from './domain/offerings.js';
-import type { SupplierPortalPort } from './domain/ports.js';
+import type { SellersRequest, SupplierPortalPort } from './domain/ports.js';
 import { decideRfqOutcome, deriveValidUntil } from './domain/rfq-behaviour.js';
 import { findScenario } from './fixtures/scenarios.js';
 import { MockPriceService } from './mock-price.service.js';
@@ -75,15 +75,8 @@ export class MockSupplierPortalService implements SupplierPortalPort {
     const supplierCodes = suppliers.map((row) => row.code);
     const serviceDate = toServiceDate(this.runtime.now());
 
-    const carried = catalogue.filter(
-      (ingredient) =>
-        !ingredient.isProhibited &&
-        sellsIngredient({
-          supplierCode: supplier.code,
-          ingredientCode: ingredient.code,
-          anchorSupplierCode: anchorSupplierCode(ingredient.code, supplierCodes),
-          carriesWholeCatalogue: findScenario(supplier.code) !== undefined,
-        }),
+    const carried = catalogue.filter((ingredient) =>
+      carries(supplier.code, ingredient, supplierCodes),
     );
 
     const offerings = await Promise.all(
@@ -96,6 +89,32 @@ export class MockSupplierPortalService implements SupplierPortalPort {
       offeringCount: offerings.length,
       offerings,
     });
+  }
+
+  /**
+   * The same answer as `getOfferings`, for many suppliers and commodities at
+   * once and without pricing anything (KAN-43 decision 5).
+   *
+   * R3 only asks who sells what. Reading that off `getOfferings` priced every
+   * supplier's whole catalogue once per commodity, which is where the 47
+   * seconds of a live `check_compliance` went.
+   */
+  public async findSellers(request: SellersRequest): Promise<Map<string, string[]>> {
+    const [catalogue, suppliers] = await Promise.all([
+      this.repository.findIngredients(request.ingredientCodes),
+      this.repository.findActiveSuppliers(),
+    ]);
+    const supplierCodes = suppliers.map((row) => row.code);
+    const asked = suppliers.filter((supplier) => request.supplierIds.includes(supplier.id));
+
+    return new Map(
+      catalogue.map((ingredient) => [
+        ingredient.code,
+        asked
+          .filter((supplier) => carries(supplier.code, ingredient, supplierCodes))
+          .map((supplier) => supplier.id),
+      ]),
+    );
   }
 
   public async receiveRfq(request: RfqRequest): Promise<RfqResponse> {
@@ -216,16 +235,8 @@ export class MockSupplierPortalService implements SupplierPortalPort {
       this.repository.findActiveSuppliers(),
     ]);
     const supplierCodes = suppliers.map((row) => row.code);
-
-    const carried = catalogue.filter(
-      (ingredient) =>
-        !ingredient.isProhibited &&
-        sellsIngredient({
-          supplierCode: context.supplier.code,
-          ingredientCode: ingredient.code,
-          anchorSupplierCode: anchorSupplierCode(ingredient.code, supplierCodes),
-          carriesWholeCatalogue: findScenario(context.supplier.code) !== undefined,
-        }),
+    const carried = catalogue.filter((ingredient) =>
+      carries(context.supplier.code, ingredient, supplierCodes),
     );
 
     return Promise.all(carried.map((ingredient) => this.toOfferLine({ ...context, ingredient })));
@@ -254,6 +265,23 @@ export class MockSupplierPortalService implements SupplierPortalPort {
       validUntil: deriveValidUntil(parts, context.respondedAt).toISOString(),
     };
   }
+}
+
+/** Whether a supplier carries a commodity it is allowed to sell (R4). */
+function carries(
+  supplierCode: string,
+  ingredient: MockIngredientRow,
+  supplierCodes: readonly string[],
+): boolean {
+  return (
+    !ingredient.isProhibited &&
+    sellsIngredient({
+      supplierCode,
+      ingredientCode: ingredient.code,
+      anchorSupplierCode: anchorSupplierCode(ingredient.code, supplierCodes),
+      carriesWholeCatalogue: findScenario(supplierCode) !== undefined,
+    })
+  );
 }
 
 /** A clock reading as the `YYYY-MM-DD` the contracts use. */

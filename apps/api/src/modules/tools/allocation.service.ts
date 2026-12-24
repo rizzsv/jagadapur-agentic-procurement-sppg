@@ -31,6 +31,7 @@ import { AllocationRepository, type DraftOrderInput } from './allocation.reposit
 import type { ToolContext } from './domain/context.js';
 import { ToolError } from './domain/errors.js';
 import { MenuItemsSchema } from './domain/menu-item.js';
+import { findUncoveredIngredients, quotesIncompleteError } from './domain/quote-coverage.js';
 import { isActionableQuote } from './domain/quotes.js';
 import { computeRequirements, type RequirementLine } from './domain/requirements.js';
 import { toServiceDate } from './domain/result.js';
@@ -107,6 +108,8 @@ export class AllocationService {
 
     const serviceDate = this.lineServiceDate(args);
     const requirements = await this.loadRequirements({ args, ctx, serviceDate });
+    // Before the solver and long before `persist`: a refusal here leaves the
+    // drafts of an earlier, complete allocation exactly as they were.
     const offers = await this.loadOffers({ ctx, requirements, params: config.params, serviceDate });
 
     const result = allocate(
@@ -193,10 +196,16 @@ export class AllocationService {
     const at =
       request.serviceDate === null ? ctx.asOf : new Date(`${request.serviceDate}T00:00:00.000Z`);
 
+    const prohibited = new Set(
+      ingredients.filter((entry) => entry.isProhibited).map((entry) => entry.id),
+    );
     return Promise.all(
       computeRequirements(days, ingredients, stocks)
         .filter((line) => parseQuantity(line.shortfall) > 0n)
-        .map(async (line) => this.toRequirement(line, priceZone, at)),
+        .map(async (line) => ({
+          ...(await this.toRequirement(line, priceZone, at)),
+          isProhibited: prohibited.has(line.ingredientId),
+        })),
     );
   }
 
@@ -212,7 +221,7 @@ export class AllocationService {
     line: RequirementLine,
     priceZone: number,
     at: Date,
-  ): Promise<RequirementWithLine> {
+  ): Promise<Omit<RequirementWithLine, 'isProhibited'>> {
     return {
       ingredientId: line.ingredientId,
       requirement: {
@@ -259,6 +268,20 @@ export class AllocationService {
   }): Promise<AllocationOffer[]> {
     const wanted = new Set(request.requirements.map((entry) => entry.requirement.ingredientCode));
     const quotes = await this.repository.findQuotes(request.ctx.periodId, undefined);
+
+    // A prohibited commodity is never put to a supplier (`request_quotes` skips
+    // it), so demanding a quote for one would be a demand nothing can meet. The
+    // solver reports it as having no valid offer.
+    const uncovered = findUncoveredIngredients(
+      request.requirements
+        .filter((entry) => !entry.isProhibited)
+        .map((entry) => entry.requirement.ingredientCode),
+      quotes,
+      request.ctx.asOf,
+    );
+    if (uncovered.length > 0) {
+      throw quotesIncompleteError(uncovered);
+    }
 
     return quotes
       .filter(
@@ -358,6 +381,15 @@ export class AllocationService {
         ingredientCode: entry.ingredientCode,
         qtyShort: serializeQuantity(entry.qtyShortMilli),
       })),
+      forbiddenOfferCount: result.reasons.filter(
+        (reason) => reason.code === 'OFFER_REJECTED_FORBIDDEN_ITEM',
+      ).length,
+      // Counted over every reason, not the slice below: these two are what the
+      // agent reports, and a figure that changed with the display limit would
+      // be a figure about the display.
+      noValidOfferIngredients: result.reasons
+        .filter((reason) => reason.code === 'NO_OFFER_FOR_INGREDIENT')
+        .flatMap((reason) => reason.ingredientCode ?? []),
       reasons: reasons.map((reason) => ({
         code: reason.code,
         message: reason.message,
@@ -372,6 +404,8 @@ export class AllocationService {
 /** One requirement with the commodity id the purchase order line needs. */
 interface RequirementWithLine {
   ingredientId: string;
+  /** Whether R4 bans the commodity itself, so no supplier is ever asked. */
+  isProhibited: boolean;
   requirement: AllocationRequirement;
 }
 

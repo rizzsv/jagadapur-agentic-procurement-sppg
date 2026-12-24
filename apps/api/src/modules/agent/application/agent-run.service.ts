@@ -77,7 +77,7 @@ export class AgentRunService {
       promptVersion: PROMPT_VERSION,
       model: this.support.runtime.model,
       ruleConfigVersion: rules.version,
-      mode: 'LIVE',
+      mode: this.support.runtime.runMode,
     });
 
     void this.execute({
@@ -171,6 +171,7 @@ export class AgentRunService {
       runId,
       at: new Date().toISOString(),
       reason,
+      reasonCode: null,
       toolCallCount: run.toolCallCount,
     });
     return true;
@@ -253,7 +254,10 @@ export function describeStep(step: {
     return step.isError ? 'Rencana ditolak' : 'Rencana tersusun';
   }
   if (step.type === 'MODEL_MESSAGE') {
-    return 'Ringkasan dari model';
+    return 'Pesan dari model';
+  }
+  if (step.type === 'OBSERVATION') {
+    return 'Pemberitahuan orkestrator ke model';
   }
   if (step.toolName === null) {
     return step.isError ? 'Langkah gagal' : 'Langkah selesai';
