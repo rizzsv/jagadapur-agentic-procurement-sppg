@@ -296,10 +296,11 @@ pnpm --filter @dapurjaga/api agent:smoke "Siapkan belanja untuk 5 Januari 2027."
 | Akhir run | Kode keluar | Kenapa |
 |---|---|---|
 | `WAITING_APPROVAL` dengan event `approval.requested` | 0 | Gerbang G1 adalah garis akhir checkpoint ini. Agen berhenti di sana karena memang harus (T-38) |
-| `COMPLETED` | 0 | Model berhenti memanggil tool dan menulis ringkasan |
-| `FAILED`, `STOPPED`, atau lewat enam menit | 1 | Ada yang salah, dan sebabnya dicetak |
+| `COMPLETED` | 1 | Run menutup dirinya tanpa meminta G1: tidak ada approval dan tidak ada PO (KAN-28) |
+| `STOPPED` | 1 | Kode dan alasannya dicetak, misalnya `RULE_FAILED` dengan aturan dan bahannya |
+| `FAILED` atau lewat enam menit | 1 | Ada yang salah, dan sebabnya dicetak |
 
-Per langkah ia mencetak tool, durasi, model yang menjawab, token masuk/keluar/berpikir, dan kode error kalau ada; lalu giliran paling lambat, total waktu dari mulai sampai berhenti, dan `errorCode` serta `errorMessage` run — yang memuat kalimat asli dari Gemini, bukan hanya kode `INVALID_REQUEST`.
+Per langkah ia mencetak tool, durasi, model yang menjawab, token masuk/keluar/berpikir, dan kode error kalau ada; lalu giliran paling lambat, hasil `check_compliance` terakhir, jumlah putaran perbaikan, total waktu dari mulai sampai berhenti, dan `errorCode` serta `errorMessage` run — yang memuat kalimat asli dari Gemini, bukan hanya kode `INVALID_REQUEST`.
 
 Kalau watch-nya menyerah di menit keenam, script menghentikan run itu (`STOPPED`, dengan alasan) sebelum menutup aplikasi. Run yang tidak ada lagi yang menjalankan tidak boleh tetap tertulis `RUNNING`.
 
