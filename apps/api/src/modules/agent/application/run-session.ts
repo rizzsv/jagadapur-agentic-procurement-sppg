@@ -1,0 +1,178 @@
+import type { AgentPlan, ToolName } from '@dapurjaga/shared';
+
+import type { ToolContext } from '../../tools/domain/context.js';
+import type { LlmContent } from '../domain/llm-port.js';
+import type { ResumedConversation, StoredStep } from '../domain/resume.js';
+import {
+  EMPTY_RUN_FACTS,
+  readAllocationFacts,
+  readVerdict,
+  type RunFacts,
+} from '../domain/run-summary.js';
+import {
+  INITIAL_SOURCING_PROGRESS,
+  observeSourcing,
+  readToolData,
+  type SourcingProgress,
+} from '../domain/sourcing-progress.js';
+import { buildSystemPrompt } from '../prompts/system.js';
+
+export interface RunInput {
+  runId: string;
+  goal: string;
+  serviceDates: readonly string[];
+  sppgName: string;
+  ctx: ToolContext;
+}
+
+/** How a stored closing reminder is recognised when a run is resumed. */
+export const REMINDER_KIND = 'PENGINGAT';
+
+/**
+ * One run's mutable state, kept out of the orchestrator so the loop reads as a
+ * loop and not as bookkeeping.
+ *
+ * Everything that limits a run is counted here and restored from `AgentStep` on
+ * a resume, so "twice per run" keeps meaning per run and not per process.
+ */
+export class RunSession {
+  public readonly runId: string;
+  public readonly ctx: ToolContext;
+  public readonly systemPrompt: string;
+  public readonly history: LlmContent[] = [];
+  public facts: RunFacts = EMPTY_RUN_FACTS;
+  public sourcing: SourcingProgress = INITIAL_SOURCING_PROGRESS;
+  public toolCallCount = 0;
+  public lastTurnMs = 0;
+  public lastTurnStartedAt: Date | null = null;
+  public model = '';
+  public acting = false;
+  public summaryRequested = false;
+  public plan: AgentPlan | null = null;
+  /** Whether a human has approved the gate this run asked for. */
+  public gateApproved = false;
+  /** Times the model has been told the run may not close yet. */
+  public reminderCount = 0;
+  /** Set once the primary model has failed in this run (KAN-28 decision 7). */
+  public useFallback = false;
+
+  private sequence = 0;
+  private readonly failures = new Map<ToolName, number>();
+
+  public constructor(
+    input: RunInput,
+    private readonly startedAt: Date,
+  ) {
+    this.runId = input.runId;
+    this.ctx = input.ctx;
+    this.systemPrompt = buildSystemPrompt({
+      goal: input.goal,
+      serviceDates: input.serviceDates,
+      sppgName: input.sppgName,
+      ruleConfigVersion: input.ctx.ruleConfigVersion,
+    });
+  }
+
+  public push(content: LlmContent): void {
+    this.history.push(content);
+  }
+
+  public nextSequence(): number {
+    const next = this.sequence;
+    this.sequence += 1;
+    return next;
+  }
+
+  public startActing(plan: AgentPlan): void {
+    this.plan = plan;
+    this.acting = true;
+  }
+
+  /**
+   * Puts a replayed conversation back in place (T-38 decision 6).
+   *
+   * The tool-call count comes back with it, so a run that paused after thirty
+   * calls still stops at forty rather than getting a fresh budget every time
+   * somebody approves something (AI_AGENT.md §2).
+   */
+  public restore(
+    replayed: ResumedConversation,
+    steps: readonly StoredStep[],
+    models: { model: string; fallbackModel: string },
+  ): void {
+    this.history.push(...replayed.history);
+    this.toolCallCount = replayed.toolCallCount;
+    this.sequence = replayed.nextSequence;
+    this.acting = true;
+
+    for (const { toolName, args, result, isError } of steps) {
+      if (toolName !== null && !isError) {
+        this.observeFacts(toolName, args, readToolData(result));
+      }
+    }
+    this.reminderCount = steps.filter((step) => isReminder(step)).length;
+    this.useFallback = steps.some((step) => isFallbackModel(step.model ?? null, models));
+  }
+
+  public countToolCall(): void {
+    this.toolCallCount += 1;
+  }
+
+  public progress(now: Date): { toolCallCount: number; elapsedMs: number } {
+    return {
+      toolCallCount: this.toolCallCount,
+      elapsedMs: Math.max(0, now.getTime() - this.startedAt.getTime()),
+    };
+  }
+
+  public failuresOf(toolName: ToolName): number {
+    return this.failures.get(toolName) ?? 0;
+  }
+
+  public recordFailure(toolName: ToolName): void {
+    this.failures.set(toolName, this.failuresOf(toolName) + 1);
+  }
+
+  public clearFailures(toolName: ToolName): void {
+    this.failures.delete(toolName);
+  }
+
+  /** Keeps what the run may say about itself without asking the model. */
+  public observeFacts(toolName: string, args: unknown, data: unknown): void {
+    this.sourcing = observeSourcing(this.sourcing, { toolName, args, data });
+    if (toolName === 'allocate_suppliers') {
+      this.facts = { ...this.facts, allocation: readAllocationFacts(data) };
+    }
+    if (toolName === 'check_compliance') {
+      this.facts = { ...this.facts, verdict: readVerdict(data) };
+    }
+  }
+}
+
+function isReminder(step: StoredStep): boolean {
+  const { result } = step;
+  return (
+    step.type === 'OBSERVATION' &&
+    typeof result === 'object' &&
+    result !== null &&
+    'jenis' in result &&
+    result.jenis === REMINDER_KIND
+  );
+}
+
+/**
+ * Whether a recorded model name is the fallback's.
+ *
+ * Compared by prefix because Gemini reports a version (`…-lite-001`) where the
+ * env names a model. The longer configured name wins, so a primary whose name
+ * starts with the fallback's is not mistaken for it.
+ */
+function isFallbackModel(
+  recorded: string | null,
+  models: { model: string; fallbackModel: string },
+): boolean {
+  if (!recorded?.startsWith(models.fallbackModel)) {
+    return false;
+  }
+  return !recorded.startsWith(models.model) || models.fallbackModel.length > models.model.length;
+}

@@ -199,6 +199,11 @@ export class ApprovalRepository {
     });
   }
 
+  /** How often a gate was refused in one run, for the re-plan limit (KAN-28). */
+  public async countRejected(runId: string, gate: ApprovalGate): Promise<number> {
+    return this.prisma.approval.count({ where: { runId, gate, status: 'REJECTED' } });
+  }
+
   public async findRun(runId: string): Promise<ApprovalRunRow | null> {
     const run = await this.prisma.agentRun.findUnique({
       where: { id: runId },
