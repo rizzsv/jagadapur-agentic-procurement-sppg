@@ -7,7 +7,6 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { AuditReplayPanels, AuditVerificationBanner } from '@/features/audit/audit-replay-panels';
 import {
   ApiError,
@@ -67,7 +66,7 @@ export default function AuditReplayPage() {
       }
     } catch (err) {
       setError(
-        err instanceof ApiError ? `${err.code}: ${err.message}` : 'Gagal memuat jejak audit.',
+        err instanceof ApiError ? `${err.code}: ${err.message}` : 'Gagal memuat riwayat aktivitas.',
       );
     } finally {
       setLoading(false);
@@ -80,39 +79,40 @@ export default function AuditReplayPage() {
 
   if (!session) {
     return (
-      <Card className="bg-surface">
-        <CardHeader>
-          <CardTitle>Masuk untuk Membuka Jejak Audit</CardTitle>
-          <CardDescription>
-            Semua peran demo (Pengawas Keuangan, Kepala SPPG, Mitra) dapat membaca rantai audit
-            append-only dan replay langkah agen.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Link
-            href="/login"
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-          >
-            Masuk Peran Demo
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
-        </CardContent>
-      </Card>
+      <div className="rounded-2xl border border-border bg-surface p-6">
+        <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground">
+          Masuk untuk Membuka Riwayat Aktivitas
+        </h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">
+          Semua peran dapat meninjau catatan langkah asisten dan riwayat persetujuan secara
+          transparan.
+        </p>
+        <Link
+          href="/login"
+          className="mt-5 inline-flex h-9 items-center gap-2 rounded-full bg-primary px-4 text-[13px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+        >
+          Masuk Demo
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </Link>
+      </div>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+    <div className="space-y-8">
+      <header className="flex flex-col justify-between gap-4 border-b border-border pb-6 sm:flex-row sm:items-end">
         <div>
-          <p className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
-            Replay &amp; Integritas Rantai Hash
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">
-            Jejak Audit {resolvedRunId ? `· ${resolvedRunId.slice(0, 10)}` : ''}
+          <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-foreground">
+            Riwayat Aktivitas
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Setiap keputusan manusia dan pemanggilan tool dirantai dengan SHA-256 (append-only).
+            Seluruh langkah asisten dan keputusan persetujuan tersimpan permanen dan dapat
+            diverifikasi.
+            {resolvedRunId ? (
+              <span className="ml-2 font-mono text-xs text-subtle">
+                ID: {resolvedRunId.slice(0, 10)}
+              </span>
+            ) : null}
           </p>
         </div>
 
@@ -123,15 +123,18 @@ export default function AuditReplayPage() {
             void loadAudit();
           }}
         >
-          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
           Verifikasi Ulang
         </Button>
-      </div>
+      </header>
 
       {error ? (
         <div
           role="alert"
-          className="rounded-xl border border-fail/30 bg-fail-surface px-4 py-3 text-sm text-fail"
+          className="rounded-2xl border border-fail/25 bg-fail-surface px-4 py-3 text-sm text-fail"
         >
           {error}
         </div>
@@ -140,9 +143,9 @@ export default function AuditReplayPage() {
       {verification ? <AuditVerificationBanner verification={verification} /> : null}
 
       {loading && !verification ? (
-        <div className="grid gap-5 lg:grid-cols-2">
-          <div className="h-56 animate-pulse rounded-card bg-muted/60" />
-          <div className="h-56 animate-pulse rounded-card bg-muted/60" />
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div className="h-56 animate-pulse rounded-2xl bg-grouped" />
+          <div className="h-56 animate-pulse rounded-2xl bg-grouped" />
         </div>
       ) : (
         <AuditReplayPanels steps={steps} events={events} />

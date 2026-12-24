@@ -51,8 +51,8 @@ export function JuryProbePanel({ approvalId, payloadHash, accessToken }: JuryPro
       setProbeResult({
         label:
           kind === 'tampered_hash'
-            ? 'Kirim persetujuan dengan payloadHash yang diubah 1 karakter'
-            : 'Kirim persetujuan tanpa token otorisasi',
+            ? 'Percobaan menyetujui data yang isi dokumennya diubah'
+            : 'Percobaan menyetujui tanpa sesi masuk',
         ...res,
       });
     } finally {
@@ -68,10 +68,10 @@ export function JuryProbePanel({ approvalId, payloadHash, accessToken }: JuryPro
           onClick={() => {
             setDemoEnabled(true);
           }}
-          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-medium text-subtle transition-colors hover:bg-grouped hover:text-foreground"
         >
           <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
-          Aktifkan Mode Uji Juri (Demo)
+          Mode Uji Keamanan (Demo)
         </button>
       </div>
     );
@@ -79,13 +79,13 @@ export function JuryProbePanel({ approvalId, payloadHash, accessToken }: JuryPro
 
   return (
     <section
-      aria-label="Mode Uji Juri Demo"
-      className="space-y-3 rounded-2xl border border-warn/35 bg-surface p-4 text-xs"
+      aria-label="Mode Uji Keamanan Demo"
+      className="space-y-3 rounded-2xl border border-border bg-surface p-4 text-xs"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 font-semibold text-foreground">
           <FlaskConical className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-          <span>Mode Uji Juri (T-45): Buktikan Penolakan Backend</span>
+          <span>Uji Keamanan Persetujuan (Demo)</span>
         </div>
         <button
           type="button"
@@ -99,14 +99,14 @@ export function JuryProbePanel({ approvalId, payloadHash, accessToken }: JuryPro
         </button>
       </div>
 
-      <div className="flex items-center gap-2 rounded-xl bg-warn-surface px-3 py-2 text-[11.5px] font-medium text-warn">
+      <div className="flex items-center gap-2 rounded-xl bg-warn-surface/70 px-3 py-2 text-[11.5px] font-medium text-warn">
         <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>Khusus mode demo pengujian integritas gerbang</span>
+        <span>Khusus demonstrasi penolakan otomatis di server</span>
       </div>
 
-      <p className="text-muted-foreground">
-        Uji langsung bahwa backend menolak persetujuan jika hash diubah (<code>422</code>) atau
-        tanpa token (<code>401</code>).
+      <p className="leading-relaxed text-muted-foreground">
+        Buktikan bahwa server menolak persetujuan jika isi dokumen berubah atau dikirim tanpa masuk
+        akun.
       </p>
 
       <div className="flex flex-wrap gap-2">
@@ -118,7 +118,7 @@ export function JuryProbePanel({ approvalId, payloadHash, accessToken }: JuryPro
             void runJuryProbe('tampered_hash');
           }}
         >
-          Uji Hash Diubah (422)
+          Uji Data Diubah (422)
         </Button>
         <Button
           variant="secondary"
@@ -128,17 +128,17 @@ export function JuryProbePanel({ approvalId, payloadHash, accessToken }: JuryPro
             void runJuryProbe('no_token');
           }}
         >
-          Uji Tanpa Token (401)
+          Uji Tanpa Login (401)
         </Button>
       </div>
 
       {probeResult ? (
-        <div className="rounded-xl bg-fail-surface p-3 text-fail">
-          <p className="font-semibold">
+        <div className="rounded-xl border border-fail/25 bg-fail-surface p-3 text-fail">
+          <p className="font-mono text-[11.5px] font-semibold">
             HTTP {probeResult.status} · {probeResult.code}
           </p>
-          <p className="mt-0.5 text-foreground/90">{probeResult.label}</p>
-          <p className="mt-1 text-foreground/80">{probeResult.message}</p>
+          <p className="mt-1 text-foreground">{probeResult.label}</p>
+          <p className="mt-0.5 text-muted-foreground">{probeResult.message}</p>
         </div>
       ) : null}
     </section>

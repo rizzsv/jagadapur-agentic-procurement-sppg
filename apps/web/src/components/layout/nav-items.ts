@@ -1,11 +1,11 @@
 import {
-  AlertTriangle,
-  Bot,
   CheckSquare,
   FileBarChart2,
   History,
   LayoutDashboard,
   PackageCheck,
+  ShieldAlert,
+  Sparkles,
 } from 'lucide-react';
 import type * as React from 'react';
 
@@ -23,7 +23,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     href: '/dashboard',
     matchPrefix: '/dashboard',
-    label: 'Ringkasan Periode',
+    label: 'Ringkasan',
     shortLabel: 'Ringkasan',
     group: 'operasional',
     icon: LayoutDashboard,
@@ -32,17 +32,17 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     href: '/runs/demo',
     matchPrefix: '/runs',
-    label: 'Panel Agen AI',
-    shortLabel: 'Agen',
+    label: 'Asisten Belanja',
+    shortLabel: 'Asisten',
     group: 'operasional',
-    icon: Bot,
+    icon: Sparkles,
     mobile: true,
   },
   {
     href: '/approvals',
     matchPrefix: '/approvals',
-    label: 'Persetujuan G1–G5',
-    shortLabel: 'Gerbang',
+    label: 'Persetujuan',
+    shortLabel: 'Setujui',
     group: 'operasional',
     icon: CheckSquare,
     mobile: true,
@@ -50,7 +50,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     href: '/receipts',
     matchPrefix: '/receipts',
-    label: 'Penerimaan 3-Way',
+    label: 'Penerimaan',
     shortLabel: 'Terima',
     group: 'kendali',
     icon: PackageCheck,
@@ -58,15 +58,15 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     href: '/exceptions',
     matchPrefix: '/exceptions',
-    label: 'Aturan R1–R10',
+    label: 'Aturan Belanja',
     shortLabel: 'Aturan',
     group: 'kendali',
-    icon: AlertTriangle,
+    icon: ShieldAlert,
   },
   {
     href: '/reports/active',
     matchPrefix: '/reports',
-    label: 'Laporan Periode',
+    label: 'Laporan',
     shortLabel: 'Laporan',
     group: 'kendali',
     icon: FileBarChart2,
@@ -74,8 +74,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
   {
     href: '/audit/latest',
     matchPrefix: '/audit',
-    label: 'Jejak Audit',
-    shortLabel: 'Audit',
+    label: 'Riwayat',
+    shortLabel: 'Riwayat',
     group: 'kendali',
     icon: History,
     mobile: true,

@@ -4,9 +4,10 @@ import { formatShortHash, formatWib, type AgentEvent, type UserRole } from '@dap
 import { ArrowRight, Clock, Fingerprint, ShieldAlert } from 'lucide-react';
 import Link from 'next/link';
 
+import { formatGateTitle } from '@/components/agent/tool-labels';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ROLE_LABELS } from '@/lib/auth';
+import { formatApprovalStatusLabel } from '@/lib/labels';
 
 export interface GateBannerData {
   readonly approvalId: string;
@@ -61,17 +62,21 @@ export function toTerminalNote(event: AgentEvent): TerminalNote | null {
   if (event.event === 'run.completed') {
     return {
       kind: 'pass',
-      title: `Selesai (${String(event.toolCallCount)} panggilan tool)`,
+      title: `Belanja selesai diproses (${String(event.toolCallCount)} langkah)`,
       body: event.summary,
     };
   }
   if (event.event === 'run.failed') {
-    return { kind: 'fail', title: `Gagal (${event.errorCode})`, body: event.errorMessage };
+    return {
+      kind: 'fail',
+      title: `Proses terhenti (${event.errorCode})`,
+      body: event.errorMessage,
+    };
   }
   if (event.event === 'run.stopped') {
     return {
       kind: 'warn',
-      title: `Dihentikan (${String(event.toolCallCount)} panggilan tool)`,
+      title: `Proses dihentikan (${String(event.toolCallCount)} langkah)`,
       body: event.reason,
     };
   }
@@ -86,66 +91,81 @@ export function GateBanner({
   readonly isDemo: boolean;
 }) {
   return (
-    <Card className="border-warn/40 bg-warn-surface/60">
-      <CardHeader className="pb-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <ShieldAlert className="h-5 w-5 text-warn" aria-hidden="true" />
-            <CardTitle className="text-base">Agen Berhenti di Gerbang {gate.gate}</CardTitle>
+    <section
+      aria-label="Persetujuan diperlukan"
+      className="space-y-3.5 rounded-2xl border border-warn/30 bg-warn-surface/50 p-5"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <ShieldAlert className="h-5 w-5 shrink-0 text-warn" aria-hidden="true" />
+          <div>
+            <p className="text-xs font-medium text-warn">Asisten berhenti menunggu persetujuan</p>
+            <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-foreground">
+              {formatGateTitle(gate.gate)}
+            </h2>
           </div>
-          <Badge variant={gate.decided ? 'pass' : 'warn'}>
-            {gate.decided ? gate.decided.status : 'Menunggu Persetujuan'}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Badge variant="neutral" className="border-none px-2 py-0.5 font-mono text-[11px]">
+            {gate.gate}
+          </Badge>
+          <Badge
+            variant={gate.decided ? 'pass' : 'warn'}
+            className="border-none px-2.5 py-0.5 text-xs"
+          >
+            {gate.decided ? formatApprovalStatusLabel(gate.decided.status) : 'Menunggu'}
           </Badge>
         </div>
-        <CardDescription className="text-foreground/90">{gate.summary}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5 font-mono">
-            <Fingerprint className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            Hash: {formatShortHash(gate.payloadHash)}
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-            Kedaluwarsa: <span className="tabular">{formatWib(gate.expiresAt)}</span>
-          </span>
-          <span>Penyetuju: {gate.requiredRoles.map((r) => ROLE_LABELS[r]).join(' + ')}</span>
-        </div>
+      </div>
 
-        {gate.decided ? (
-          <p className="rounded-lg border border-border bg-surface px-3 py-2 text-xs text-foreground">
-            Keputusan: <strong>{gate.decided.decision}</strong> oleh{' '}
-            {ROLE_LABELS[gate.decided.decidedByRole]}
-            {gate.decided.reason ? ` — "${gate.decided.reason}"` : ''}
-          </p>
-        ) : (
-          <div className="flex flex-wrap gap-2 pt-1">
-            <Link
-              href={isDemo ? '/approvals' : `/approvals/${gate.approvalId}`}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
-            >
-              Buka Kartu Persetujuan {gate.gate}
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Link>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+      <p className="text-sm leading-relaxed text-foreground/90">{gate.summary}</p>
+
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-muted-foreground">
+        <span>Penyetuju: {gate.requiredRoles.map((r) => ROLE_LABELS[r]).join(' & ')}</span>
+        <span className="inline-flex items-center gap-1">
+          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+          Berlaku hingga <span className="tabular">{formatWib(gate.expiresAt)}</span>
+        </span>
+        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-subtle">
+          <Fingerprint className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+          {formatShortHash(gate.payloadHash)}
+        </span>
+      </div>
+
+      {gate.decided ? (
+        <p className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-foreground">
+          Keputusan:{' '}
+          <strong>{gate.decided.decision === 'APPROVE' ? 'Disetujui' : 'Ditolak'}</strong> oleh{' '}
+          {ROLE_LABELS[gate.decided.decidedByRole]}
+          {gate.decided.reason ? ` — "${gate.decided.reason}"` : ''}
+        </p>
+      ) : (
+        <div className="pt-0.5">
+          <Link
+            href={isDemo ? '/approvals' : `/approvals/${gate.approvalId}`}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+          >
+            Tinjau &amp; Setujui
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+      )}
+    </section>
   );
 }
 
 export function TerminalNoteBanner({ note }: { readonly note: TerminalNote }) {
   const tone =
     note.kind === 'pass'
-      ? 'border-pass/30 bg-pass-surface text-pass'
+      ? 'border-pass/25 bg-pass-surface/60 text-pass'
       : note.kind === 'fail'
-        ? 'border-fail/30 bg-fail-surface text-fail'
-        : 'border-warn/30 bg-warn-surface text-warn';
+        ? 'border-fail/25 bg-fail-surface/60 text-fail'
+        : 'border-warn/25 bg-warn-surface/60 text-warn';
 
   return (
-    <div className={`rounded-xl border px-4 py-3.5 text-sm ${tone}`}>
+    <div className={`rounded-2xl border px-4 py-3.5 text-sm ${tone}`}>
       <p className="font-semibold">{note.title}</p>
-      <p className="mt-1 text-foreground/90">{note.body}</p>
+      <p className="mt-1 text-[13.5px] leading-relaxed text-foreground/90">{note.body}</p>
     </div>
   );
 }

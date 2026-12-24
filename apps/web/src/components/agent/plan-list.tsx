@@ -1,27 +1,26 @@
 'use client';
 
 import type { AgentPlan } from '@dapurjaga/shared';
-import { ArrowRight, ListChecks, Loader2, Play } from 'lucide-react';
+import { ArrowRight, ChevronDown, Loader2, RotateCcw } from 'lucide-react';
 import Link from 'next/link';
 
-import { Badge } from '@/components/ui/badge';
+import { formatToolLabel } from '@/components/agent/tool-labels';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { SSE_BACKOFF_MS, SseHttpError } from '@/lib/sse';
 
 export function formatRunStreamError(err: unknown, isDemo: boolean): string {
   const hint =
     isDemo && err instanceof SseHttpError && err.status === 404
-      ? ' Pastikan API jalan dengan DEMO_ENDPOINTS=true.'
+      ? ' Pastikan layanan demo sedang aktif.'
       : '';
-  return err instanceof Error ? `${err.message}.${hint}` : 'Gagal membuka stream SSE.';
+  return err instanceof Error ? `${err.message}.${hint}` : 'Gagal membuka pembaruan langsung.';
 }
 
 export function RunErrorAlert({ message }: { readonly message: string }) {
   return (
     <div
       role="alert"
-      className="rounded-xl border border-fail/30 bg-fail-surface px-4 py-3 text-sm text-fail"
+      className="rounded-2xl border border-fail/25 bg-fail-surface px-4 py-3 text-sm text-fail"
     >
       {message}
     </div>
@@ -35,42 +34,41 @@ export type StreamStatus =
 const STREAM_LABELS: Readonly<
   Record<
     Exclude<StreamStatus['kind'], 'reconnecting'>,
-    { readonly variant: 'pass' | 'warn' | 'fail' | 'neutral'; readonly label: string }
+    { readonly dot: string; readonly label: string }
   >
 > = {
-  streaming: { variant: 'pass', label: 'SSE Aktif' },
-  waiting_gate: { variant: 'warn', label: 'Menunggu Persetujuan Manusia' },
-  polling: { variant: 'warn', label: 'Polling 2 detik (fallback)' },
-  error: { variant: 'fail', label: 'Koneksi Terputus' },
-  closed: { variant: 'neutral', label: 'Selesai' },
-  connecting: { variant: 'neutral', label: 'Menghubungkan...' },
+  streaming: { dot: 'bg-pass', label: 'Aktif' },
+  waiting_gate: { dot: 'bg-warn', label: 'Menunggu persetujuan' },
+  polling: { dot: 'bg-warn', label: 'Memuat pembaruan berkala' },
+  error: { dot: 'bg-fail', label: 'Koneksi terputus' },
+  closed: { dot: 'bg-subtle', label: 'Selesai' },
+  connecting: { dot: 'bg-subtle', label: 'Menghubungkan…' },
 };
 
 export function RunLoginPrompt() {
   return (
-    <Card className="bg-surface">
-      <CardHeader>
-        <CardTitle>Login Diperlukan untuk Melihat Run Ini</CardTitle>
-        <CardDescription>
-          Stream agen terautentikasi menggunakan header Bearer JWT. Masuk dengan peran demo dulu,
-          atau buka rekaman contoh tanpa login.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="flex flex-wrap gap-3">
+    <div className="rounded-2xl border border-border bg-surface p-6">
+      <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground">
+        Masuk untuk Membuka Asisten Belanja
+      </h1>
+      <p className="mt-1.5 max-w-lg text-sm leading-relaxed text-muted-foreground">
+        Pilih akun demo untuk memantau proses belanja langsung, atau lihat simulasi tanpa masuk.
+      </p>
+      <div className="mt-5 flex flex-wrap gap-2.5">
         <Link
           href="/login"
-          className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+          className="inline-flex h-9 items-center gap-2 rounded-full bg-primary px-4 text-[13px] font-semibold text-primary-foreground hover:bg-primary/90"
         >
           Masuk Demo
         </Link>
         <Link
           href="/runs/demo"
-          className="inline-flex h-10 items-center gap-2 rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground hover:bg-muted"
+          className="inline-flex h-9 items-center gap-2 rounded-full border border-border bg-surface px-4 text-[13px] font-medium text-foreground hover:bg-grouped"
         >
-          Buka Rekaman Contoh (SSE)
+          Lihat Simulasi Belanja
         </Link>
-      </CardContent>
-    </Card>
+      </div>
+    </div>
   );
 }
 
@@ -83,55 +81,63 @@ export interface RunHeaderProps {
   readonly onReplay: () => void;
 }
 
-export function RunHeader({
-  runId,
-  isDemo,
-  goal,
-  promptVersion,
-  streamStatus,
-  onReplay,
-}: RunHeaderProps) {
-  const badge =
+export function RunHeader(props: RunHeaderProps) {
+  const { runId, isDemo, goal, promptVersion, streamStatus, onReplay } = props;
+  const status =
     streamStatus.kind === 'reconnecting'
       ? {
-          variant: 'warn' as const,
-          label: `Menyambung ulang (${String(streamStatus.attempt)}/${String(SSE_BACKOFF_MS.length)})...`,
+          dot: 'bg-warn',
+          label: `Menyambung ulang (${String(streamStatus.attempt)}/${String(SSE_BACKOFF_MS.length)})…`,
         }
       : STREAM_LABELS[streamStatus.kind];
 
   return (
-    <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-      <div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={badge.variant}>{badge.label}</Badge>
-          {promptVersion ? (
-            <Badge variant="neutral" className="text-xs">
-              Prompt {promptVersion}
-            </Badge>
-          ) : null}
+    <header className="space-y-4 border-b border-border pb-6">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div className="space-y-2">
+          <div className="inline-flex items-center gap-2 rounded-full bg-grouped px-3 py-1 text-xs font-medium text-foreground">
+            <span className={`h-2 w-2 rounded-full ${status.dot}`} aria-hidden="true" />
+            <span>{status.label}</span>
+          </div>
+          <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-foreground">
+            {isDemo ? 'Simulasi Asisten Belanja' : 'Asisten Belanja'}
+          </h1>
+          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+            {goal ??
+              'Menyusun rencana belanja, memeriksa harga dan aturan, lalu menunggu persetujuan.'}
+          </p>
         </div>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
-          {isDemo ? 'Rekaman Alur Agen (Golden SSE)' : 'Panel Eksekusi Agen'}
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {goal ??
-            'Menampilkan rencana langkah sebelum eksekusi, setiap pemanggilan tool, dan titik berhenti gerbang manusia.'}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" size="md" onClick={onReplay}>
+            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+            Putar Ulang
+          </Button>
+          <Link
+            href={isDemo ? '/audit/latest' : `/audit/${runId}`}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-4 text-[13px] font-medium text-foreground hover:bg-grouped"
+          >
+            Riwayat
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        </div>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" size="md" onClick={onReplay}>
-          <Play className="h-4 w-4" aria-hidden="true" />
-          Putar Ulang Stream
-        </Button>
-        <Link
-          href={isDemo ? '/audit/latest' : `/audit/${runId}`}
-          className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground hover:bg-muted"
-        >
-          Lihat Jejak Audit
-          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-        </Link>
-      </div>
-    </div>
+
+      <details className="group text-xs text-muted-foreground">
+        <summary className="inline-flex cursor-pointer list-none items-center gap-1 font-medium text-subtle hover:text-foreground">
+          <span>Detail teknis</span>
+          <ChevronDown
+            className="h-3.5 w-3.5 transition-transform group-open:rotate-180"
+            aria-hidden="true"
+          />
+        </summary>
+        <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 rounded-xl bg-grouped/80 px-3.5 py-2.5 font-mono text-[11px] text-muted-foreground">
+          <span>ID: {runId}</span>
+          <span>Prompt: {promptVersion ?? '—'}</span>
+          <span>Mode: {isDemo ? 'Simulasi SSE' : 'Aliran SSE Langsung'}</span>
+          <span>Status: {streamStatus.kind}</span>
+        </div>
+      </details>
+    </header>
   );
 }
 
@@ -143,47 +149,45 @@ export function PlanList({
   readonly stopped?: boolean;
 }) {
   return (
-    <Card className="bg-surface lg:col-span-5">
-      <CardHeader>
-        <div className="flex items-center gap-2">
-          <ListChecks className="h-4 w-4 text-primary" aria-hidden="true" />
-          <CardTitle className="text-base">Rencana Langkah Agen</CardTitle>
+    <section aria-labelledby="plan-heading" className="space-y-3 lg:col-span-4">
+      <div>
+        <h2 id="plan-heading" className="text-[15px] font-semibold tracking-[-0.015em]">
+          Rencana Kerja
+        </h2>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Urutan langkah yang disiapkan asisten sebelum memulai.
+        </p>
+      </div>
+      {plan ? (
+        <ol className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+          {plan.steps.map((step, index) => (
+            <li key={step.id} className="flex items-start gap-3 px-4 py-3">
+              <span className="tabular mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-grouped text-[11px] font-semibold text-muted-foreground">
+                {index + 1}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] leading-snug font-medium text-foreground">
+                  {step.tujuan}
+                </p>
+                <p className="mt-0.5 text-[11.5px] text-subtle">
+                  {step.tool ? formatToolLabel(step.tool) : 'Evaluasi internal'}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <div className="flex items-center gap-2 rounded-2xl border border-dashed border-border px-4 py-5 text-xs text-muted-foreground">
+          {stopped ? (
+            'Rencana kerja belum sempat disusun sebelum proses berhenti.'
+          ) : (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden="true" />
+              Menyiapkan rencana kerja…
+            </>
+          )}
         </div>
-        <CardDescription>
-          Diterbitkan sebelum tool pertama berjalan (task decomposition).
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        {plan ? (
-          <ol className="space-y-2.5">
-            {plan.steps.map((step, index) => (
-              <li
-                key={step.id}
-                className="flex items-start gap-3 rounded-xl border border-border bg-muted/35 p-3"
-              >
-                <span className="tabular flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-surface text-xs font-semibold text-primary">
-                  {index + 1}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-foreground">{step.tujuan}</p>
-                  <p className="mt-0.5 font-mono text-xs text-muted-foreground">
-                    {step.tool ?? 'evaluasi internal'}
-                  </p>
-                </div>
-              </li>
-            ))}
-          </ol>
-        ) : stopped ? (
-          <div className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
-            Rencana langkah belum sempat diterbitkan sebelum eksekusi berhenti.
-          </div>
-        ) : (
-          <div className="flex items-center gap-2 rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
-            Menunggu rencana langkah dari agen...
-          </div>
-        )}
-      </CardContent>
-    </Card>
+      )}
+    </section>
   );
 }

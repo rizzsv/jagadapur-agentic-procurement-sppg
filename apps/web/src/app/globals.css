@@ -1,33 +1,34 @@
 @import 'tailwindcss';
 
 /*
- * Apple macOS Vibrancy + iOS Wallet semantic tokens (aligned with DapurJaga Figma).
- * Components reference these tokens, never raw hex values (FRONTEND.md §6).
+ * Apple macOS Sequoia + Ramp + Linear semantic design tokens.
+ * Components reference these tokens exclusively — never raw hex (FRONTEND.md §6).
  */
 @theme {
   --color-background: #ffffff;
   --color-surface: #ffffff;
-  --color-sidebar: #f2f2f5;
-  --color-inspector: #fafafc;
+  --color-sidebar: #f5f5f7;
+  --color-inspector: #f5f5f7;
   --color-grouped: #f5f5f7;
   --color-foreground: #1d1d1f;
-  --color-muted: #f2f2f5;
+  --color-muted: #f5f5f7;
   --color-muted-foreground: #6e6e73;
   --color-subtle: #86868b;
-  --color-border: rgba(60, 60, 67, 0.1);
+  --color-border: rgba(60, 60, 67, 0.08);
+  --color-border-strong: rgba(60, 60, 67, 0.14);
 
-  --color-primary: #0e6b4e;
+  --color-primary: #0b6b4f;
   --color-primary-foreground: #ffffff;
-  --color-primary-surface: rgba(14, 107, 78, 0.09);
+  --color-primary-surface: rgba(11, 107, 79, 0.08);
 
-  --color-pass: #0e6b4e;
-  --color-pass-surface: rgba(14, 107, 78, 0.09);
+  --color-pass: #0b6b4f;
+  --color-pass-surface: rgba(11, 107, 79, 0.08);
   --color-warn: #b26a00;
-  --color-warn-surface: rgba(178, 106, 0, 0.1);
+  --color-warn-surface: rgba(178, 106, 0, 0.09);
   --color-fail: #d70015;
-  --color-fail-surface: rgba(215, 0, 21, 0.09);
+  --color-fail-surface: rgba(215, 0, 21, 0.08);
   --color-info: #0071e3;
-  --color-info-surface: rgba(0, 113, 227, 0.09);
+  --color-info-surface: rgba(0, 113, 227, 0.08);
 
   --radius-card: 1rem;
 }
@@ -45,25 +46,26 @@
       -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter', system-ui,
       sans-serif;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     font-feature-settings: 'tnum' 1;
   }
 
-  /* Numbers line up in tables (FRONTEND.md §6). */
+  /* Numbers align vertically across tables and financial figures (FRONTEND.md §6). */
   .tabular {
     font-variant-numeric: tabular-nums;
   }
 
-  /* Focus must be visible for keyboard users (FRONTEND.md §3.9). */
+  /* Focus must remain clearly visible for keyboard navigation (FRONTEND.md §3.9). */
   :focus-visible {
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
 }
 
-/* Signature iOS Wallet Pass gradients per gate (G1-G5) */
+/* Signature iOS Wallet Pass gradients per gate (G1–G5) */
 .wallet-pass-g1 {
-  background: linear-gradient(155deg, #127756 0%, #083b2a 100%);
-  box-shadow: 0 18px 36px rgba(14, 107, 78, 0.22);
+  background: linear-gradient(155deg, #0f7657 0%, #073828 100%);
+  box-shadow: 0 18px 36px rgba(11, 107, 79, 0.22);
 }
 
 .wallet-pass-g2 {
@@ -89,7 +91,7 @@
 @keyframes apple-rise {
   from {
     opacity: 0;
-    transform: translateY(5px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -98,7 +100,7 @@
 }
 
 .animate-apple-rise {
-  animation: apple-rise 0.24s var(--spring) both;
+  animation: apple-rise 0.22s var(--spring) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

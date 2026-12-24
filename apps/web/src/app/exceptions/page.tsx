@@ -5,11 +5,12 @@ import { ArrowRight } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
+import { formatGateTitle } from '@/components/agent/tool-labels';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ComplianceRulesCard } from '@/features/exceptions/compliance-rules-card';
 import { ApiError, fetchActiveRules, fetchApprovals, type ActiveRuleConfig } from '@/lib/api';
 import { getSession, subscribeSession } from '@/lib/auth';
+import { formatApprovalStatusLabel } from '@/lib/labels';
 
 function getServerSnapshot(): null {
   return null;
@@ -54,7 +55,7 @@ export default function ExceptionsPage() {
       })
       .catch((err: unknown) => {
         if (!active || controller.signal.aborted) return;
-        setQueueError(toErrorMessage(err, 'Gagal memuat antrean pengecualian.'));
+        setQueueError(toErrorMessage(err, 'Gagal memuat daftar pengecualian.'));
       })
       .finally(() => {
         if (active) setQueueLoading(false);
@@ -67,7 +68,7 @@ export default function ExceptionsPage() {
       })
       .catch((err: unknown) => {
         if (!active || controller.signal.aborted) return;
-        setRulesError(toErrorMessage(err, 'Gagal memuat parameter aturan aktif dari API.'));
+        setRulesError(toErrorMessage(err, 'Gagal memuat aturan belanja aktif.'));
       })
       .finally(() => {
         if (active) setRulesLoading(false);
@@ -82,85 +83,100 @@ export default function ExceptionsPage() {
   const queueItems = [...pending, ...rejected];
 
   return (
-    <div className="space-y-6">
-      <div>
-        <p className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
-          Mesin Aturan Deterministik · R1–R10
-        </p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">
-          Antrean Pengecualian &amp; Kepatuhan
+    <div className="space-y-8">
+      <header className="border-b border-border pb-6">
+        <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-foreground">
+          Aturan Belanja
         </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Aturan dievaluasi di kode backend, bukan di prompt LLM. Hanya anomali yang masuk antrean
-          manusia.
+        <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+          Setiap pesanan diperiksa otomatis terhadap 10 aturan belanja. Hanya pengecualian atau
+          penolakan yang perlu Anda tinjau.
         </p>
-      </div>
+      </header>
 
-      <Card className="bg-surface">
-        <CardHeader className="flex-row items-center justify-between space-y-0">
+      <section aria-labelledby="exceptions-queue-heading" className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <CardTitle className="text-base">
-              Permintaan Pengecualian (G2 / G3) &amp; Penolakan
-            </CardTitle>
-            <CardDescription>
-              Setiap pengecualian yang disetujui otomatis tercatat di laporan periode.
-            </CardDescription>
-          </div>
-          <Badge variant={pending.length > 0 ? 'warn' : 'pass'}>{pending.length} menunggu</Badge>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {!session ? (
-            <div className="rounded-xl border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
-              Masuk dengan peran demo untuk memantau antrean pengecualian G2/G3.{' '}
-              <Link href="/login" className="font-semibold text-primary hover:underline">
-                Masuk Demo →
-              </Link>
-            </div>
-          ) : queueError ? (
-            <div
-              role="alert"
-              className="rounded-xl border border-fail/30 bg-fail-surface px-4 py-3 text-xs text-fail"
+            <h2
+              id="exceptions-queue-heading"
+              className="text-[15px] font-semibold tracking-[-0.015em] text-foreground"
             >
-              {queueError}
-            </div>
-          ) : queueLoading ? (
-            <div className="h-20 animate-pulse rounded-xl bg-muted/60" />
-          ) : queueItems.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
-              Tidak ada pengecualian G2/G3 yang menunggu saat ini.
+              Perlu Tinjauan Khusus
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Pengecualian aturan, usulan retur, dan penolakan yang tercatat di laporan periode.
             </p>
-          ) : (
-            queueItems.map((item) => (
+          </div>
+          <Badge
+            variant={pending.length > 0 ? 'warn' : 'pass'}
+            className="border-none px-2.5 py-0.5 text-xs"
+          >
+            {pending.length} menunggu
+          </Badge>
+        </div>
+
+        {!session ? (
+          <div className="rounded-2xl border border-dashed border-border px-5 py-6 text-sm text-muted-foreground">
+            Masuk dengan akun demo untuk memantau permintaan pengecualian.{' '}
+            <Link href="/login" className="font-semibold text-primary hover:underline">
+              Masuk Demo →
+            </Link>
+          </div>
+        ) : queueError ? (
+          <div
+            role="alert"
+            className="rounded-2xl border border-fail/25 bg-fail-surface px-4 py-3 text-xs text-fail"
+          >
+            {queueError}
+          </div>
+        ) : queueLoading ? (
+          <div className="h-20 animate-pulse rounded-2xl bg-grouped" />
+        ) : queueItems.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-border px-5 py-6 text-center text-sm text-muted-foreground">
+            Semua belanja sesuai aturan — belum ada pengecualian yang menunggu saat ini.
+          </div>
+        ) : (
+          <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+            {queueItems.map((item) => (
               <Link
                 key={item.id}
                 href={`/approvals/${item.id}`}
-                className="flex items-center justify-between gap-3 rounded-xl border border-border p-3.5 hover:border-primary/40 hover:bg-muted/30"
+                className="flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-grouped/60"
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      {formatGateTitle(item.gate)}
+                    </span>
+                    <Badge
+                      variant="neutral"
+                      className="border-none px-2 py-0.5 font-mono text-[11px]"
+                    >
+                      {item.gate}
+                    </Badge>
                     <Badge
                       variant={item.status === 'REJECTED' ? 'fail' : 'warn'}
-                      className="text-xs"
+                      className="border-none px-2 py-0.5 text-[11px]"
                     >
-                      {item.gate} · {item.status}
+                      {formatApprovalStatusLabel(item.status)}
                     </Badge>
-                    <span className="font-mono text-xs text-muted-foreground">
+                  </div>
+                  <p className="truncate text-sm font-medium text-foreground">{item.summary}</p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-xs text-muted-foreground">
+                    <span>
+                      Dibuat: <span className="tabular">{formatWib(item.createdAt)}</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-subtle">
                       {formatShortHash(item.payloadHash)}
                     </span>
                   </div>
-                  <p className="mt-1 truncate text-sm font-medium text-foreground">
-                    {item.summary}
-                  </p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    Dibuat: <span className="tabular">{formatWib(item.createdAt)}</span>
-                  </p>
                 </div>
-                <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <ArrowRight className="h-4 w-4 shrink-0 text-subtle" aria-hidden="true" />
               </Link>
-            ))
-          )}
-        </CardContent>
-      </Card>
+            ))}
+          </div>
+        )}
+      </section>
 
       <ComplianceRulesCard
         rules={rules}

@@ -12,7 +12,6 @@ import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { PeriodReportView } from '@/features/reports/period-report-view';
 import {
   ApiError,
@@ -72,43 +71,44 @@ export default function PeriodReportPage() {
 
   if (!session) {
     return (
-      <Card className="bg-surface">
-        <CardHeader>
-          <CardTitle>Masuk untuk Membuka Laporan Periode</CardTitle>
-          <CardDescription>
-            Laporan merangkum realisasi belanja, sisa dana (R8), dan pengecualian sebelum dikunci di
-            G5.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Link
-            href="/login"
-            className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
-          >
-            Masuk Peran Demo
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
-        </CardContent>
-      </Card>
+      <div className="rounded-2xl border border-border bg-surface p-6">
+        <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground">
+          Masuk untuk Membuka Laporan Periode
+        </h1>
+        <p className="mt-1.5 text-sm text-muted-foreground">
+          Laporan merangkum penggunaan anggaran, sisa dana bawaan, dan seluruh persetujuan periode
+          10 hari.
+        </p>
+        <Link
+          href="/login"
+          className="mt-5 inline-flex h-9 items-center gap-2 rounded-full bg-primary px-4 text-[13px] font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
+        >
+          Masuk Demo
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </Link>
+      </div>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+    <div className="space-y-8">
+      <header className="flex flex-col justify-between gap-4 border-b border-border pb-6 sm:flex-row sm:items-end">
         <div>
-          <p className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
-            Pertanggungjawaban 10 Hari · Gerbang G5
-          </p>
-          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">
+          <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-foreground">
             {dashboard ? `Laporan Periode ${String(dashboard.sequence)}` : 'Laporan Periode'}
           </h1>
           {dashboard ? (
             <p className="mt-1 text-sm text-muted-foreground">
               {formatWibDate(dashboard.startDate)} – {formatWibDate(dashboard.endDate)} · Status:{' '}
-              <strong>{formatPeriodStatusLabel(dashboard.status)}</strong>
+              <strong className="font-medium text-foreground">
+                {formatPeriodStatusLabel(dashboard.status)}
+              </strong>
             </p>
-          ) : null}
+          ) : (
+            <p className="mt-1 text-sm text-muted-foreground">
+              Ringkasan pertanggungjawaban belanja dapur periode 10 hari.
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap gap-2 print:hidden">
@@ -119,7 +119,10 @@ export default function PeriodReportPage() {
               void loadReport();
             }}
           >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
             Muat Ulang
           </Button>
           <Button
@@ -128,16 +131,16 @@ export default function PeriodReportPage() {
               window.print();
             }}
           >
-            <Printer className="h-4 w-4" aria-hidden="true" />
+            <Printer className="h-3.5 w-3.5" aria-hidden="true" />
             Cetak / Simpan PDF
           </Button>
         </div>
-      </div>
+      </header>
 
       {error ? (
         <div
           role="alert"
-          className="rounded-xl border border-fail/30 bg-fail-surface px-4 py-3 text-sm text-fail"
+          className="rounded-2xl border border-fail/25 bg-fail-surface px-4 py-3 text-sm text-fail"
         >
           {error}
         </div>
@@ -145,12 +148,8 @@ export default function PeriodReportPage() {
 
       {loading && !dashboard ? (
         <div className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-3">
-            {[1, 2, 3].map((n) => (
-              <div key={n} className="h-28 animate-pulse rounded-card bg-muted/60" />
-            ))}
-          </div>
-          <div className="h-48 animate-pulse rounded-card bg-muted/60" />
+          <div className="h-28 animate-pulse rounded-2xl bg-grouped" />
+          <div className="h-48 animate-pulse rounded-2xl bg-grouped" />
         </div>
       ) : dashboard ? (
         <PeriodReportView

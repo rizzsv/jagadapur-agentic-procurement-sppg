@@ -13,11 +13,11 @@ const APPROVAL_STATUS_LABELS: Readonly<Record<string, string>> = {
 
 const RUN_STATUS_LABELS: Readonly<Record<string, string>> = {
   COMPLETED: 'Selesai',
-  RUNNING: 'Berjalan',
-  WAITING_APPROVAL: 'Menunggu Persetujuan',
-  FAILED: 'Gagal',
+  RUNNING: 'Sedang berjalan',
+  WAITING_APPROVAL: 'Menunggu persetujuan',
+  FAILED: 'Perlu perhatian',
   STOPPED: 'Dihentikan',
-  RESUMABLE: 'Siap Dilanjutkan',
+  RESUMABLE: 'Siap dilanjutkan',
   PENDING: 'Menunggu',
 };
 
@@ -30,9 +30,17 @@ const PERIOD_STATUS_LABELS: Readonly<Record<string, string>> = {
 
 const VERDICT_LABELS: Readonly<Record<string, string>> = {
   PASS: 'Lolos',
-  PASS_WITH_WARNINGS: 'Lolos (Peringatan)',
-  NEEDS_EXCEPTION: 'Perlu Pengecualian',
+  PASS_WITH_WARNINGS: 'Lolos dengan catatan',
+  NEEDS_EXCEPTION: 'Perlu persetujuan khusus',
   BLOCKED: 'Diblokir',
+};
+
+const GATE_LABELS: Readonly<Record<string, string>> = {
+  G1: 'Kirim Pesanan',
+  G2: 'Pengecualian Aturan',
+  G3: 'Retur & Selisih',
+  G4: 'Pencairan Pembayaran',
+  G5: 'Kunci Laporan',
 };
 
 function toCleanTitle(value: string): string {
@@ -65,4 +73,8 @@ export function formatPeriodStatusLabel(status: string): string {
 
 export function formatVerdictLabel(verdict: string): string {
   return VERDICT_LABELS[verdict] ?? toCleanTitle(verdict);
+}
+
+export function formatGateLabel(gate: string): string {
+  return GATE_LABELS[gate] ?? gate;
 }

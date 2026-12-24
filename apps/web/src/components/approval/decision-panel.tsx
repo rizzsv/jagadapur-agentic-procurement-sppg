@@ -43,6 +43,7 @@ export function DecisionPanel(props: DecisionPanelProps) {
 
   const isPending = detail.status === 'PENDING';
   const userCanDecideRole = detail.requiredRoles.includes(userRole);
+  const requiredRoleNames = detail.requiredRoles.map((r) => ROLE_LABELS[r]).join(' & ');
   const activeFeedback = localError ? { kind: 'fail' as const, text: localError } : feedback;
   const showReloadButton = !localError && isHashMismatchFeedback(feedback);
 
@@ -50,7 +51,7 @@ export function DecisionPanel(props: DecisionPanelProps) {
     const trimmed = reason.trim();
     if (trimmed.length < REJECTION_REASON_MIN_LENGTH) {
       setLocalError(
-        `Alasan penolakan minimal ${String(REJECTION_REASON_MIN_LENGTH)} karakter agar agen bisa menyusun ulang.`,
+        `Tuliskan alasan minimal ${String(REJECTION_REASON_MIN_LENGTH)} karakter agar asisten dapat menyesuaikan pesanan.`,
       );
       return;
     }
@@ -64,12 +65,12 @@ export function DecisionPanel(props: DecisionPanelProps) {
 
   return (
     <>
-      <div className="divide-y divide-border overflow-hidden rounded-2xl bg-surface">
+      <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
         {detail.requiredRoles.map((role) => {
           const match = detail.decisions.find((d) => d.role === role);
           return (
-            <div key={role} className="flex items-center justify-between px-4 py-3 text-xs">
-              <span className="font-semibold text-foreground">{ROLE_LABELS[role]}</span>
+            <div key={role} className="flex items-center justify-between gap-2 px-4 py-3 text-xs">
+              <span className="font-medium text-foreground">{ROLE_LABELS[role]}</span>
               {match ? (
                 <Badge
                   variant={match.decision === 'APPROVE' ? 'pass' : 'fail'}
@@ -79,7 +80,7 @@ export function DecisionPanel(props: DecisionPanelProps) {
                   {formatWib(match.createdAt)}
                 </Badge>
               ) : (
-                <span className="text-muted-foreground">Menunggu</span>
+                <span className="text-subtle">Menunggu</span>
               )}
             </div>
           );
@@ -89,10 +90,10 @@ export function DecisionPanel(props: DecisionPanelProps) {
       {activeFeedback ? (
         <div
           role="alert"
-          className={`space-y-2.5 rounded-2xl px-4 py-3 text-xs font-medium ${
+          className={`space-y-2.5 rounded-2xl border px-4 py-3 text-xs font-medium ${
             activeFeedback.kind === 'pass'
-              ? 'bg-pass-surface text-pass'
-              : 'bg-fail-surface text-fail'
+              ? 'border-pass/25 bg-pass-surface text-pass'
+              : 'border-fail/25 bg-fail-surface text-fail'
           }`}
         >
           <p>{activeFeedback.text}</p>
@@ -108,19 +109,19 @@ export function DecisionPanel(props: DecisionPanelProps) {
       {isPending ? (
         <div className="space-y-2.5 pt-1">
           {!userCanDecideRole ? (
-            <p className="px-1 text-[11.5px] text-muted-foreground">
-              Masuk sebagai <strong>{ROLE_LABELS[userRole]}</strong>. Menekan tombol akan
-              membuktikan penolakan <code>403</code> backend (maker ≠ checker).
+            <p className="px-1 text-xs leading-relaxed text-muted-foreground">
+              Anda masuk sebagai <strong>{ROLE_LABELS[userRole]}</strong>. Pengajuan ini memerlukan
+              persetujuan <strong>{requiredRoleNames}</strong>.
             </p>
           ) : null}
 
           {rejectMode ? (
-            <div className="space-y-2.5 rounded-2xl bg-surface p-3.5">
+            <div className="space-y-2.5 rounded-2xl border border-border bg-surface p-4">
               <label
                 htmlFor="reject-reason"
                 className="block text-xs font-semibold text-foreground"
               >
-                Alasan penolakan (min. {REJECTION_REASON_MIN_LENGTH} karakter):
+                Alasan penolakan (min. {REJECTION_REASON_MIN_LENGTH} karakter)
               </label>
               <textarea
                 id="reject-reason"
@@ -129,8 +130,8 @@ export function DecisionPanel(props: DecisionPanelProps) {
                 onChange={(e) => {
                   setReason(e.target.value);
                 }}
-                placeholder="Contoh: Ganti pemasok cabai yang di atas HAP dengan pemasok lokal."
-                className="w-full rounded-xl border border-border bg-grouped px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground"
+                placeholder="Contoh: Ganti pemasok cabai dengan pemasok lokal agar harga sesuai acuan."
+                className="w-full rounded-xl border border-border bg-grouped/70 px-3 py-2 text-sm text-foreground placeholder:text-subtle"
               />
               <div className="grid grid-cols-2 gap-2">
                 <Button
@@ -150,15 +151,17 @@ export function DecisionPanel(props: DecisionPanelProps) {
                   }}
                 >
                   <XCircle className="h-4 w-4" aria-hidden="true" />
-                  {submitting === 'REJECT' ? 'Mengirim...' : 'Tolak'}
+                  {submitting === 'REJECT' ? 'Mengirim…' : 'Tolak'}
                 </Button>
               </div>
             </div>
           ) : (
             <div className="space-y-2.5 [container-type:inline-size]">
               <SlideToApprove
-                label={detail.gate === 'G4' ? 'Geser untuk Konfirmasi G4' : 'Geser untuk Setujui'}
-                busyLabel="Menyimpan keputusan..."
+                label={
+                  detail.gate === 'G4' ? 'Geser untuk konfirmasi pembayaran' : 'Geser untuk setujui'
+                }
+                busyLabel="Menyimpan keputusan…"
                 disabled={submitting !== null}
                 busy={submitting === 'APPROVE'}
                 onConfirm={props.onRequestApprove}
@@ -173,17 +176,17 @@ export function DecisionPanel(props: DecisionPanelProps) {
                 }}
               >
                 <XCircle className="h-4 w-4" aria-hidden="true" />
-                Tolak dengan Alasan (Agen Menyusun Ulang)
+                Tolak dengan Alasan
               </Button>
             </div>
           )}
         </div>
       ) : (
-        <div className="flex items-center gap-2 rounded-2xl bg-surface px-4 py-3 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2 rounded-2xl border border-border bg-surface px-4 py-3 text-xs text-muted-foreground">
           <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
           <span>
-            Gerbang selesai dengan status{' '}
-            <strong>{formatApprovalStatusLabel(detail.status)}</strong>.
+            Pengajuan selesai dengan status{' '}
+            <strong className="text-foreground">{formatApprovalStatusLabel(detail.status)}</strong>.
           </span>
         </div>
       )}

@@ -3,7 +3,6 @@ import { AlertTriangle, Ban, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
   buildComplianceRuleItems,
   type ComplianceRuleItem,
@@ -20,9 +19,9 @@ interface ComplianceRulesCardProps {
 function RulePolicyBadge({ rule }: { readonly rule: ComplianceRuleItem }) {
   if (rule.exemptible) {
     return (
-      <span className="inline-flex items-center gap-1 text-xs text-warn">
+      <span className="inline-flex items-center gap-1 text-xs font-medium text-warn">
         <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-        Bisa G2 (tertulis)
+        Bisa dikecualikan tertulis
       </span>
     );
   }
@@ -35,9 +34,9 @@ function RulePolicyBadge({ rule }: { readonly rule: ComplianceRuleItem }) {
     );
   }
   return (
-    <span className="inline-flex items-center gap-1 text-xs text-pass">
+    <span className="inline-flex items-center gap-1 text-xs font-medium text-pass">
       <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-      Ketat di kode
+      Berlaku otomatis
     </span>
   );
 }
@@ -51,74 +50,81 @@ export function ComplianceRulesCard({
   const items = rules ? buildComplianceRuleItems(rules) : [];
 
   return (
-    <Card className="bg-surface">
-      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0">
+    <section aria-labelledby="rules-heading" className="space-y-3">
+      <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <CardTitle className="text-base">Matriks Aturan Kepatuhan (R1–R10)</CardTitle>
-          <CardDescription>
+          <h2
+            id="rules-heading"
+            className="text-[15px] font-semibold tracking-[-0.015em] text-foreground"
+          >
+            Daftar Aturan Belanja Aktif
+          </h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
             {rules ? (
               <>
-                Parameter aturan aktif versi{' '}
-                <span className="tabular font-medium">{String(rules.version)}</span>, berlaku sejak{' '}
-                <span className="tabular font-medium">{formatWibDate(rules.effectiveFrom)}</span>
-                .{' '}
+                Berlaku sejak{' '}
+                <span className="tabular font-medium text-foreground">
+                  {formatWibDate(rules.effectiveFrom)}
+                </span>{' '}
+                ·{' '}
               </>
             ) : null}
-            <strong>R4 tidak dapat dikecualikan</strong> di gerbang mana pun.
-          </CardDescription>
+            Larangan barang bersubsidi tidak dapat dikecualikan dalam kondisi apa pun.
+          </p>
         </div>
         {rules ? (
-          <Badge variant="neutral" className="tabular shrink-0">
+          <Badge variant="neutral" className="tabular border-none px-2.5 py-0.5 text-xs">
             Versi {String(rules.version)}
           </Badge>
         ) : null}
-      </CardHeader>
-      <CardContent className="divide-y divide-border">
-        {!isAuthenticated ? (
-          <div className="py-4 text-sm text-muted-foreground">
-            Masuk terlebih dahulu untuk memuat parameter aturan aktif dari database.{' '}
-            <Link href="/login" className="font-semibold text-primary hover:underline">
-              Masuk Demo →
-            </Link>
-          </div>
-        ) : error ? (
-          <div
-            role="alert"
-            className="rounded-xl border border-fail/30 bg-fail-surface px-4 py-3 text-xs text-fail"
-          >
-            {error}
-          </div>
-        ) : loading && !rules ? (
-          <div role="status" aria-label="Memuat parameter aturan aktif" className="space-y-2 py-2">
-            <div className="h-10 animate-pulse rounded-xl bg-muted/60" />
-            <div className="h-10 animate-pulse rounded-xl bg-muted/60" />
-            <div className="h-10 animate-pulse rounded-xl bg-muted/60" />
-          </div>
-        ) : (
-          items.map((rule) => (
+      </div>
+
+      {!isAuthenticated ? (
+        <div className="rounded-2xl border border-dashed border-border px-5 py-6 text-sm text-muted-foreground">
+          Masuk terlebih dahulu untuk melihat parameter aturan belanja aktif.{' '}
+          <Link href="/login" className="font-semibold text-primary hover:underline">
+            Masuk Demo →
+          </Link>
+        </div>
+      ) : error ? (
+        <div
+          role="alert"
+          className="rounded-2xl border border-fail/25 bg-fail-surface px-4 py-3 text-xs text-fail"
+        >
+          {error}
+        </div>
+      ) : loading && !rules ? (
+        <div role="status" aria-label="Memuat parameter aturan aktif" className="space-y-2">
+          <div className="h-14 animate-pulse rounded-2xl bg-grouped" />
+          <div className="h-14 animate-pulse rounded-2xl bg-grouped" />
+          <div className="h-14 animate-pulse rounded-2xl bg-grouped" />
+        </div>
+      ) : (
+        <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+          {items.map((rule) => (
             <div
               key={rule.code}
-              className="flex flex-col justify-between gap-2 py-3 sm:flex-row sm:items-center"
+              className="flex flex-col justify-between gap-2 px-5 py-3.5 sm:flex-row sm:items-center"
             >
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium text-foreground">{rule.title}</span>
                   <Badge
-                    variant={rule.exemptible ? 'neutral' : 'fail'}
-                    className="px-2 py-0.5 text-xs"
+                    variant={rule.code === 'R4' ? 'fail' : 'neutral'}
+                    className="border-none px-2 py-0.5 font-mono text-[11px]"
                   >
                     {rule.code}
                   </Badge>
-                  <span className="text-sm font-medium text-foreground">{rule.title}</span>
                 </div>
-                <p className="text-xs text-muted-foreground">{rule.policy}</p>
+                <p className="text-xs leading-relaxed text-muted-foreground">{rule.policy}</p>
               </div>
               <div className="shrink-0">
                 <RulePolicyBadge rule={rule} />
               </div>
             </div>
-          ))
-        )}
-      </CardContent>
-    </Card>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }

@@ -4,16 +4,16 @@ import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 rounded-full text-sm font-semibold tracking-[-0.01em] transition-all duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-45 cursor-pointer whitespace-nowrap',
+  'inline-flex items-center justify-center gap-2 rounded-full text-sm font-medium tracking-[-0.01em] transition-all duration-150 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-45 cursor-pointer whitespace-nowrap',
   {
     variants: {
       variant: {
         primary: 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs',
         dark: 'bg-foreground text-surface hover:bg-foreground/90 shadow-xs',
-        secondary: 'bg-foreground/[0.06] text-foreground hover:bg-foreground/[0.1]',
-        ghost: 'text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground',
+        secondary: 'border border-border bg-grouped/80 text-foreground hover:bg-foreground/[0.07]',
+        ghost: 'text-muted-foreground hover:bg-foreground/[0.045] hover:text-foreground',
         danger: 'bg-fail text-primary-foreground hover:bg-fail/90 shadow-xs',
-        'danger-outline': 'bg-fail-surface text-fail hover:bg-fail/15',
+        'danger-outline': 'border border-fail/20 bg-fail-surface text-fail hover:bg-fail/15',
       },
       size: {
         sm: 'h-8 px-3.5 text-xs',

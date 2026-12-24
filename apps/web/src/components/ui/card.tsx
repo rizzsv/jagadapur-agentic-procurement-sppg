@@ -3,14 +3,13 @@ import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
 /**
- * Apple-inspired hairline card container.
- * Uses semantic tokens from globals.css (FRONTEND.md §6).
+ * Quiet hairline surface container using semantic tokens from globals.css.
  */
 function Card({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="card"
-      className={cn('rounded-card border border-border bg-surface text-foreground', className)}
+      className={cn('rounded-2xl border border-border bg-surface text-foreground', className)}
       {...props}
     />
   );
@@ -36,7 +35,7 @@ function CardDescription({ className, ...props }: React.ComponentProps<'p'>) {
   return (
     <p
       data-slot="card-description"
-      className={cn('text-[12.5px] leading-relaxed text-muted-foreground', className)}
+      className={cn('text-[13px] leading-relaxed text-muted-foreground', className)}
       {...props}
     />
   );

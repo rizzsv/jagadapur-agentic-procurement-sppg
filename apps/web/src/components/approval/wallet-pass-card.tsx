@@ -10,15 +10,16 @@ import {
 import { AlertTriangle, ChevronDown, Clock, Fingerprint } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
+import { formatGateTitle } from '@/components/agent/tool-labels';
 import { Badge } from '@/components/ui/badge';
 import { formatApprovalStatusLabel, formatVerdictLabel } from '@/lib/labels';
 
 const GATE_CONSEQUENCE: Readonly<Record<ApprovalGate, string>> = {
-  G1: 'Mengirim seluruh rancangan PO ke portal pemasok dan mengikat komitmen pagu periode.',
-  G2: 'Mencatat pengecualian aturan secara tertulis dan memasukkannya otomatis ke laporan periode.',
-  G3: 'Mengirim usulan retur atau pemotongan tagihan ke pemasok terkait.',
-  G4: 'Menjadwalkan pembayaran ke rekening terverifikasi pemasok setelah Kepala SPPG + Mitra setuju.',
-  G5: 'Mengunci laporan periode secara permanen; data tidak bisa diubah lagi sesudah dikunci.',
+  G1: 'Mengirim seluruh draf pesanan ke pemasok dan mengikat anggaran periode berjalan.',
+  G2: 'Mencatat pengecualian aturan secara tertulis dan menampilkannya di laporan periode.',
+  G3: 'Mengirim usulan retur atau penyesuaian tagihan ke pemasok terkait.',
+  G4: 'Menjadwalkan pembayaran ke rekening pemasok setelah Kepala SPPG dan Mitra menyetujui.',
+  G5: 'Mengunci laporan periode secara permanen sehingga data tidak dapat diubah lagi.',
 };
 
 const WALLET_PASS_CLASS: Readonly<Record<ApprovalGate, string>> = {
@@ -53,29 +54,41 @@ export function WalletPassCard({ detail }: { readonly detail: ApprovalDetail }) 
   }, [isPending]);
 
   return (
-    <div className={`rounded-[24px] p-5 text-primary-foreground ${WALLET_PASS_CLASS[detail.gate]}`}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="rounded-full bg-surface/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide uppercase backdrop-blur-md">
-          GERBANG {detail.gate} · {formatApprovalStatusLabel(detail.status)}
-        </span>
+    <div
+      className={`rounded-[22px] p-5 text-primary-foreground ring-1 ring-surface/20 ring-inset ${WALLET_PASS_CLASS[detail.gate]}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs font-semibold tracking-[-0.01em]">
+            {formatGateTitle(detail.gate)}
+          </span>
+          <span className="rounded-full bg-surface/15 px-2 py-0.5 font-mono text-[10.5px] font-semibold">
+            {detail.gate}
+          </span>
+          <span className="rounded-full bg-surface/15 px-2 py-0.5 text-[10.5px] font-medium">
+            {formatApprovalStatusLabel(detail.status)}
+          </span>
+        </div>
         <span
           className="inline-flex items-center gap-1 rounded-full bg-foreground/25 px-2.5 py-0.5 font-mono text-[11px]"
-          title={`SHA-256 penuh: ${detail.payloadHash}`}
+          title={`Kode verifikasi penuh: ${detail.payloadHash}`}
         >
           <Fingerprint className="h-3 w-3" aria-hidden="true" />
           {formatShortHash(detail.payloadHash)}
         </span>
       </div>
-      <p className="mt-4 text-xs text-primary-foreground/75">Total Nilai Pengajuan</p>
-      <p className="tabular mt-0.5 text-3xl font-bold tracking-[-0.03em]">
+
+      <p className="mt-5 text-xs text-primary-foreground/75">Total Nilai Pengajuan</p>
+      <p className="tabular mt-0.5 text-[30px] leading-tight font-bold tracking-[-0.035em] sm:text-[32px]">
         {formatRupiah(detail.payload.grandTotalRupiah)}
       </p>
       <p className="mt-2 text-sm leading-snug font-medium text-primary-foreground/95">
         {detail.summary}
       </p>
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-surface/15 pt-3 text-[11.5px] text-primary-foreground/80">
+
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-surface/15 pt-3 text-[11.5px] text-primary-foreground/80">
         <span>
-          {detail.payload.orderCount} PO · Aturan v{detail.payload.ruleConfigVersion}
+          {detail.payload.orderCount} pesanan · Aturan v{detail.payload.ruleConfigVersion}
         </span>
         <span
           className="tabular inline-flex items-center gap-1"
@@ -90,25 +103,27 @@ export function WalletPassCard({ detail }: { readonly detail: ApprovalDetail }) 
 }
 
 export function ApprovalSummaryPanels({ detail }: { readonly detail: ApprovalDetail }) {
+  const verdict = detail.context.complianceVerdict;
+  const verdictVariant = verdict === 'PASS' ? 'pass' : verdict === 'BLOCKED' ? 'fail' : 'warn';
+
   return (
-    <>
-      <div className="rounded-2xl bg-surface p-4">
+    <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+      <div className="flex items-start gap-2.5 bg-warn-surface/45 px-4 py-3.5 text-xs leading-relaxed text-foreground">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
+        <p>
+          <strong className="font-semibold">Akibat jika disetujui:</strong>{' '}
+          {GATE_CONSEQUENCE[detail.gate]}
+        </p>
+      </div>
+
+      <div className="px-4 py-3.5">
         <div className="flex items-center justify-between gap-2">
-          <p className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-            Alasan Agen
+          <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+            Catatan Asisten
           </p>
-          {detail.context.complianceVerdict ? (
-            <Badge
-              variant={
-                detail.context.complianceVerdict === 'PASS'
-                  ? 'pass'
-                  : detail.context.complianceVerdict === 'BLOCKED'
-                    ? 'fail'
-                    : 'warn'
-              }
-              className="border-none px-2 py-0.5 text-[11px]"
-            >
-              R1–R10: {formatVerdictLabel(detail.context.complianceVerdict)}
+          {verdict ? (
+            <Badge variant={verdictVariant} className="border-none px-2 py-0.5 text-[11px]">
+              {formatVerdictLabel(verdict)}
             </Badge>
           ) : null}
         </div>
@@ -123,34 +138,31 @@ export function ApprovalSummaryPanels({ detail }: { readonly detail: ApprovalDet
           </div>
         ) : null}
       </div>
-
-      <div className="flex items-start gap-2.5 rounded-2xl bg-warn-surface px-4 py-3 text-xs text-foreground">
-        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
-        <p>
-          <strong>Akibat jika disetujui:</strong> {GATE_CONSEQUENCE[detail.gate]}
-        </p>
-      </div>
-    </>
+    </div>
   );
 }
 
 export function PoBreakdownDetails({ detail }: { readonly detail: ApprovalDetail }) {
   return (
-    <details className="overflow-hidden rounded-2xl bg-surface">
-      <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-xs font-semibold text-foreground">
-        <span>Rincian {detail.payload.orders.length} Rancangan PO</span>
-        <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+    <details className="group overflow-hidden rounded-2xl border border-border bg-surface">
+      <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3.5 text-xs font-semibold text-foreground transition-colors hover:bg-grouped/60">
+        <span>Rincian {detail.payload.orders.length} Pesanan</span>
+        <ChevronDown
+          className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180"
+          aria-hidden="true"
+        />
       </summary>
-      <div className="divide-y divide-border border-t border-border px-4 py-2 text-xs">
+      <div className="divide-y divide-border border-t border-border px-4 py-1 text-xs">
         {detail.payload.orders.map((order) => (
-          <div key={order.poDraftId} className="py-2.5">
+          <div key={order.poDraftId} className="py-3">
             <div className="flex items-center justify-between gap-2 font-semibold text-foreground">
-              <span>
-                {order.number} · {order.supplierName}
+              <span className="truncate">
+                {order.supplierName} ·{' '}
+                <span className="font-normal text-subtle">{order.number}</span>
               </span>
-              <span className="tabular">{formatRupiah(order.totalRupiah)}</span>
+              <span className="tabular shrink-0">{formatRupiah(order.totalRupiah)}</span>
             </div>
-            <ul className="mt-1 space-y-0.5 text-muted-foreground">
+            <ul className="mt-1.5 space-y-1 text-muted-foreground">
               {order.lines.map((line) => (
                 <li key={line.lineId} className="flex justify-between gap-2">
                   <span className="truncate">

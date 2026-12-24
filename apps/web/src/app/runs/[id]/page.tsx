@@ -59,7 +59,6 @@ const INITIAL_STATE: RunState = {
   streamStatus: { kind: 'connecting' },
   errorMessage: null,
 };
-
 const getServerSnapshot = (): null => null;
 
 function runReducer(state: RunState, action: RunAction): RunState {
@@ -128,12 +127,13 @@ export default function AgentRunPage() {
     const onFallbackPolling = (): void => {
       if (!isDemo && session) {
         dispatch({ type: 'status', status: { kind: 'polling' } });
-        pollTimer = setInterval(() => {
-          void hydrate(session.accessToken);
-        }, 2000);
+        pollTimer = setInterval(() => void hydrate(session.accessToken), 2000);
         return;
       }
-      dispatch({ type: 'error', message: 'Stream terputus. Aktifkan DEMO_ENDPOINTS=true.' });
+      dispatch({
+        type: 'error',
+        message: 'Koneksi pembaruan terputus. Coba putar ulang simulasi.',
+      });
     };
 
     const connect = async (): Promise<void> => {
@@ -174,9 +174,8 @@ export default function AgentRunPage() {
   }, [isDemo, runId, session, replayNonce]);
 
   if (!isDemo && !session) return <RunLoginPrompt />;
-
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       <RunHeader
         runId={runId}
         isDemo={isDemo}
@@ -190,7 +189,7 @@ export default function AgentRunPage() {
       {state.errorMessage ? <RunErrorAlert message={state.errorMessage} /> : null}
       {state.gateBanner ? <GateBanner gate={state.gateBanner} isDemo={isDemo} /> : null}
       {state.terminalNote ? <TerminalNoteBanner note={state.terminalNote} /> : null}
-      <div className="grid gap-5 lg:grid-cols-12">
+      <div className="grid gap-8 lg:grid-cols-12">
         <PlanList plan={state.plan} stopped={state.terminalNote !== null} />
         <ToolCallList steps={state.steps} />
       </div>

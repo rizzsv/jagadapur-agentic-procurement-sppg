@@ -4,20 +4,18 @@ import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
 /**
- * Status badge. The variants are the status vocabulary of FRONTEND.md §6:
- * green passed or approved, amber waiting or warning, red failed or rejected,
- * grey neutral. Using the same words everywhere keeps the UI legible at a
- * glance across the dashboard, the step panel and the approval cards.
+ * Calm status pill aligned with FRONTEND.md §6 vocabulary:
+ * pass (green), warn (amber), fail (red), neutral (warm grey).
  */
 const badgeVariants = cva(
-  'inline-flex items-center rounded-full border px-3 py-1 text-sm font-medium whitespace-nowrap',
+  'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11.5px] leading-5 font-medium tracking-[-0.01em] whitespace-nowrap',
   {
     variants: {
       variant: {
-        neutral: 'border-border bg-muted text-muted-foreground',
-        pass: 'border-pass/30 bg-pass-surface text-pass',
-        warn: 'border-warn/30 bg-warn-surface text-warn',
-        fail: 'border-fail/30 bg-fail-surface text-fail',
+        neutral: 'border-border bg-grouped text-muted-foreground',
+        pass: 'border-pass/20 bg-pass-surface text-pass',
+        warn: 'border-warn/20 bg-warn-surface text-warn',
+        fail: 'border-fail/20 bg-fail-surface text-fail',
       },
     },
     defaultVariants: {

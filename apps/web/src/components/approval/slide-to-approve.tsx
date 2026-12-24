@@ -20,8 +20,8 @@ const CONFIRM_THRESHOLD = 0.82;
  * while keyboard users press Enter or Space while focused.
  */
 export function SlideToApprove({
-  label = 'Geser untuk Setujui',
-  busyLabel = 'Menyimpan...',
+  label = 'Geser untuk setujui',
+  busyLabel = 'Menyimpan…',
   disabled = false,
   busy = false,
   onConfirm,
@@ -96,26 +96,23 @@ export function SlideToApprove({
         setProgress(0);
       }}
       onKeyDown={handleKeyDown}
-      className={`relative flex h-13 w-full touch-none items-center overflow-hidden rounded-full border border-primary/25 bg-primary-surface p-1 select-none ${
+      className={`relative flex h-[52px] w-full touch-none items-center overflow-hidden rounded-full border border-primary/20 bg-primary-surface p-1 select-none ${
         isDisabled ? 'cursor-not-allowed opacity-55' : 'cursor-grab active:cursor-grabbing'
       }`}
     >
-      {/* Dynamic emerald fill behind thumb */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-primary/20 transition-[width] duration-75"
+        className="pointer-events-none absolute inset-y-0 left-0 rounded-full bg-primary/18 transition-[width] duration-75"
         style={{ width: `calc(${String(pct)}% + 44px)` }}
       />
 
-      {/* Center prompt label */}
       <span
-        className="pointer-events-none relative z-10 w-full pl-8 text-center text-xs font-semibold tracking-[-0.01em] text-primary transition-opacity"
+        className="pointer-events-none relative z-10 w-full pr-4 pl-12 text-center text-[13px] font-semibold tracking-[-0.01em] text-primary transition-opacity"
         style={{ opacity: Math.max(0.25, 1 - progress * 0.9) }}
       >
         {busy ? busyLabel : label}
       </span>
 
-      {/* Draggable thumb */}
       <div
         aria-hidden="true"
         className={`absolute top-1 left-1 z-20 flex h-11 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm ${
