@@ -1,8 +1,13 @@
 'use client';
 
 import type { AgentEvent, AgentRunDetail } from '@dapurjaga/shared';
-import { Bot, CheckCircle2, Loader2, Lock, Wrench, XCircle } from 'lucide-react';
+import { AlertTriangle, Bot, CheckCircle2, Loader2, Lock, Wrench, XCircle } from 'lucide-react';
 
+import {
+  classifyComplianceSummary,
+  COMPLIANCE_META,
+  type ComplianceLevel,
+} from '@/components/agent/compliance-status';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
@@ -73,31 +78,39 @@ export function stepsFromRunDetail(detail: AgentRunDetail): readonly TimelineSte
     }));
 }
 
-function isComplianceFailure(step: TimelineStep): boolean {
-  return step.status === 'error' || /gagal|melanggar|ditolak|fail/i.test(step.summary);
+function StepIcon({
+  status,
+  complianceLevel,
+}: {
+  readonly status: TimelineStep['status'];
+  readonly complianceLevel: ComplianceLevel | null;
+}) {
+  if (status === 'running') {
+    return <Loader2 className="h-4 w-4 animate-spin text-warn" aria-hidden="true" />;
+  }
+  if (complianceLevel === 'fail' || status === 'error') {
+    return <XCircle className="h-4 w-4 text-fail" aria-hidden="true" />;
+  }
+  if (complianceLevel === 'warn') {
+    return <AlertTriangle className="h-4 w-4 text-warn" aria-hidden="true" />;
+  }
+  return <CheckCircle2 className="h-4 w-4 text-pass" aria-hidden="true" />;
 }
 
 function ToolCallRow({ step }: { readonly step: TimelineStep }) {
-  const isCompliance = step.toolName === 'check_compliance';
-  const complianceRed = isCompliance && isComplianceFailure(step);
-  const complianceGreen = isCompliance && step.status === 'ok' && !complianceRed;
-  const tone = complianceRed
-    ? 'border-fail/35 bg-fail-surface/70'
-    : complianceGreen
-      ? 'border-pass/35 bg-pass-surface/70'
-      : 'border-border bg-surface hover:bg-muted/30';
+  const complianceLevel =
+    step.toolName === 'check_compliance' && step.status !== 'running'
+      ? classifyComplianceSummary(step.status === 'ok', step.summary)
+      : null;
+  const tone = complianceLevel
+    ? COMPLIANCE_META[complianceLevel].tone
+    : 'border-border bg-surface hover:bg-muted/30';
 
   return (
     <li className={`rounded-xl border p-3.5 transition-colors ${tone}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          {step.status === 'running' ? (
-            <Loader2 className="h-4 w-4 animate-spin text-warn" aria-hidden="true" />
-          ) : complianceRed || step.status === 'error' ? (
-            <XCircle className="h-4 w-4 text-fail" aria-hidden="true" />
-          ) : (
-            <CheckCircle2 className="h-4 w-4 text-pass" aria-hidden="true" />
-          )}
+          <StepIcon status={step.status} complianceLevel={complianceLevel} />
           <span className="font-mono text-xs font-semibold text-foreground">
             #{step.sequence} · {step.toolName}
           </span>
@@ -107,17 +120,16 @@ function ToolCallRow({ step }: { readonly step: TimelineStep }) {
               Butuh persetujuan
             </Badge>
           ) : null}
-          {isCompliance ? (
-            <Badge
-              variant={complianceRed ? 'fail' : 'pass'}
-              className="border-none px-2 py-0.5 text-[11px]"
-            >
-              {complianceRed ? 'Aturan R1–R10: Perlu Perbaikan' : 'Aturan R1–R10: Lolos'}
+          {complianceLevel ? (
+            <Badge variant={complianceLevel} className="border-none px-2 py-0.5 text-[11px]">
+              {COMPLIANCE_META[complianceLevel].label}
             </Badge>
           ) : null}
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          {step.durationMs !== null ? <span className="tabular">{step.durationMs} ms</span> : null}
+          {step.durationMs !== null && step.durationMs > 0 ? (
+            <span className="tabular">{step.durationMs} ms</span>
+          ) : null}
           {step.errorCode ? (
             <Badge variant="fail" className="px-2 py-0.5 text-[11px]">
               {step.errorCode}
@@ -131,12 +143,13 @@ function ToolCallRow({ step }: { readonly step: TimelineStep }) {
 }
 
 export function ToolCallList({ steps }: { readonly steps: readonly TimelineStep[] }) {
-  const complianceSteps = steps.filter((s) => s.toolName === 'check_compliance');
-  const lastCompliance = complianceSteps.at(-1);
-  const selfRecovered =
-    complianceSteps.some(isComplianceFailure) &&
-    lastCompliance?.status === 'ok' &&
-    !isComplianceFailure(lastCompliance);
+  const complianceLevels = steps
+    .filter((s) => s.toolName === 'check_compliance' && s.status !== 'running')
+    .map((s) => classifyComplianceSummary(s.status === 'ok', s.summary));
+  const latestCompliance = complianceLevels.at(-1);
+  const selfRecoveredCompliance =
+    latestCompliance === 'pass' &&
+    complianceLevels.slice(0, -1).some((level) => level === 'fail' || level === 'warn');
 
   return (
     <Card className="bg-surface lg:col-span-7">
@@ -147,7 +160,7 @@ export function ToolCallList({ steps }: { readonly steps: readonly TimelineStep[
             <CardTitle className="text-base">Timeline Pemanggilan Tool</CardTitle>
           </div>
           <div className="flex items-center gap-1.5">
-            {selfRecovered ? (
+            {selfRecoveredCompliance ? (
               <Badge variant="pass" className="border-none px-2.5 py-0.5 text-[11px]">
                 Pemulihan Aturan: Merah → Hijau
               </Badge>

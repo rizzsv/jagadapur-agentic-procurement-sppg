@@ -3,18 +3,42 @@ import { ArrowRight, Bot, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 
 import { Badge } from '@/components/ui/badge';
+import { formatRunStatusLabel, formatVerdictLabel } from '@/lib/labels';
 
 const STATE_STRIP = ['Rencana', 'Panggil Tool', 'Cek R1–R10', 'Gerbang G1', 'Selesai'] as const;
 
 const PASS_STATUSES = new Set(['COMPLETED', 'PASS', 'APPROVED', 'ACTIVE']);
-const WARN_STATUSES = new Set(['WAITING_APPROVAL', 'RUNNING', 'PENDING', 'WARN']);
-const FAIL_STATUSES = new Set(['FAILED', 'FAIL', 'REJECTED']);
+const WARN_STATUSES = new Set([
+  'WAITING_APPROVAL',
+  'RUNNING',
+  'PENDING',
+  'WARN',
+  'PASS_WITH_WARNINGS',
+  'NEEDS_EXCEPTION',
+  'STOPPED',
+  'RESUMABLE',
+]);
+const FAIL_STATUSES = new Set(['FAILED', 'FAIL', 'REJECTED', 'BLOCKED']);
 
 function statusVariant(status: string): 'pass' | 'warn' | 'fail' | 'neutral' {
   if (PASS_STATUSES.has(status)) return 'pass';
   if (WARN_STATUSES.has(status)) return 'warn';
   if (FAIL_STATUSES.has(status)) return 'fail';
   return 'neutral';
+}
+
+function progressPillClass(status: string | undefined, idx: number): string {
+  if (status === 'COMPLETED') return 'bg-pass-surface text-pass';
+  if (status === 'WAITING_APPROVAL') {
+    if (idx < 3) return 'bg-pass-surface text-pass';
+    return idx === 3 ? 'bg-warn-surface text-warn' : 'bg-surface text-muted-foreground';
+  }
+  if (status === 'RUNNING') {
+    if (idx < 2) return 'bg-pass-surface text-pass';
+    return idx === 2 ? 'bg-warn-surface text-warn' : 'bg-surface text-muted-foreground';
+  }
+  if (status === 'FAILED' && idx === 0) return 'bg-fail-surface text-fail';
+  return 'bg-surface text-muted-foreground';
 }
 
 export function DashboardUnauthenticatedState() {
@@ -116,11 +140,7 @@ export function LastRunSection({ lastRun }: { readonly lastRun: DashboardLastRun
           {STATE_STRIP.map((step, idx) => (
             <span
               key={step}
-              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                lastRun && idx < 4
-                  ? 'bg-pass-surface text-pass'
-                  : 'bg-surface text-muted-foreground'
-              }`}
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${progressPillClass(lastRun?.status, idx)}`}
             >
               {step}
             </span>
@@ -130,11 +150,11 @@ export function LastRunSection({ lastRun }: { readonly lastRun: DashboardLastRun
           <div className="mt-4 space-y-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant={statusVariant(lastRun.status)} className="border-none">
-                {lastRun.status}
+                {formatRunStatusLabel(lastRun.status)}
               </Badge>
               {lastRun.complianceVerdict ? (
                 <Badge variant={statusVariant(lastRun.complianceVerdict)} className="border-none">
-                  Aturan: {lastRun.complianceVerdict}
+                  Aturan: {formatVerdictLabel(lastRun.complianceVerdict)}
                 </Badge>
               ) : null}
             </div>

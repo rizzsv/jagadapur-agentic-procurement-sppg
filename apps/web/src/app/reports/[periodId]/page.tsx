@@ -22,6 +22,7 @@ import {
   fetchPeriodDashboard,
 } from '@/lib/api';
 import { getSession, subscribeSession } from '@/lib/auth';
+import { formatPeriodStatusLabel } from '@/lib/labels';
 
 function getServerSnapshot(): null {
   return null;
@@ -105,7 +106,7 @@ export default function PeriodReportPage() {
           {dashboard ? (
             <p className="mt-1 text-sm text-muted-foreground">
               {formatWibDate(dashboard.startDate)} – {formatWibDate(dashboard.endDate)} · Status:{' '}
-              <strong>{dashboard.status}</strong>
+              <strong>{formatPeriodStatusLabel(dashboard.status)}</strong>
             </p>
           ) : null}
         </div>

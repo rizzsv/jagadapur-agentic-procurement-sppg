@@ -10,6 +10,7 @@ import Link from 'next/link';
 
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { formatApprovalStatusLabel } from '@/lib/labels';
 
 interface PeriodReportViewProps {
   readonly dashboard: PeriodDashboard;
@@ -89,7 +90,8 @@ export function PeriodReportView({
 
           {approvedGates.length === 0 ? (
             <p className="rounded-xl border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
-              Belum ada gerbang berstatus APPROVED pada periode ini.
+              Belum ada gerbang berstatus {formatApprovalStatusLabel('APPROVED').toLowerCase()} pada
+              periode ini.
             </p>
           ) : (
             <ul className="divide-y divide-border rounded-xl border border-border">

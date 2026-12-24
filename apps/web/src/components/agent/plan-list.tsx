@@ -123,21 +123,25 @@ export function RunHeader({
           <Play className="h-4 w-4" aria-hidden="true" />
           Putar Ulang Stream
         </Button>
-        {!isDemo ? (
-          <Link
-            href={`/audit/${runId}`}
-            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground hover:bg-muted"
-          >
-            Lihat Jejak Audit
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
-          </Link>
-        ) : null}
+        <Link
+          href={isDemo ? '/audit/latest' : `/audit/${runId}`}
+          className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-border bg-surface px-4 text-sm font-medium text-foreground hover:bg-muted"
+        >
+          Lihat Jejak Audit
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </Link>
       </div>
     </div>
   );
 }
 
-export function PlanList({ plan }: { readonly plan: AgentPlan | null }) {
+export function PlanList({
+  plan,
+  stopped = false,
+}: {
+  readonly plan: AgentPlan | null;
+  readonly stopped?: boolean;
+}) {
   return (
     <Card className="bg-surface lg:col-span-5">
       <CardHeader>
@@ -169,6 +173,10 @@ export function PlanList({ plan }: { readonly plan: AgentPlan | null }) {
               </li>
             ))}
           </ol>
+        ) : stopped ? (
+          <div className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
+            Rencana langkah belum sempat diterbitkan sebelum eksekusi berhenti.
+          </div>
         ) : (
           <div className="flex items-center gap-2 rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />

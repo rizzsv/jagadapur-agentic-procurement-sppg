@@ -191,7 +191,7 @@ export default function AgentRunPage() {
       {state.gateBanner ? <GateBanner gate={state.gateBanner} isDemo={isDemo} /> : null}
       {state.terminalNote ? <TerminalNoteBanner note={state.terminalNote} /> : null}
       <div className="grid gap-5 lg:grid-cols-12">
-        <PlanList plan={state.plan} />
+        <PlanList plan={state.plan} stopped={state.terminalNote !== null} />
         <ToolCallList steps={state.steps} />
       </div>
     </div>

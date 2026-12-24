@@ -11,6 +11,7 @@ import { AlertTriangle, ChevronDown, Clock, Fingerprint } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
+import { formatApprovalStatusLabel, formatVerdictLabel } from '@/lib/labels';
 
 const GATE_CONSEQUENCE: Readonly<Record<ApprovalGate, string>> = {
   G1: 'Mengirim seluruh rancangan PO ke portal pemasok dan mengikat komitmen pagu periode.',
@@ -54,8 +55,8 @@ export function WalletPassCard({ detail }: { readonly detail: ApprovalDetail }) 
   return (
     <div className={`rounded-[24px] p-5 text-primary-foreground ${WALLET_PASS_CLASS[detail.gate]}`}>
       <div className="flex items-center justify-between gap-2">
-        <span className="rounded-full bg-surface/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide backdrop-blur-md">
-          GERBANG {detail.gate} · {detail.status}
+        <span className="rounded-full bg-surface/15 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide uppercase backdrop-blur-md">
+          GERBANG {detail.gate} · {formatApprovalStatusLabel(detail.status)}
         </span>
         <span
           className="inline-flex items-center gap-1 rounded-full bg-foreground/25 px-2.5 py-0.5 font-mono text-[11px]"
@@ -98,10 +99,16 @@ export function ApprovalSummaryPanels({ detail }: { readonly detail: ApprovalDet
           </p>
           {detail.context.complianceVerdict ? (
             <Badge
-              variant={detail.context.complianceVerdict === 'PASS' ? 'pass' : 'fail'}
+              variant={
+                detail.context.complianceVerdict === 'PASS'
+                  ? 'pass'
+                  : detail.context.complianceVerdict === 'BLOCKED'
+                    ? 'fail'
+                    : 'warn'
+              }
               className="border-none px-2 py-0.5 text-[11px]"
             >
-              R1–R10: {detail.context.complianceVerdict}
+              R1–R10: {formatVerdictLabel(detail.context.complianceVerdict)}
             </Badge>
           ) : null}
         </div>

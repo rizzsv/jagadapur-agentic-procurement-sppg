@@ -58,9 +58,10 @@ export function ComplianceRulesCard({
           <CardDescription>
             {rules ? (
               <>
-                Parameter aktif dari database · berlaku sejak{' '}
+                Parameter aturan aktif versi{' '}
+                <span className="tabular font-medium">{String(rules.version)}</span>, berlaku sejak{' '}
                 <span className="tabular font-medium">{formatWibDate(rules.effectiveFrom)}</span>
-                {rules.note ? ` · ${rules.note}` : ''}.{' '}
+                .{' '}
               </>
             ) : null}
             <strong>R4 tidak dapat dikecualikan</strong> di gerbang mana pun.

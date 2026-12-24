@@ -63,6 +63,13 @@ export function buildComplianceRuleItems({
       exemptible: false,
     },
     {
+      code: 'R8',
+      title: 'Sisa Dana Bahan Dibawa ke Periode Berikut',
+      policy:
+        'Sisa dana bahan akhir periode dicatat otomatis sebagai saldo bawaan ke periode berikutnya saat penutupan G5.',
+      exemptible: false,
+    },
+    {
       code: 'R9',
       title: `${NUM.format(params.mandatoryPortalItems.length)} Komoditas Wajib Kanal Pengadaan`,
       policy: `${params.mandatoryPortalItems.join(', ')} ditandai wajib melalui kanal pengadaan.`,

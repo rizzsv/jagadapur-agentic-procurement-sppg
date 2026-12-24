@@ -10,12 +10,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ApiError, fetchApprovals } from '@/lib/api';
 import { getSession, subscribeSession } from '@/lib/auth';
+import { formatApprovalStatusLabel } from '@/lib/labels';
 
 type GateFilter = 'ALL' | 'G1' | 'G3';
 
-function getServerSnapshot(): null {
-  return null;
-}
+const getServerSnapshot = (): null => null;
 
 export default function ReceiptsPage() {
   const session = useSyncExternalStore(subscribeSession, getSession, getServerSnapshot);
@@ -118,8 +117,8 @@ export default function ReceiptsPage() {
       >
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
         <p>
-          Pencatatan bukti terima dapur dan pencocokan 3 arah PO–Terima–Tagihan (T-49/T-50) menunggu
-          endpoint backend. Daftar di bawah ditarik langsung dari persetujuan G1/G3 di database.
+          Pencatatan bukti terima dapur dan pencocokan 3 dokumen (PO–Terima–Tagihan) sedang
+          disiapkan. Daftar di bawah menampilkan persetujuan PO (G1/G3) aktif di sistem.
         </p>
       </div>
 
@@ -128,8 +127,7 @@ export default function ReceiptsPage() {
           <div>
             <CardTitle className="text-base">Gerbang PO Disetujui (Menunggu Penerimaan)</CardTitle>
             <CardDescription>
-              Data langsung dari <code className="font-mono text-xs">/api/v1/approvals</code>{' '}
-              (status APPROVED &amp; CONSUMED).
+              Persetujuan PO berstatus Disetujui &amp; Terpakai yang menunggu verifikasi barang.
             </CardDescription>
           </div>
           <PackageCheck className="h-5 w-5 text-primary" aria-hidden="true" />
@@ -174,7 +172,7 @@ export default function ReceiptsPage() {
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant={item.gate === 'G3' ? 'warn' : 'pass'} className="text-xs">
-                      {item.gate} · {item.status}
+                      {item.gate} · {formatApprovalStatusLabel(item.status)}
                     </Badge>
                     <span className="font-mono text-xs text-muted-foreground">
                       {formatShortHash(item.payloadHash)}

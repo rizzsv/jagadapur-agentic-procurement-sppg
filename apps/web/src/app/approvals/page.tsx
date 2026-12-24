@@ -15,14 +15,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ApiError, fetchApprovals } from '@/lib/api';
 import { getSession, ROLE_LABELS, subscribeSession } from '@/lib/auth';
+import { formatApprovalStatusLabel } from '@/lib/labels';
 
-const STATUS_TABS: readonly (readonly [ApprovalStatus, string])[] = [
-  ['PENDING', 'Menunggu'],
-  ['APPROVED', 'Disetujui'],
-  ['CONSUMED', 'Terpakai'],
-  ['REJECTED', 'Ditolak'],
-  ['EXPIRED', 'Kedaluwarsa'],
-];
+const STATUS_TABS = ['PENDING', 'APPROVED', 'CONSUMED', 'REJECTED', 'EXPIRED'] as const;
 
 const BADGE_VARIANT: Readonly<Record<ApprovalStatus, 'pass' | 'warn' | 'fail'>> = {
   PENDING: 'warn',
@@ -114,7 +109,7 @@ export default function ApprovalsQueuePage() {
       </div>
 
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter status persetujuan">
-        {STATUS_TABS.map(([value, label]) => (
+        {STATUS_TABS.map((value) => (
           <button
             key={value}
             type="button"
@@ -129,7 +124,7 @@ export default function ApprovalsQueuePage() {
                 : 'border-border bg-surface text-muted-foreground hover:bg-muted hover:text-foreground'
             }`}
           >
-            {label}
+            {formatApprovalStatusLabel(value)}
           </button>
         ))}
       </div>
@@ -152,7 +147,7 @@ export default function ApprovalsQueuePage() {
           <CardContent className="flex flex-col items-center gap-2 py-10 text-center">
             <CheckSquare className="h-8 w-8 text-muted-foreground/60" aria-hidden="true" />
             <p className="text-sm font-medium text-foreground">
-              Tidak ada persetujuan dengan status {status.toLowerCase()}.
+              Tidak ada persetujuan dengan status {formatApprovalStatusLabel(status).toLowerCase()}.
             </p>
             <p className="max-w-sm text-xs text-muted-foreground">
               Jalankan agen dari Dashboard sebagai Pengawas Keuangan untuk memunculkan gerbang G1.
@@ -170,7 +165,7 @@ export default function ApprovalsQueuePage() {
               <div className="min-w-0 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant={BADGE_VARIANT[item.status]} className="px-2.5 py-0.5 text-xs">
-                    {item.gate} · {item.status}
+                    {item.gate} · {formatApprovalStatusLabel(item.status)}
                   </Badge>
                   <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
                     <Fingerprint className="h-3.5 w-3.5 text-primary" aria-hidden="true" />

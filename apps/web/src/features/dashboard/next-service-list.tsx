@@ -1,6 +1,8 @@
 import { formatRupiah, formatWibDate, type NextServiceDate } from '@dapurjaga/shared';
 import { CalendarDays } from 'lucide-react';
 
+import { formatPortionGroupLabel } from '@/lib/labels';
+
 interface NextServiceListProps {
   readonly nextServiceDate: NextServiceDate | null;
 }
@@ -31,7 +33,9 @@ export function NextServiceList({ nextServiceDate }: NextServiceListProps) {
               className="flex items-center justify-between gap-4 border-b border-border/60 py-3 text-sm"
             >
               <div>
-                <p className="font-medium text-foreground">{group.groupCode}</p>
+                <p className="font-medium text-foreground">
+                  {formatPortionGroupLabel(group.groupCode)}
+                </p>
                 <p className="tabular text-xs text-muted-foreground">
                   {group.portions.toLocaleString('id-ID')} porsi
                 </p>

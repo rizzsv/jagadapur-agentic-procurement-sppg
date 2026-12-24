@@ -13,6 +13,7 @@ import { SlideToApprove } from '@/components/approval/slide-to-approve';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ROLE_LABELS } from '@/lib/auth';
+import { formatApprovalStatusLabel } from '@/lib/labels';
 
 export interface DecisionFeedback {
   readonly kind: 'pass' | 'fail';
@@ -74,7 +75,8 @@ export function DecisionPanel(props: DecisionPanelProps) {
                   variant={match.decision === 'APPROVE' ? 'pass' : 'fail'}
                   className="border-none px-2 py-0.5 text-[11px]"
                 >
-                  {match.decision} · {formatWib(match.createdAt)}
+                  {match.decision === 'APPROVE' ? 'Disetujui' : 'Ditolak'} ·{' '}
+                  {formatWib(match.createdAt)}
                 </Badge>
               ) : (
                 <span className="text-muted-foreground">Menunggu</span>
@@ -180,7 +182,8 @@ export function DecisionPanel(props: DecisionPanelProps) {
         <div className="flex items-center gap-2 rounded-2xl bg-surface px-4 py-3 text-xs text-muted-foreground">
           <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
           <span>
-            Gerbang selesai dengan status <strong>{detail.status}</strong>.
+            Gerbang selesai dengan status{' '}
+            <strong>{formatApprovalStatusLabel(detail.status)}</strong>.
           </span>
         </div>
       )}
