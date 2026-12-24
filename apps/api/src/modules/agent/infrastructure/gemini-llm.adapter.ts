@@ -45,11 +45,11 @@ import {
  *  - **The response content is passed up verbatim.** It carries a thought
  *    signature inside its parts, and a conversation resumed with a signature
  *    rebuilt from text is rejected with a 400 (AI_AGENT.md §6).
- *  - **Retries, then the fallback model, then an error.** 429 and 5xx get two
- *    attempts each with exponential backoff; if the primary model is still
- *    refusing, the whole sequence runs once more against
- *    `GEMINI_FALLBACK_MODEL`. Only then does the run fail, and it fails with a
- *    reason that names which model gave up.
+ *  - **One failure, then the fallback for the rest of the run.** A 429 or 5xx
+ *    from the primary is not retried there: `GEMINI_FALLBACK_MODEL` is asked at
+ *    once, with two retries and exponential backoff of its own, and the result
+ *    says so. The run then asks for the fallback itself (`useFallback`), because
+ *    this adapter is shared by every run and must remember nothing (KAN-28).
  *  - **Every call has a deadline, and the run's clock outranks it.** A turn
  *    that never came back could not be stopped: the run's five-minute limit is
  *    checked between turns, so one slow call overran it with nobody able to
@@ -109,20 +109,39 @@ export class GeminiLlmAdapter implements LlmPort {
     // getting a fresh allowance of it.
     const deadline = this.deadlineFor(request);
 
+    if (request.useFallback === true) {
+      return this.generateWithFallback(request, deadline);
+    }
     try {
-      return await this.generateWithModel(GEMINI_MODEL, request, deadline);
+      const result = await this.generateWithModel(GEMINI_MODEL, request, {
+        deadline,
+        maxRetries: 0,
+      });
+      return { ...result, usedFallback: false };
     } catch (error) {
       if (!(error instanceof LlmError) || !error.retryable) {
         throw error;
       }
       // The primary model is rate limited or down. The fallback is a smaller
       // model on a different quota, so it is worth one full sequence of its
-      // own before the run is declared failed (AI_AGENT.md §6).
+      // own before the run is declared failed (AI_AGENT.md §6). Logged here and
+      // only here, so once per run: the later turns no longer come this way.
       this.logger.warn(
-        `Model ${GEMINI_MODEL} menyerah (${error.code}); mencoba model cadangan ${GEMINI_FALLBACK_MODEL}.`,
+        `Model ${GEMINI_MODEL} gagal (${error.code}); sisa run memakai model cadangan ${GEMINI_FALLBACK_MODEL}.`,
       );
-      return this.generateWithModel(GEMINI_FALLBACK_MODEL, request, deadline);
+      return this.generateWithFallback(request, deadline);
     }
+  }
+
+  private async generateWithFallback(
+    request: LlmTurnRequest,
+    deadline: number,
+  ): Promise<LlmTurnResult> {
+    const result = await this.generateWithModel(this.config.env.GEMINI_FALLBACK_MODEL, request, {
+      deadline,
+      maxRetries: MAX_TRANSPORT_RETRIES,
+    });
+    return { ...result, usedFallback: true };
   }
 
   /**
@@ -146,11 +165,11 @@ export class GeminiLlmAdapter implements LlmPort {
   private async generateWithModel(
     model: string,
     request: LlmTurnRequest,
-    deadline: number,
+    { deadline, maxRetries }: { deadline: number; maxRetries: number },
   ): Promise<LlmTurnResult> {
     let lastError: LlmError | null = null;
 
-    for (let attempt = 0; attempt <= MAX_TRANSPORT_RETRIES; attempt += 1) {
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       if (attempt > 0) {
         await this.sleep(BACKOFF_BASE_MS * 2 ** (attempt - 1));
       }

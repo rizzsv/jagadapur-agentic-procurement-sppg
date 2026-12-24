@@ -107,10 +107,19 @@ export class ToolsRepository {
     });
   }
 
-  public async findIngredientsByIds(ids: readonly string[]): Promise<RequirementIngredient[]> {
+  public async findIngredientsByIds(
+    ids: readonly string[],
+  ): Promise<(RequirementIngredient & { isProhibited: boolean })[]> {
     return this.prisma.ingredient.findMany({
       where: { id: { in: [...ids] } },
-      select: { id: true, code: true, name: true, unit: true, shrinkageBasisPoints: true },
+      select: {
+        id: true,
+        code: true,
+        name: true,
+        unit: true,
+        shrinkageBasisPoints: true,
+        isProhibited: true,
+      },
     });
   }
 

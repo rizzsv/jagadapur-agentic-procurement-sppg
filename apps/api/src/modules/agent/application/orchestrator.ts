@@ -6,16 +6,19 @@ import {
   type AgentEvent,
   type AgentPhase,
   type AgentPlan,
+  type RunStopCode,
   type ToolName,
 } from '@dapurjaga/shared';
 
 import type { AuditRecordInput } from '../../audit/domain/event.js';
-import type { ToolContext } from '../../tools/domain/context.js';
 import { ToolRegistryService } from '../../tools/tool-registry.service.js';
 import {
   findLimitBreach,
   MAX_ARGUMENT_RETRIES_PER_STEP,
+  MAX_CLOSING_REMINDERS,
   MAX_PLAN_RETRIES,
+  MAX_REPAIR_ROUNDS,
+  MAX_REPLANS_AFTER_REJECTION,
 } from '../domain/limits.js';
 import {
   LlmError,
@@ -26,6 +29,8 @@ import {
 } from '../domain/llm-port.js';
 import {
   approvalDecisionObservation,
+  closingReminder,
+  complianceRequiredObservation,
   declinedObservation,
   errorObservation,
   notAllowedObservation,
@@ -38,21 +43,22 @@ import {
   type ToolObservation,
 } from '../domain/observation.js';
 import { rebuildConversation } from '../domain/resume.js';
-import {
-  composeRunSummary,
-  readAllocationFacts,
-  readVerdict,
-  type RunFacts,
-} from '../domain/run-summary.js';
+import { composeRunSummary } from '../domain/run-summary.js';
 import { transition } from '../domain/run-state.js';
+import {
+  describeCompliance,
+  nextStep,
+  repairGuidance,
+  repairsExhausted,
+  rulesFailed,
+  rulesPassed,
+} from '../domain/sourcing-progress.js';
+import { functionCallNames, isEmptyTurn, unrunCallNames } from '../domain/turn-sequence.js';
 import { AgentRunRepository } from '../infrastructure/agent-run.repository.js';
 import { AgentRuntime } from '../infrastructure/agent-runtime.js';
-import {
-  buildPlanRetryPrompt,
-  buildSystemPrompt,
-  FINAL_SUMMARY_PROMPT,
-  PROMPT_VERSION,
-} from '../prompts/system.js';
+import { buildPlanRetryPrompt, FINAL_SUMMARY_PROMPT, PROMPT_VERSION } from '../prompts/system.js';
+
+import { REMINDER_KIND, RunSession, type RunInput } from './run-session.js';
 
 /**
  * The agent loop (T-32, AI_AGENT.md §2).
@@ -72,20 +78,16 @@ import {
  *    the history exactly as it arrived, because its thought signature lives
  *    inside those parts and a rebuilt one is rejected (§6).
  *
- * The loop ends `COMPLETED` once the model stops calling tools and writes its
- * summary — or `WAITING_APPROVAL` when it calls `request_approval`, which is
- * the other way out and the one the golden run now takes (T-38). A paused run
+ * Sourcing ends `WAITING_APPROVAL`, when `request_approval` opens G1, or
+ * `STOPPED`, when the loop has a reason to give up: the rules still fail after
+ * two repairs, the gate was refused three times, or the model keeps closing the
+ * run with a text instead of asking (KAN-28). A text ends the run `COMPLETED`
+ * only once G1 has been approved. A paused run
  * is not finished: no closing event is written, the stream stays open, and
  * `resume()` picks the same conversation up once a human has decided.
  */
 
-export interface RunInput {
-  runId: string;
-  goal: string;
-  serviceDates: readonly string[];
-  sppgName: string;
-  ctx: ToolContext;
-}
+export type { RunInput } from './run-session.js';
 
 /** What `resume` needs: the paused run, and the decision it was waiting on. */
 export interface ResumeInput extends RunInput {
@@ -94,6 +96,8 @@ export interface ResumeInput extends RunInput {
     approvalId: string;
     approved: boolean;
     reason: string | null;
+    /** Times this gate has been refused in this run, this one included. */
+    rejectionCount: number;
   };
 }
 
@@ -105,6 +109,12 @@ export interface RunOutcome {
 }
 
 type Emit = (event: AgentEvent) => void;
+
+/** Why a run stops, and the code for it when the work itself is the reason. */
+interface StopCause {
+  reason: string;
+  code: RunStopCode | null;
+}
 
 /** The phase a run works in for this checkpoint. EXECUTE arrives with T-39. */
 const WORKING_PHASE: AgentPhase = 'SOURCE';
@@ -225,27 +235,30 @@ export class Orchestrator {
     for (;;) {
       const breach = findLimitBreach(session.progress(this.runtime.clock()), this.runtime.limits);
       if (breach !== null) {
-        return this.stop(session, breach.reason, emit);
+        return this.stop(session, { reason: breach.reason, code: null }, emit);
       }
 
       const turn = await this.turn(session, tools);
       const call = turn.functionCalls[0] ?? null;
 
       if (call === null) {
-        return this.complete(session, turn, emit);
+        const ended = await this.closeOrRemind(session, turn, emit);
+        if (ended !== null) {
+          return ended;
+        }
+        continue;
       }
 
-      const paused = await this.handleCall({
+      const ended = await this.handleCall({
         session,
         call,
         allowed,
         emit,
         turnContent: turn.content,
-        deferred: turn.functionCalls.slice(1),
         usage: turn.usage,
       });
-      if (paused !== null) {
-        return paused;
+      if (ended !== null) {
+        return ended;
       }
     }
   }
@@ -258,8 +271,11 @@ export class Orchestrator {
    * The conversation is replayed from `AgentStep` rather than kept in memory,
    * because that is the point of putting run state in Postgres: an approval can
    * take hours and the process will not be the same one (ARCHITECTURE.md §1.4).
-   * The decision arrives as one plain observation and nothing more — what the
-   * agent does about a rejection is T-40's.
+   * The decision is stored as a step like every other turn, so that the replay
+   * after a second rejection still contains the first.
+   *
+   * After a rejection the model may re-plan and ask again, twice in a run. The
+   * third refusal ends the run without another model turn (KAN-28 decision 5).
    */
   public async resume(input: ResumeInput, emit: Emit): Promise<RunOutcome> {
     const session = new RunSession(input, this.runtime.clock());
@@ -267,10 +283,23 @@ export class Orchestrator {
       this.runtime.assertModeSupported();
       const stored = await this.runs.findStepsForResume(input.runId);
       const replayed = rebuildConversation(stored);
-      session.restore(replayed);
-      session.push(approvalDecisionObservation(input.approval));
+      session.restore(replayed, stored, this.runtime);
+      session.gateApproved = input.approval.approved;
 
       await this.runs.setStatus(session.runId, transition('RESUMABLE', 'RUNNING'), WORKING_PHASE);
+      await this.tell(session, 'KEPUTUSAN_APPROVAL', approvalDecisionObservation(input.approval));
+
+      const { approved, gate, rejectionCount } = input.approval;
+      if (!approved && rejectionCount > MAX_REPLANS_AFTER_REJECTION) {
+        return await this.stop(
+          session,
+          {
+            code: 'APPROVAL_REJECTED',
+            reason: `${gate} ditolak ${String(rejectionCount)} kali; batas ${String(MAX_REPLANS_AFTER_REJECTION)} pengajuan ulang per run sudah habis.`,
+          },
+          emit,
+        );
+      }
       return await this.act(session, emit);
     } catch (error) {
       return this.fail(session, error, emit);
@@ -292,8 +321,6 @@ export class Orchestrator {
     emit: Emit;
     /** The model turn that made this call, kept so a resume can replay it. */
     turnContent: LlmContent;
-    /** The other calls in the same turn, which this loop does not run. */
-    deferred: readonly LlmFunctionCall[];
     /**
      * What the turn that made this call cost.
      *
@@ -361,10 +388,20 @@ export class Orchestrator {
     // run, but every one of them is answered: a `functionCall` left without a
     // `functionResponse` makes the *next* request illegal, and the run would
     // then die on a 400 that names none of this (KAN-21).
-    for (const other of request.deferred) {
-      session.push(toFunctionResponseContent(other.name, declinedObservation(other.name)));
+    for (const name of unrunCallNames(request.turnContent, call.name)) {
+      session.push(toFunctionResponseContent(name, declinedObservation(name)));
     }
 
+    if (repairsExhausted(session.sourcing)) {
+      return this.stop(
+        session,
+        {
+          code: 'RULE_FAILED',
+          reason: `Aturan masih gagal setelah ${String(MAX_REPAIR_ROUNDS)} putaran perbaikan. ${describeCompliance(session.sourcing)}`,
+        },
+        emit,
+      );
+    }
     return this.pauseIfGateOpened(session, emit, { call, observation });
   }
 
@@ -454,7 +491,7 @@ export class Orchestrator {
     };
   }
 
-  /** The tool's answer, after the two checks that precede running it. */
+  /** The tool's answer, after the checks that precede running it. */
   private async observe(
     session: RunSession,
     call: LlmFunctionCall,
@@ -469,6 +506,15 @@ export class Orchestrator {
     }
 
     session.countToolCall();
+    if (asksForG1(call) && !rulesPassed(session.sourcing)) {
+      // Without this the model could answer a failed check by asking a human to
+      // sign the failing plan, and the repair rounds would decide nothing.
+      return complianceRequiredObservation(
+        describeCompliance(session.sourcing),
+        nextStep(session.sourcing),
+      );
+    }
+
     const outcome = await this.registry.runTool(call.name, call.args, session.ctx);
     if (!outcome.ok) {
       session.recordFailure(call.name);
@@ -476,11 +522,86 @@ export class Orchestrator {
     }
 
     session.clearFailures(call.name);
-    session.observeFacts(call.name, outcome.data);
-    return successObservation(outcome.data);
+    session.observeFacts(call.name, call.args, outcome.data);
+    const observation = successObservation(outcome.data);
+    if (call.name === 'check_compliance' && rulesFailed(session.sourcing)) {
+      observation.payload.petunjuk = repairGuidance(session.sourcing);
+    }
+    return observation;
   }
 
   // ---------------------------------------------------------- endings
+
+  /**
+   * What a turn without a tool call amounts to (KAN-28 decision 3).
+   *
+   * The end of the run once G1 is approved. Before that, a reminder of what is
+   * still in the way, twice at most, and then a stop that says so.
+   */
+  private async closeOrRemind(
+    session: RunSession,
+    turn: LlmTurnResult,
+    emit: Emit,
+  ): Promise<RunOutcome | null> {
+    if (session.gateApproved) {
+      return this.complete(session, turn, emit);
+    }
+
+    await this.recordModelMessage(session, turn);
+    const state = describeCompliance(session.sourcing);
+    if (session.reminderCount >= MAX_CLOSING_REMINDERS) {
+      return this.stop(
+        session,
+        {
+          code: 'APPROVAL_NOT_REQUESTED',
+          reason: `Model menutup run tanpa meminta G1, walau sudah diingatkan ${String(MAX_CLOSING_REMINDERS)} kali. ${state}`,
+        },
+        emit,
+      );
+    }
+
+    session.reminderCount += 1;
+    await this.tell(
+      session,
+      REMINDER_KIND,
+      closingReminder({
+        state,
+        next: nextStep(session.sourcing),
+        unanswered: functionCallNames(turn.content),
+      }),
+    );
+    return null;
+  }
+
+  /**
+   * Says something to the model and puts it on the record.
+   *
+   * Stored because it is not a fixed sentence: a resume that left these turns
+   * out would replay a conversation that jumps from one model turn to the next,
+   * and would forget how many reminders the run has had.
+   */
+  private async tell(session: RunSession, kind: string, content: LlmContent): Promise<void> {
+    session.push(content);
+    await this.runs.recordStep({
+      agentRunId: session.runId,
+      sequence: session.nextSequence(),
+      type: 'OBSERVATION',
+      toolName: null,
+      args: null,
+      result: { jenis: kind },
+      modelContent: content,
+      isError: false,
+      errorCode: null,
+      errorMessage: null,
+      startedAt: this.runtime.clock(),
+      durationMs: 0,
+      model: null,
+      promptTokens: null,
+      responseTokens: null,
+      thoughtTokens: null,
+      audit: null,
+    });
+  }
 
   private async complete(
     session: RunSession,
@@ -525,15 +646,15 @@ export class Orchestrator {
     return { status: 'COMPLETED', summary, toolCallCount: session.toolCallCount };
   }
 
-  private async stop(session: RunSession, reason: string, emit: Emit): Promise<RunOutcome> {
+  private async stop(session: RunSession, cause: StopCause, emit: Emit): Promise<RunOutcome> {
     await this.runs.finishRun({
       sppgId: session.ctx.sppgId,
       runId: session.runId,
       status: session.acting ? transition('RUNNING', 'STOPPED') : transition('PLANNING', 'STOPPED'),
       phase: session.acting ? WORKING_PHASE : 'PLAN',
       toolCallCount: session.toolCallCount,
-      stoppedReason: reason,
-      errorCode: null,
+      stoppedReason: cause.reason,
+      errorCode: cause.code,
       errorMessage: null,
       finishedAt: this.runtime.clock(),
     });
@@ -541,10 +662,11 @@ export class Orchestrator {
       event: 'run.stopped',
       runId: session.runId,
       at: this.now(),
-      reason,
+      reason: cause.reason,
+      reasonCode: cause.code,
       toolCallCount: session.toolCallCount,
     });
-    return { status: 'STOPPED', summary: reason, toolCallCount: session.toolCallCount };
+    return { status: 'STOPPED', summary: cause.reason, toolCallCount: session.toolCallCount };
   }
 
   private async fail(session: RunSession, error: unknown, emit: Emit): Promise<RunOutcome> {
@@ -562,7 +684,7 @@ export class Orchestrator {
       this.logger.warn(
         `Run ${session.runId} kehabisan waktu di tengah giliran; dihentikan, bukan digagalkan.`,
       );
-      return this.stop(session, breach.reason, emit);
+      return this.stop(session, { reason: breach.reason, code: null }, emit);
     }
 
     const code = error instanceof LlmError ? error.code : 'RUN_FAILED';
@@ -624,9 +746,14 @@ export class Orchestrator {
       // answered by the time the run is out of time has nothing useful left to
       // say (AI_AGENT.md §2, KAN-21 decision 3).
       budgetMs: this.remainingMs(session, startedAt),
+      useFallback: session.useFallback,
     });
     session.lastTurnMs = Math.max(0, this.runtime.clock().getTime() - startedAt.getTime());
-    session.push(result.content);
+    // An empty turn is not sent back: the API refuses a turn with no parts.
+    if (!isEmptyTurn(result.content)) {
+      session.push(result.content);
+    }
+    session.useFallback ||= result.usedFallback === true;
 
     if (result.model !== session.model) {
       // The fallback answered. Recorded on the run, because "which model said
@@ -673,108 +800,6 @@ export class Orchestrator {
 }
 
 /**
- * One run's mutable state, kept out of the orchestrator so the loop reads as a
- * loop and not as bookkeeping.
- */
-class RunSession {
-  public readonly runId: string;
-  public readonly ctx: ToolContext;
-  public readonly systemPrompt: string;
-  public readonly history: LlmContent[] = [];
-  public facts: RunFacts = { allocation: null, verdict: null };
-  public toolCallCount = 0;
-  public lastTurnMs = 0;
-  public lastTurnStartedAt: Date | null = null;
-  public model = '';
-  public acting = false;
-  public summaryRequested = false;
-  public plan: AgentPlan | null = null;
-
-  private sequence = 0;
-  private readonly failures = new Map<ToolName, number>();
-
-  public constructor(
-    input: RunInput,
-    private readonly startedAt: Date,
-  ) {
-    this.runId = input.runId;
-    this.ctx = input.ctx;
-    this.systemPrompt = buildSystemPrompt({
-      goal: input.goal,
-      serviceDates: input.serviceDates,
-      sppgName: input.sppgName,
-      ruleConfigVersion: input.ctx.ruleConfigVersion,
-    });
-  }
-
-  public push(content: LlmContent): void {
-    this.history.push(content);
-  }
-
-  public nextSequence(): number {
-    const next = this.sequence;
-    this.sequence += 1;
-    return next;
-  }
-
-  public startActing(plan: AgentPlan): void {
-    this.plan = plan;
-    this.acting = true;
-  }
-
-  /**
-   * Puts a replayed conversation back in place (T-38 decision 6).
-   *
-   * The tool-call count comes back with it, so a run that paused after thirty
-   * calls still stops at forty rather than getting a fresh budget every time
-   * somebody approves something (AI_AGENT.md §2).
-   */
-  public restore(replayed: {
-    history: LlmContent[];
-    toolCallCount: number;
-    nextSequence: number;
-  }): void {
-    this.history.push(...replayed.history);
-    this.toolCallCount = replayed.toolCallCount;
-    this.sequence = replayed.nextSequence;
-    this.acting = true;
-  }
-
-  public countToolCall(): void {
-    this.toolCallCount += 1;
-  }
-
-  public progress(now: Date): { toolCallCount: number; elapsedMs: number } {
-    return {
-      toolCallCount: this.toolCallCount,
-      elapsedMs: Math.max(0, now.getTime() - this.startedAt.getTime()),
-    };
-  }
-
-  public failuresOf(toolName: ToolName): number {
-    return this.failures.get(toolName) ?? 0;
-  }
-
-  public recordFailure(toolName: ToolName): void {
-    this.failures.set(toolName, this.failuresOf(toolName) + 1);
-  }
-
-  public clearFailures(toolName: ToolName): void {
-    this.failures.delete(toolName);
-  }
-
-  /** Keeps the two numbers the closing summary must not get from the model. */
-  public observeFacts(toolName: ToolName, data: unknown): void {
-    if (toolName === 'allocate_suppliers') {
-      this.facts = { ...this.facts, allocation: readAllocationFacts(data) };
-    }
-    if (toolName === 'check_compliance') {
-      this.facts = { ...this.facts, verdict: readVerdict(data) };
-    }
-  }
-}
-
-/**
  * The gate `request_approval` opened, read back off its own result.
  *
  * Parsed rather than cast, and `null` when it does not parse: the loop then
@@ -787,6 +812,18 @@ function readApprovalResult(
 ): z.infer<typeof RequestApprovalResultSchema> | null {
   const parsed = RequestApprovalResultSchema.safeParse(payload.hasil);
   return parsed.success ? parsed.data : null;
+}
+
+/** Whether this call asks for the gate that ends sourcing. */
+function asksForG1(call: LlmFunctionCall): boolean {
+  const { args } = call;
+  return (
+    call.name === 'request_approval' &&
+    typeof args === 'object' &&
+    args !== null &&
+    'gate' in args &&
+    args.gate === 'G1'
+  );
 }
 
 function readCode(observation: ToolObservation): string {

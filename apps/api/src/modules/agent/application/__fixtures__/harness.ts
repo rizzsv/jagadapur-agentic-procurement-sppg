@@ -9,6 +9,7 @@ import type { LlmContent, LlmFunctionCall, LlmTurnResult } from '../../domain/ll
 import type { AgentRunRepository } from '../../infrastructure/agent-run.repository.js';
 import type { AgentRuntime } from '../../infrastructure/agent-runtime.js';
 import { ScriptedLlm, type ScriptedTurn } from '../../infrastructure/scripted-llm.js';
+import type { StoredStep } from '../../domain/resume.js';
 import { Orchestrator, type RunInput } from '../orchestrator.js';
 
 /**
@@ -63,6 +64,19 @@ export function textTurn(text: string, model = 'gemini-3.8-flash'): ScriptedTurn
   };
 }
 
+/**
+ * A model that keeps closing the run, whatever it is told.
+ *
+ * Three texts: the loop answers the first two with a reminder and stops the run
+ * on the third (KAN-28). For the tests that are about something earlier in the
+ * run and only need it to end.
+ */
+export const GIVE_UP: readonly ScriptedTurn[] = [
+  textTurn('Selesai.'),
+  textTurn('Selesai.'),
+  textTurn('Selesai.'),
+];
+
 export const VALID_PLAN = JSON.stringify({
   steps: [
     { id: 's1', tujuan: 'Lihat menu hari itu', tool: 'get_menu_plan' },
@@ -75,6 +89,7 @@ export interface RecordedStep {
   sequence: number;
   type: string;
   toolName: string | null;
+  args: unknown;
   result: unknown;
   modelContent: unknown;
   isError: boolean;
@@ -158,6 +173,8 @@ export function buildHarness(options: HarnessOptions): Harness {
       harness.savedPlan = input.plan;
       return Promise.resolve();
     }),
+    // A resume reads back what this same run wrote, as it would from Postgres.
+    findStepsForResume: jest.fn(async (): Promise<StoredStep[]> => Promise.resolve([...steps])),
     setStatus: jest.fn(async () => Promise.resolve()),
     setModel: jest.fn(async () => Promise.resolve()),
     finishRun: jest.fn(async (input: Record<string, unknown>) => {
@@ -174,6 +191,7 @@ export function buildHarness(options: HarnessOptions): Harness {
         sequence: Number(input.sequence),
         type: String(input.type),
         toolName: (input.toolName as string | null) ?? null,
+        args: input.args,
         result: input.result,
         modelContent: input.modelContent,
         isError: Boolean(input.isError),
@@ -210,6 +228,7 @@ export function buildHarness(options: HarnessOptions): Harness {
     clock,
     mode: 'live',
     model: 'gemini-3.8-flash',
+    fallbackModel: 'gemini-3.5-flash-lite',
     limits: options.limits ?? { maxToolCalls: 40, maxRunMs: 300_000 },
     assertModeSupported: () => {
       if (options.modeError !== undefined) {

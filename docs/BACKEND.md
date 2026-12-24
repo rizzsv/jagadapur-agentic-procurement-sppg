@@ -397,6 +397,8 @@ Batas "1 RFQ per pemasok per hari" **adalah** indeks unik `RfqDispatch(supplierI
 
 Batas itu tidak bisa dititipkan ke `Quote`: satu RFQ mencakup beberapa bahan sehingga menulis beberapa baris Quote, dan kunci unik `Quote` sendiri per periode, bukan per hari. Menghitung dulu lalu menulis adalah baca-lalu-tulis yang bisa dilewati dua run bersamaan. Jadi klaimnya adalah insert-nya: yang kalah balapan mendapat pelanggaran unik, dan tool melaporkannya `RATE_LIMITED`, bukan error.
 
+**Satu RFQ boleh ditulis dalam beberapa panggilan (KAN-28).** `request_quotes` menerima 20 bahan per panggilan, sementara satu periode bisa kurang lebih dari itu. `continueRfq()` menambah bahan ke RFQ hari itu kalau run-nya sama dan bahannya belum ditanyakan hari itu; barisnya dikunci dulu (`FOR UPDATE`), dan jejaknya mencatat `continuation: true`. Run lain, atau bahan yang sama dua kali, tetap `RATE_LIMITED`.
+
 `dispatchDate` adalah hari kalender **Asia/Jakarta**, disimpan sebagai `DATE`. Hari UTC akan membuat pemasok yang sama bisa dikirimi dua RFQ antara tengah malam dan pukul 07.00 WIB.
 
 `QuoteService.recordQuoteResponse()` sengaja method publik terpisah meskipun mock menjawab sinkron: portal sungguhan akan memanggil balik, dan callback itu akan mendarat tepat di method ini.

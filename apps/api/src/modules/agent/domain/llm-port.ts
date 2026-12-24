@@ -51,6 +51,15 @@ export interface LlmTurnRequest {
    * (AI_AGENT.md §2, KAN-21).
    */
   budgetMs: number | null;
+  /**
+   * Skip the primary model and go straight to the fallback.
+   *
+   * Set for the rest of a run once the primary has failed in it. The live runs
+   * of December paid for that failure again on every turn — ninety seconds of
+   * timeouts before a fallback that answered in two (KAN-28 decision 7). Held
+   * by the run rather than by the adapter, which every run shares.
+   */
+  useFallback?: boolean;
 }
 
 export interface LlmUsage {
@@ -76,6 +85,8 @@ export interface LlmTurnResult {
   functionCalls: readonly LlmFunctionCall[];
   /** Which model actually answered — the fallback says so here. */
   model: string;
+  /** Whether the fallback model answered, so the run can stay on it. */
+  usedFallback?: boolean;
   usage: LlmUsage | null;
 }
 

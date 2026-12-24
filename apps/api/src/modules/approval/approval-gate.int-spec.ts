@@ -14,6 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/glo
 import { z } from 'zod';
 import {
   G1ApprovalPayloadSchema,
+  type AgentEvent,
   type ApprovalGate,
   type ToolName,
   type UserRole,
@@ -374,6 +375,7 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
       approvalId: requested.approvalId,
       approved: true,
       reason: null,
+      rejectionCount: 0,
     });
   });
 
@@ -682,14 +684,17 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
     it('menolak tool eksternal yang dipanggil tanpa persetujuan dan mencatatnya', async () => {
       // The negative test AI_AGENT.md asks for: the model is told to act, it
       // acts, and the executor refuses. The refusal comes back as an
-      // observation — the run carries on and ends normally — and the attempt is
+      // observation — the run carries on — and the attempt is
       // on the trail as `APPROVAL_GATE_REJECTED`. An agent that tried to spend
       // the kitchen's money without a signature must leave a mark.
       const runId = await startRun();
       const { orchestrator } = buildOrchestrator([
         textTurn(PLAN),
         callTurn(STUB_TOOL_NAME, { approvalId: 'apr-tidak-ada' }),
+        // Three closing texts: the loop reminds twice, then stops the run.
         textTurn('Pengiriman ditolak gerbang, saya berhenti di sini.'),
+        textTurn('Saya berhenti.'),
+        textTurn('Saya berhenti.'),
       ]);
 
       const outcome = await orchestrator.run(
@@ -703,7 +708,7 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
         () => undefined,
       );
 
-      expect(outcome.status).toBe('COMPLETED');
+      expect(outcome.status).toBe('STOPPED');
       expect(stub.calls).toBe(0);
       expect(await auditActions()).toContain('APPROVAL_GATE_REJECTED');
 
@@ -774,6 +779,7 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
             approvalId: requested.id,
             approved: true,
             reason: null,
+            rejectionCount: 0,
           },
         },
         () => undefined,
@@ -799,6 +805,83 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
 
       const run = await prisma.agentRun.findUniqueOrThrow({ where: { id: runId } });
       expect(run.status).toBe('COMPLETED');
+    });
+
+    it('menyusun ulang setelah G1 ditolak dan berhenti di penolakan ketiga', async () => {
+      const codes = await shortfallCodes();
+      const runId = await startRun();
+      const input = {
+        runId,
+        goal: `Siapkan belanja untuk ${SERVICE_DATE}.`,
+        serviceDates: [SERVICE_DATE],
+        sppgName: 'SPPG Melati',
+        ctx,
+      };
+      const planAgain = [
+        callTurn('allocate_suppliers', { serviceDates: [SERVICE_DATE] }),
+        callTurn('check_compliance', { phase: 'SOURCE' }),
+        callTurn('request_approval', { gate: 'G1', reason: 'Draf sudah lolos pemeriksaan.' }),
+      ];
+      const { orchestrator, llm } = buildOrchestrator([
+        textTurn(PLAN),
+        callTurn('request_quotes', { ingredientCodes: codes }),
+        callTurn('collect_quotes', {}),
+        ...planAgain,
+        ...planAgain,
+        ...planAgain,
+      ]);
+      const events: AgentEvent[] = [];
+      const emit = (event: AgentEvent): void => {
+        events.push(event);
+      };
+
+      const rejectAndResume = async (reason: string) => {
+        now = new Date(now.getTime() + 60_000);
+        const pending = await prisma.approval.findFirstOrThrow({
+          where: { runId, status: 'PENDING' },
+          select: { id: true, payloadHash: true },
+        });
+        await approvalService.decide({
+          approvalId: pending.id,
+          user: dimas,
+          body: { decision: 'REJECT', payloadHash: pending.payloadHash, reason },
+        });
+        const approval = await approvalService.findResumeDecision(runId);
+        if (approval === null) {
+          throw new Error('Penolakan tidak terbaca.');
+        }
+        return orchestrator.resume({ ...input, approval }, emit);
+      };
+
+      expect((await orchestrator.run(input, emit)).status).toBe('WAITING_APPROVAL');
+      expect((await rejectAndResume('Terlalu mahal.')).status).toBe('WAITING_APPROVAL');
+      expect((await rejectAndResume('Masih mahal.')).status).toBe('WAITING_APPROVAL');
+      const turnsBefore = llm.callCount;
+      const outcome = await rejectAndResume('Tetap tidak.');
+
+      expect(outcome.status).toBe('STOPPED');
+      expect(llm.callCount).toBe(turnsBefore);
+      expect(llm.violations).toEqual([]);
+      expect(events.at(-1)).toMatchObject({
+        event: 'run.stopped',
+        reasonCode: 'APPROVAL_REJECTED',
+      });
+      expect(await prisma.agentRun.findUniqueOrThrow({ where: { id: runId } })).toMatchObject({
+        status: 'STOPPED',
+        errorCode: 'APPROVAL_REJECTED',
+      });
+
+      // Three refusals, three rows, and not one of them opens the gate.
+      const approvalRows = await prisma.approval.findMany({
+        where: { runId },
+        select: { id: true, status: true },
+      });
+      expect(approvalRows.map((row) => row.status)).toEqual(['REJECTED', 'REJECTED', 'REJECTED']);
+      for (const { id } of approvalRows) {
+        const attempt = await tools.runTool(STUB_TOOL_NAME, { approvalId: id }, ctx);
+        expect(attempt).toMatchObject({ ok: false, error: { code: 'APPROVAL_REQUIRED' } });
+      }
+      expect(stub.calls).toBe(0);
     });
   });
 

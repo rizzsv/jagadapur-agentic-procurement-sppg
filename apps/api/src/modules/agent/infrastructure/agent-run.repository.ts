@@ -451,9 +451,11 @@ export class AgentRunRepository {
       select: {
         type: true,
         toolName: true,
+        args: true,
         result: true,
         isError: true,
         modelContent: true,
+        model: true,
       },
     });
   }
@@ -566,9 +568,11 @@ function toJson(value: unknown): Prisma.InputJsonValue | typeof Prisma.DbNull {
 export interface StoredStepRow {
   type: string;
   toolName: string | null;
+  args: unknown;
   result: unknown;
   isError: boolean;
   modelContent: unknown;
+  model: string | null;
 }
 
 export interface AgentStepRow {

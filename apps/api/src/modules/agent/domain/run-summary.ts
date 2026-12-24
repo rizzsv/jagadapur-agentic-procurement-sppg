@@ -61,11 +61,9 @@ export function readVerdict(result: unknown): string | null {
 /**
  * The closing summary: what the model said, plus what actually happened.
  *
- * The gate sentence matters for the checkpoint this task ships in. There is no
- * `request_approval` yet (T-38), so a run that ends `NEEDS_EXCEPTION` or
- * `BLOCKED` has *not* finished the job, and a summary that stopped at "selesai"
- * would be telling a Pengawas Keuangan that something is ready to send when it
- * is not.
+ * A run whose last check said `NEEDS_EXCEPTION` or `BLOCKED` has *not* finished
+ * the job, and a summary that stopped at "selesai" would be telling a Pengawas
+ * Keuangan that something is ready to send when it is not.
  */
 export function composeRunSummary(modelText: string | null, facts: RunFacts): string {
   const lines: string[] = [];
@@ -84,9 +82,7 @@ export function composeRunSummary(modelText: string | null, facts: RunFacts): st
     lines.push(`Pemeriksaan aturan terakhir: ${facts.verdict}.`);
   }
   if (facts.verdict === 'NEEDS_EXCEPTION' || facts.verdict === 'BLOCKED') {
-    lines.push(
-      'Belanja ini belum bisa dikirim: gerbang persetujuan manusia belum tersedia di versi ini dan menyusul di T-38.',
-    );
+    lines.push('Belanja ini belum bisa dikirim: pemeriksaan aturan belum lolos.');
   }
   if (lines.length === 0) {
     lines.push('Run selesai tanpa ringkasan dari model.');

@@ -11,7 +11,7 @@ export const RequestQuotesArgsSchema = z.strictObject({
     .array(IngredientCodeSchema)
     .min(1)
     .max(REQUEST_QUOTES_INGREDIENT_LIMIT)
-    .describe('Kode bahan yang ditanyakan, maksimal 20 per permintaan.'),
+    .describe('Kode bahan yang ditanyakan, maksimal 20 per panggilan.'),
   supplierIds: z
     .array(z.string().trim().min(1).max(64))
     .min(1)
@@ -28,10 +28,15 @@ export type RequestQuotesArgs = z.infer<typeof RequestQuotesArgsSchema>;
  * commits nobody to anything — but it is rate limited to one RFQ per supplier
  * per day, so an agent in a loop cannot spam twenty suppliers twenty times
  * (AI_AGENT.md §3, BACKEND.md §5).
+ *
+ * One RFQ, which may take several calls to write: a kitchen short of more than
+ * twenty commodities has to split them, and the later parts continue the same
+ * RFQ of the same run. A supplier is still asked about a commodity once
+ * (KAN-28 decision 1).
  */
 export const requestQuotesTool: ToolSchemaDefinition<typeof RequestQuotesArgsSchema> = {
   name: 'request_quotes',
   description:
-    'Kirim RFQ ke pemasok untuk bahan yang disebut, lalu catat balasannya. Satu pemasok hanya bisa dikirimi satu RFQ per hari; pemasok yang sudah dikirimi hari ini dilaporkan RATE_LIMITED, bukan error. Jangan pakai tool ini untuk membaca harga: hasilnya hanya ringkasan siapa yang dihubungi dan siapa yang menjawab, dan harga dibaca lewat collect_quotes setelahnya.',
+    'Kirim RFQ ke pemasok untuk bahan yang disebut, lalu catat balasannya. Maksimal 20 bahan per panggilan: kalau bahannya lebih banyak, bagi ke beberapa panggilan sampai semua bahan ditanyakan, SEBELUM allocate_suppliers. Panggilan berikutnya di run yang sama menyambung RFQ hari itu untuk bahan yang belum ditanyakan. Pemasok yang sudah ditanyai tentang bahan yang sama, atau sudah dikirimi RFQ oleh run lain hari ini, dilaporkan RATE_LIMITED, bukan error. Jangan pakai tool ini untuk membaca harga: hasilnya hanya ringkasan siapa yang dihubungi dan siapa yang menjawab, dan harga dibaca lewat collect_quotes setelahnya.',
   argsSchema: RequestQuotesArgsSchema,
 };

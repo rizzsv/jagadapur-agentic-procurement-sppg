@@ -2,9 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { serializeQuantity, type Unit } from '@dapurjaga/shared';
 
 import { AuditService } from '../audit/application/audit.service.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
-import { toDispatchDate } from './domain/rfq-day.js';
+import { jakartaCalendarDate, toDispatchDate } from './domain/rfq-day.js';
 
 /**
  * Writes for the quote module (BACKEND.md §1).
@@ -29,6 +30,15 @@ const UNIQUE_VIOLATION = 'P2002';
 
 export interface RfqClaim {
   rfqId: string;
+  /**
+   * What the supplier portal receives as the id of this message.
+   *
+   * The RFQ's own id for the first message. A continuation gets its own,
+   * because the portal answers a repeated id with the answer it already gave
+   * (the idempotency a webhook retry relies on) and would never price the
+   * added commodities.
+   */
+  messageId: string;
   /** The Quote ids the claim created or found, keyed by commodity id. */
   quoteIdByIngredientId: ReadonlyMap<string, string>;
 }
@@ -129,29 +139,9 @@ export class QuoteRepository {
           select: { rfqId: true },
         });
 
-        await tx.quote.createMany({
-          data: request.items.map((item) => ({
-            supplierId: request.supplierId,
-            ingredientId: item.ingredientId,
-            periodId: request.periodId,
-            unit: item.unit,
-            status: 'REQUESTED' as const,
-            ...(request.agentRunId === null ? {} : { agentRunId: request.agentRunId }),
-          })),
-          // A supplier already asked about this commodity in this period keeps
-          // its existing Quote row: `Quote` is unique per period, and the daily
-          // limit above is what stops a second RFQ anyway.
-          skipDuplicates: true,
-        });
-
-        const quotes = await tx.quote.findMany({
-          where: {
-            periodId: request.periodId,
-            supplierId: request.supplierId,
-            ingredientId: { in: request.items.map((item) => item.ingredientId) },
-          },
-          select: { id: true, ingredientId: true },
-        });
+        // A supplier already asked about a commodity in this period keeps its
+        // Quote row — the row is unique per period — and has it reopened.
+        const quotes = await openQuotes(tx, request, request.items);
 
         await this.audit.record(tx, {
           sppgId: request.sppgId,
@@ -178,6 +168,7 @@ export class QuoteRepository {
 
         return {
           rfqId: dispatch.rfqId,
+          messageId: dispatch.rfqId,
           quoteIdByIngredientId: new Map(quotes.map((quote) => [quote.ingredientId, quote.id])),
         };
       });
@@ -187,6 +178,89 @@ export class QuoteRepository {
       }
       throw error;
     }
+  }
+
+  /**
+   * Adds commodities to an RFQ this same run already sent today (KAN-28).
+   *
+   * `request_quotes` takes twenty commodities a call, and a period can be short
+   * of more. Without this the second call found every supplier's day already
+   * claimed — by the first call — so the remaining commodities could never be
+   * asked about, and an allocation that insists on complete quotes could never
+   * run.
+   *
+   * What the limit exists to prevent still cannot happen. Only the run that
+   * holds the day may continue it, and only with commodities it has not asked
+   * this supplier about today: repeating a call adds nothing and returns null,
+   * which the caller reports as `RATE_LIMITED`. The dispatch row is locked
+   * first, so two overlapping calls cannot both find a commodity unasked.
+   */
+  public async continueRfq(request: RfqClaimRequest): Promise<RfqClaim | null> {
+    const { agentRunId } = request;
+    if (agentRunId === null) {
+      return null;
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const [dispatch] = await tx.$queryRaw<{ rfqId: string }[]>`
+        SELECT "rfqId" FROM "RfqDispatch"
+        WHERE "supplierId" = ${request.supplierId}
+          AND "dispatchDate" = ${toDispatchDate(request.calendarDate)}::date
+          AND "agentRunId" = ${agentRunId}
+        FOR UPDATE`;
+      if (dispatch === undefined) {
+        return null;
+      }
+
+      // Asked *in this RFQ*: by this run, on this day. Any older row belongs to
+      // an earlier round whose prices may have run out since, and counting it
+      // would leave those commodities impossible to ask about again.
+      const mine = await tx.quote.findMany({
+        where: { periodId: request.periodId, supplierId: request.supplierId, agentRunId },
+        select: { ingredientId: true, requestedAt: true },
+      });
+      const asked = mine.filter(
+        (quote) => jakartaCalendarDate(quote.requestedAt) === request.calendarDate,
+      );
+      const askedIds = new Set(asked.map((quote) => quote.ingredientId));
+      const fresh = request.items.filter((item) => !askedIds.has(item.ingredientId));
+      if (fresh.length === 0) {
+        return null;
+      }
+
+      const quotes = await openQuotes(tx, request, fresh);
+
+      await this.audit.record(tx, {
+        sppgId: request.sppgId,
+        occurredAt: request.occurredAt,
+        actorType: 'AGENT',
+        actorId: null,
+        actorRole: null,
+        action: 'RFQ_DISPATCHED',
+        entityType: 'RfqDispatch',
+        entityId: dispatch.rfqId,
+        runId: agentRunId,
+        stepId: null,
+        beforeHash: null,
+        afterHash: null,
+        data: {
+          supplierId: request.supplierId,
+          supplierCode: request.supplierCode,
+          dispatchDate: request.calendarDate,
+          periodId: request.periodId,
+          quoteCount: quotes.length,
+          ingredientCount: fresh.length,
+          // Same RFQ, further commodities: without this the trail would read
+          // as a second RFQ on a day that allows one.
+          continuation: true,
+        },
+      });
+
+      return {
+        rfqId: dispatch.rfqId,
+        messageId: `${dispatch.rfqId}-${String(asked.length)}`,
+        quoteIdByIngredientId: new Map(quotes.map((quote) => [quote.ingredientId, quote.id])),
+      };
+    });
   }
 
   /** The RFQ that already claimed this day, for reporting the limit. */
@@ -255,6 +329,57 @@ export class QuoteRepository {
 
     return result.count;
   }
+}
+
+/**
+ * The Quote rows one message to one supplier is waiting on.
+ *
+ * New commodities get a row. A commodity asked about before keeps its own,
+ * restamped with the run and the moment that asked again — and if its old price
+ * has run out, emptied back to `REQUESTED`. A dead price left as `RECEIVED`
+ * would read as "never asked today" for as long as the supplier stays silent,
+ * and `allocate_suppliers` would insist on a question nobody may repeat.
+ */
+async function openQuotes(
+  tx: Prisma.TransactionClient,
+  request: RfqClaimRequest,
+  items: RfqClaimRequest['items'],
+): Promise<{ id: string; ingredientId: string }[]> {
+  const asking = {
+    requestedAt: request.occurredAt,
+    ...(request.agentRunId === null ? {} : { agentRunId: request.agentRunId }),
+  };
+  await tx.quote.createMany({
+    data: items.map((item) => ({
+      supplierId: request.supplierId,
+      ingredientId: item.ingredientId,
+      periodId: request.periodId,
+      unit: item.unit,
+      status: 'REQUESTED' as const,
+      ...asking,
+    })),
+    skipDuplicates: true,
+  });
+
+  const where = {
+    periodId: request.periodId,
+    supplierId: request.supplierId,
+    ingredientId: { in: items.map((item) => item.ingredientId) },
+  };
+  await tx.quote.updateMany({ where, data: asking });
+  await tx.quote.updateMany({
+    where: { ...where, OR: [{ status: 'EXPIRED' }, { validUntil: { lt: request.occurredAt } }] },
+    data: {
+      status: 'REQUESTED',
+      unitPriceRupiah: null,
+      quantityAvailable: null,
+      validUntil: null,
+      supplierNote: null,
+      receivedAt: null,
+    },
+  });
+
+  return tx.quote.findMany({ where, select: { id: true, ingredientId: true } });
 }
 
 /**

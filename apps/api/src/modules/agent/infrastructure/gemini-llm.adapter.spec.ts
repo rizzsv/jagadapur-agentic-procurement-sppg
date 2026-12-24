@@ -15,8 +15,8 @@ import { GeminiLlmAdapter } from './gemini-llm.adapter.js';
  * The retry ladder (AI_AGENT.md §6).
  *
  * No network and no key: the one call to the SDK is overridden, which is why it
- * is its own method. What is tested is the ladder — two retries per model, then
- * the fallback, then an error that names what gave up — because that is the
+ * is its own method. What is tested is the ladder — one attempt on the primary,
+ * then the fallback with two retries, then an error that names what gave up — because that is the
  * behaviour a demo depends on when Gemini rate limits mid-presentation.
  */
 
@@ -150,24 +150,7 @@ describe('GeminiLlmAdapter', () => {
     expect(adapter.slept).toEqual([]);
   });
 
-  it('mencoba ulang dua kali dengan backoff lalu berhasil', async () => {
-    const adapter = new FakeGemini(envWith(), (_model, attempt) => {
-      if (attempt < 2) {
-        rateLimited();
-      }
-      return answer('berhasil di percobaan ketiga');
-    });
-
-    const result = await adapter.generate(REQUEST);
-
-    expect(result.text).toBe('berhasil di percobaan ketiga');
-    expect(adapter.asked).toEqual(['model-utama', 'model-utama', 'model-utama']);
-    // Exponential, and short: a run has five minutes in total, so a ladder that
-    // waited thirty seconds would spend the run on waiting.
-    expect(adapter.slept).toEqual([500, 1_000]);
-  });
-
-  it('pindah ke model cadangan saat model utama terus 429', async () => {
+  it('langsung pindah ke model cadangan pada 429 pertama model utama', async () => {
     const adapter = new FakeGemini(envWith(), (model) => {
       if (model === 'model-utama') {
         rateLimited();
@@ -177,9 +160,62 @@ describe('GeminiLlmAdapter', () => {
 
     const result = await adapter.generate(REQUEST);
 
+    // No second try on the primary: the live run paid ninety seconds a turn
+    // for those retries and never once got an answer from them (KAN-28).
     expect(result.model).toBe('model-cadangan');
-    expect(adapter.asked.filter((name) => name === 'model-utama')).toHaveLength(3);
-    expect(adapter.asked.filter((name) => name === 'model-cadangan')).toHaveLength(1);
+    expect(result.usedFallback).toBe(true);
+    expect(adapter.asked).toEqual(['model-utama', 'model-cadangan']);
+    expect(adapter.slept).toEqual([]);
+  });
+
+  it('tidak memanggil model utama lagi begitu run menempel ke cadangan', async () => {
+    const adapter = new FakeGemini(envWith(), (model) => {
+      if (model === 'model-utama') {
+        rateLimited();
+      }
+      return answer('dijawab cadangan', 'model-cadangan');
+    });
+
+    const first = await adapter.generate(REQUEST);
+    const second = await adapter.generate({
+      ...REQUEST,
+      useFallback: first.usedFallback === true,
+    });
+
+    expect(second.usedFallback).toBe(true);
+    expect(adapter.asked).toEqual(['model-utama', 'model-cadangan', 'model-cadangan']);
+  });
+
+  it('mulai lagi dari model utama untuk permintaan run lain', async () => {
+    // The adapter is shared by every run, so it must remember nothing itself.
+    const adapter = new FakeGemini(envWith(), (model, attempt) => {
+      if (model === 'model-utama' && attempt === 0) {
+        rateLimited();
+      }
+      return answer('jawaban', model);
+    });
+
+    await adapter.generate(REQUEST);
+    const otherRun = await adapter.generate(REQUEST);
+
+    expect(otherRun.model).toBe('model-utama');
+    expect(otherRun.usedFallback).toBe(false);
+  });
+
+  it('mencoba ulang model cadangan dua kali dengan backoff', async () => {
+    const adapter = new FakeGemini(envWith(), (model, attempt) => {
+      if (model === 'model-utama' || attempt < 2) {
+        rateLimited();
+      }
+      return answer('berhasil di percobaan ketiga', 'model-cadangan');
+    });
+
+    const result = await adapter.generate(REQUEST);
+
+    expect(result.text).toBe('berhasil di percobaan ketiga');
+    // Exponential, and short: a run has five minutes in total, so a ladder that
+    // waited thirty seconds would spend the run on waiting.
+    expect(adapter.slept).toEqual([500, 1_000]);
   });
 
   it('gagal dengan alasan yang menyebut model cadangan kalau keduanya menolak', async () => {
@@ -189,8 +225,8 @@ describe('GeminiLlmAdapter', () => {
       code: 'RATE_LIMITED',
       message: expect.stringContaining('model-cadangan') as unknown as string,
     });
-    // Three attempts on each model and no more: six calls, then the run fails.
-    expect(adapter.asked).toHaveLength(6);
+    // One attempt on the primary, three on the fallback, then the run fails.
+    expect(adapter.asked).toHaveLength(4);
   });
 
   it('tidak mencoba ulang error yang tidak bisa diperbaiki dengan mencoba ulang', async () => {
@@ -204,7 +240,7 @@ describe('GeminiLlmAdapter', () => {
     expect(adapter.asked).toEqual(['model-utama']);
   });
 
-  it('mencoba ulang 5xx seperti 429', async () => {
+  it('memperlakukan 5xx seperti 429', async () => {
     const adapter = new FakeGemini(envWith(), (_model, attempt) => {
       if (attempt === 0) {
         throw new ApiError({ message: 'server error', status: 503 });
@@ -341,8 +377,8 @@ describe('GeminiLlmAdapter', () => {
     const result = await adapter.generate(REQUEST);
 
     expect(result.model).toBe('model-cadangan');
-    // Three attempts on the primary, each abandoned, then the fallback.
-    expect(adapter.asked).toEqual(['model-utama', 'model-utama', 'model-utama', 'model-cadangan']);
+    // One attempt on the primary, abandoned, then the fallback.
+    expect(adapter.asked).toEqual(['model-utama', 'model-cadangan']);
   });
 
   it('berhenti tanpa memanggil model kedua kalau sisa waktu run sudah habis', async () => {
