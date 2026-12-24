@@ -80,7 +80,7 @@ describe('contoh rencana', () => {
   });
 });
 
-describe('prompt sistem v1', () => {
+describe('prompt sistem v3', () => {
   const prompt = buildSystemPrompt({
     goal: 'Siapkan belanja untuk 4 Januari 2027.',
     serviceDates: ['2027-01-04'],
@@ -89,7 +89,7 @@ describe('prompt sistem v1', () => {
   });
 
   it('diberi versi yang bisa dicatat di AgentRun', () => {
-    expect(PROMPT_VERSION).toBe('v2');
+    expect(PROMPT_VERSION).toBe('v3');
   });
 
   it('menyebut dapur, hari layanan, dan versi aturan run ini', () => {
@@ -138,7 +138,7 @@ describe('prompt sistem v1', () => {
     expect(bare).not.toMatch(/rupiah|Rp/iu);
   });
 
-  it('menyebut urutan kerja yang diharapkan, dari menu sampai pemeriksaan aturan', () => {
+  it('menyebut urutan kerja yang diharapkan, dari menu sampai permintaan G1', () => {
     const order = [
       'get_menu_plan',
       'compute_requirements',
@@ -147,6 +147,7 @@ describe('prompt sistem v1', () => {
       'collect_quotes',
       'allocate_suppliers',
       'check_compliance',
+      'request_approval',
     ];
     // Scoped to the work-order block: `check_compliance` is also named among
     // the absolute limits, and matching the first mention anywhere would
@@ -158,6 +159,16 @@ describe('prompt sistem v1', () => {
     const positions = order.map((tool) => section.indexOf(tool));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+  });
+
+  it('menyuruh meminta penawaran untuk semua bahan, dibagi per 20, sebelum alokasi', () => {
+    expect(prompt).toMatch(/request_quotes — .*SEMUA bahan.*20/u);
+  });
+
+  it('tidak memberi izin menutup run dengan ringkasan', () => {
+    // The sentence the live run of 22 December used as its way out.
+    expect(prompt).not.toContain('tulis ringkasan akhir');
+    expect(prompt).toContain('selesai hanya lewat request_approval');
   });
 
   it('memuat bentuk rencana yang sama dengan yang diterima skema', () => {
