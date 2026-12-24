@@ -22,6 +22,10 @@ export type ToolErrorCode =
   // "nothing to buy": a typo in a date must not look like a period that needs
   // no shopping, least of all to a tool that replaces the drafts.
   | 'SERVICE_DATE_NOT_FOUND'
+  // `allocate_suppliers` was asked to plan while some commodities had never
+  // been put to a supplier. The message names them, so the next step is
+  // `request_quotes` for exactly those (KAN-28 decision 1).
+  | 'QUOTES_INCOMPLETE'
   // The approval gate's refusals (T-38, BACKEND.md §5.3). They are tool error
   // codes as well as HTTP codes because the model has to read them: a refused
   // external action is an observation it can act on, not a crash

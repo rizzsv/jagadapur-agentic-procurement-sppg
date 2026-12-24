@@ -31,7 +31,7 @@ export type AllocateSuppliersArgs = z.infer<typeof AllocateSuppliersArgsSchema>;
 export const allocateSuppliersTool: ToolSchemaDefinition<typeof AllocateSuppliersArgsSchema> = {
   name: 'allocate_suppliers',
   description:
-    'Bagi kebutuhan periode ke pemasok dari penawaran yang sudah masuk, lalu tulis hasilnya sebagai draf PO per pemasok. Pakai setelah collect_quotes menunjukkan penawaran yang cukup; jangan dipakai untuk membaca harga, dan jangan menyusun pembagian pemasok sendiri. Jalan ulang menggantikan draf PO periode ini, bukan menumpuknya.',
+    'Bagi kebutuhan periode ke pemasok dari penawaran yang sudah masuk, lalu tulis hasilnya sebagai draf PO per pemasok. Pakai setelah request_quotes dan collect_quotes mencakup SEMUA bahan yang kurang; kalau masih ada yang belum ditanyakan, tool ini menolak dengan QUOTES_INCOMPLETE dan menyebut kodenya. Penawaran barang terlarang (R4) dibuang sebelum pembagian; jangan dipakai untuk membaca harga, dan jangan menyusun pembagian pemasok sendiri. Jalan ulang menggantikan draf PO periode ini, bukan menumpuknya.',
   argsSchema: AllocateSuppliersArgsSchema,
 };
 
@@ -92,6 +92,18 @@ export const AllocateSuppliersSummarySchema = z.strictObject({
   unmet: z.array(
     z.strictObject({ ingredientCode: z.string().min(1), qtyShort: QuantityStringSchema }),
   ),
+  /**
+   * Offers dropped before planning because R4 bans what they offer.
+   *
+   * Counted by the tool so the agent can report it without counting anything
+   * (KAN-28 decision 2).
+   */
+  forbiddenOfferCount: z.int().nonnegative(),
+  /**
+   * Commodities left with no offer that may be planned: every supplier refused
+   * or stayed silent, or what they offered is prohibited.
+   */
+  noValidOfferIngredients: z.array(z.string().min(1)),
   reasons: z.array(AllocationReasonSummarySchema).max(ALLOCATION_REASON_LIMIT),
   truncated: z.boolean(),
 });
