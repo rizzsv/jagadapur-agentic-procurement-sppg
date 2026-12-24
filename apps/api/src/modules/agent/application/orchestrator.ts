@@ -25,7 +25,6 @@ import {
   type LlmContent,
   type LlmFunctionCall,
   type LlmTurnResult,
-  type LlmUsage,
 } from '../domain/llm-port.js';
 import {
   approvalDecisionObservation,
@@ -116,6 +115,31 @@ interface StopCause {
   code: RunStopCode | null;
 }
 
+/** What a step's model turn cost, on a step no model produced. */
+const NO_TURN_COST = {
+  promptTokens: null,
+  responseTokens: null,
+  thoughtTokens: null,
+  modelDurationMs: null,
+  quotaWaitMs: null,
+} as const;
+
+/**
+ * What the turn behind a step cost, in tokens and in time.
+ *
+ * On every step a model produced, tool calls included: those are the rows that
+ * spend a run's tokens and its thinking time (KAN-21 decision 4).
+ */
+function turnCost(turn: LlmTurnResult, session: RunSession) {
+  return {
+    promptTokens: turn.usage?.promptTokens ?? null,
+    responseTokens: turn.usage?.responseTokens ?? null,
+    thoughtTokens: turn.usage?.thoughtTokens ?? null,
+    modelDurationMs: session.lastTurnMs,
+    quotaWaitMs: turn.quotaWaitMs ?? 0,
+  };
+}
+
 /** The phase a run works in for this checkpoint. EXECUTE arrives with T-39. */
 const WORKING_PHASE: AgentPhase = 'SOURCE';
 
@@ -190,9 +214,7 @@ export class Orchestrator {
         startedAt: session.lastTurnStartedAt,
         durationMs: session.lastTurnMs,
         model: turn.model,
-        promptTokens: turn.usage?.promptTokens ?? null,
-        responseTokens: turn.usage?.responseTokens ?? null,
-        thoughtTokens: turn.usage?.thoughtTokens ?? null,
+        ...turnCost(turn, session),
         // The planning turn's own event is `AGENT_PLAN_CREATED`, written with
         // the plan below. A rejected attempt writes no event: nothing changed.
         audit: null,
@@ -254,8 +276,7 @@ export class Orchestrator {
         call,
         allowed,
         emit,
-        turnContent: turn.content,
-        usage: turn.usage,
+        turn,
       });
       if (ended !== null) {
         return ended;
@@ -319,18 +340,13 @@ export class Orchestrator {
     call: LlmFunctionCall;
     allowed: ReadonlySet<ToolName>;
     emit: Emit;
-    /** The model turn that made this call, kept so a resume can replay it. */
-    turnContent: LlmContent;
     /**
-     * What the turn that made this call cost.
-     *
-     * Recorded on the step, which it was not before: every tool-call row said
-     * `promptTokens: null`, so a run's tokens and its thinking time were
-     * invisible on exactly the eight rows that spend them (KAN-21 decision 4).
+     * The model turn that made this call: its content, kept so a resume can
+     * replay it, and what it cost.
      */
-    usage: LlmUsage | null;
+    turn: LlmTurnResult;
   }): Promise<RunOutcome | null> {
-    const { session, call, emit } = request;
+    const { session, call, emit, turn } = request;
     const sequence = session.nextSequence();
 
     emit({
@@ -357,16 +373,14 @@ export class Orchestrator {
       // was fine while nothing resumed: a paused run replays the conversation
       // off these rows, and a function call rebuilt from its arguments loses
       // the thought signature Gemini then refuses (AI_AGENT.md §6, T-38).
-      modelContent: request.turnContent,
+      modelContent: turn.content,
       isError: !observation.ok,
       errorCode: observation.ok ? null : readCode(observation),
       errorMessage: observation.ok ? null : readMessage(observation),
       startedAt: new Date(startedAt),
       durationMs,
       model: session.model,
-      promptTokens: request.usage?.promptTokens ?? null,
-      responseTokens: request.usage?.responseTokens ?? null,
-      thoughtTokens: request.usage?.thoughtTokens ?? null,
+      ...turnCost(turn, session),
       audit: this.toolAudit({ session, call, observation, durationMs }),
     });
 
@@ -388,7 +402,7 @@ export class Orchestrator {
     // run, but every one of them is answered: a `functionCall` left without a
     // `functionResponse` makes the *next* request illegal, and the run would
     // then die on a 400 that names none of this (KAN-21).
-    for (const name of unrunCallNames(request.turnContent, call.name)) {
+    for (const name of unrunCallNames(turn.content, call.name)) {
       session.push(toFunctionResponseContent(name, declinedObservation(name)));
     }
 
@@ -596,9 +610,7 @@ export class Orchestrator {
       startedAt: this.runtime.clock(),
       durationMs: 0,
       model: null,
-      promptTokens: null,
-      responseTokens: null,
-      thoughtTokens: null,
+      ...NO_TURN_COST,
       audit: null,
     });
   }
@@ -785,9 +797,7 @@ export class Orchestrator {
       startedAt: session.lastTurnStartedAt,
       durationMs: session.lastTurnMs,
       model: turn.model,
-      promptTokens: turn.usage?.promptTokens ?? null,
-      responseTokens: turn.usage?.responseTokens ?? null,
-      thoughtTokens: turn.usage?.thoughtTokens ?? null,
+      ...turnCost(turn, session),
       // No event: a model message changes nothing. The run's own ending is
       // recorded by `finishRun`.
       audit: null,

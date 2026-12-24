@@ -69,6 +69,8 @@ function toStepDetail(row: AgentStepRow): AgentStepDetail {
     promptTokens: row.promptTokens,
     responseTokens: row.responseTokens,
     thoughtTokens: row.thoughtTokens,
+    modelDurationMs: row.modelDurationMs,
+    quotaWaitMs: row.quotaWaitMs,
     startedAt: row.startedAt?.toISOString() ?? null,
     durationMs: row.durationMs,
     at: row.createdAt.toISOString(),

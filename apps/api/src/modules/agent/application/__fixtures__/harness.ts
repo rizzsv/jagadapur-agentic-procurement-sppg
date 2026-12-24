@@ -96,6 +96,8 @@ export interface RecordedStep {
   errorCode: string | null;
   model: string | null;
   startedAt: Date | null;
+  modelDurationMs: number | null;
+  quotaWaitMs: number | null;
   /** The audit event the step carried, if any (T-34). */
   audit: Record<string, unknown> | null;
 }
@@ -198,6 +200,8 @@ export function buildHarness(options: HarnessOptions): Harness {
         errorCode: (input.errorCode as string | null) ?? null,
         model: (input.model as string | null) ?? null,
         startedAt: (input.startedAt as Date | null) ?? null,
+        modelDurationMs: (input.modelDurationMs as number | null) ?? null,
+        quotaWaitMs: (input.quotaWaitMs as number | null) ?? null,
         audit: (input.audit as Record<string, unknown> | null) ?? null,
       });
       return Promise.resolve();

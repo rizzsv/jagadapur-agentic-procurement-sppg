@@ -93,6 +93,10 @@ export interface RecordStepInput {
   responseTokens: number | null;
   /** Tokens spent thinking, when the model reported them (KAN-21). */
   thoughtTokens: number | null;
+  /** How long the model turn behind this step took, quota waits included. */
+  modelDurationMs: number | null;
+  /** How much of that was spent waiting for a per-minute quota (KAN-43). */
+  quotaWaitMs: number | null;
   /**
    * The event this step is, minus the step id it cannot know yet.
    *
@@ -341,6 +345,8 @@ export class AgentRunRepository {
           promptTokens: input.promptTokens,
           responseTokens: input.responseTokens,
           thoughtTokens: input.thoughtTokens,
+          modelDurationMs: input.modelDurationMs,
+          quotaWaitMs: input.quotaWaitMs,
         },
         select: { id: true },
       });
@@ -494,6 +500,8 @@ export class AgentRunRepository {
         promptTokens: true,
         responseTokens: true,
         thoughtTokens: true,
+        modelDurationMs: true,
+        quotaWaitMs: true,
         startedAt: true,
         durationMs: true,
         createdAt: true,
@@ -588,6 +596,8 @@ export interface AgentStepRow {
   promptTokens: number | null;
   responseTokens: number | null;
   thoughtTokens: number | null;
+  modelDurationMs: number | null;
+  quotaWaitMs: number | null;
   startedAt: Date | null;
   durationMs: number | null;
   createdAt: Date;

@@ -11,6 +11,8 @@
 
 import type { ToolFunctionDeclaration, ToolName } from '@dapurjaga/shared';
 
+import type { QuotaLimit } from './quota.js';
+
 /**
  * One turn of the conversation, kept **verbatim**.
  *
@@ -88,11 +90,13 @@ export interface LlmTurnResult {
   /** Whether the fallback model answered, so the run can stay on it. */
   usedFallback?: boolean;
   usage: LlmUsage | null;
+  /** Of this turn's time, how much was spent waiting for a quota to refill. */
+  quotaWaitMs?: number;
 }
 
 /** What went wrong with a model call, in terms the orchestrator acts on. */
 export type LlmErrorCode =
-  /** 429. Retried with backoff, then the fallback model. */
+  /** 429. Waited out when the quota refills per minute, then the fallback model. */
   | 'RATE_LIMITED'
   /** 5xx or a transport failure. Same treatment. */
   | 'SERVER_ERROR'
@@ -122,11 +126,14 @@ export interface LlmErrorContext {
    * nothing of ours (SECURITY.md §3.7).
    */
   detail?: string | null;
+  /** The quota a 429 named, when it named one. */
+  quota?: QuotaLimit | null;
 }
 
 export class LlmError extends Error {
   public readonly model: string | null;
   public readonly detail: string | null;
+  public readonly quota: QuotaLimit | null;
 
   /**
    * Three parameters, with the last a bundle: `max-params` is 3 and the model
@@ -142,6 +149,7 @@ export class LlmError extends Error {
     this.name = 'LlmError';
     this.model = context.model ?? null;
     this.detail = context.detail ?? null;
+    this.quota = context.quota ?? null;
   }
 
   /** Whether another attempt could plausibly succeed. */

@@ -408,6 +408,31 @@ describe('orkestrator: jejak audit', () => {
     expect(withoutTools.every((step) => step.audit === null)).toBe(true);
   });
 
+  it('mencatat lama giliran model dan waktu tunggu kuotanya di langkah tool', async () => {
+    const waited = resultOf(callTurn('get_menu_plan', {}));
+    const harness = buildHarness({
+      turns: [
+        textTurn(VALID_PLAN),
+        { kind: 'result', result: { ...waited, quotaWaitMs: 37_000 } },
+        ...GIVE_UP,
+      ],
+      tools: { get_menu_plan: ok({ menu: [] }) },
+      tickMs: 10,
+    });
+
+    await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    // `durationMs` of a tool call is the tool's own time, so without these two
+    // a run that sat out a quota looks slow for no reason (KAN-43).
+    const call = harness.steps.find((step) => step.type === 'TOOL_CALL');
+    expect(call?.quotaWaitMs).toBe(37_000);
+    expect(call?.modelDurationMs).toBeGreaterThan(0);
+    expect(harness.steps[0]?.quotaWaitMs).toBe(0);
+    // A reminder is ours: no model produced it, so it cost no turn.
+    const reminder = harness.steps.find((step) => step.type === 'OBSERVATION');
+    expect(reminder).toMatchObject({ quotaWaitMs: null, modelDurationMs: null });
+  });
+
   it('mencatat model dan waktu mulai pada tiap langkah model', async () => {
     const harness = buildHarness({
       turns: [textTurn(VALID_PLAN), ...GIVE_UP],
