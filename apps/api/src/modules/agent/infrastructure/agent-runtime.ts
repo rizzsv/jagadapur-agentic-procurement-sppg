@@ -34,6 +34,10 @@ export class AgentRuntime {
     return this.config.env.GEMINI_MODEL;
   }
 
+  public get fallbackModel(): string {
+    return this.config.env.GEMINI_FALLBACK_MODEL;
+  }
+
   public get limits(): RunLimits {
     return {
       maxToolCalls: this.config.env.AGENT_MAX_TOOL_CALLS,
