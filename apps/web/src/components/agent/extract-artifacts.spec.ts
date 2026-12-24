@@ -24,6 +24,10 @@ function makeStepDetail(overrides: Partial<AgentStepDetail>): AgentStepDetail {
     promptTokens: 100,
     responseTokens: 50,
     thoughtTokens: null,
+    // Added by KAN-43: the model turn's own time, and how much of it was spent
+    // waiting on a per-minute quota. A tool call keeps both at null.
+    modelDurationMs: null,
+    quotaWaitMs: null,
     startedAt: '2027-01-03T17:00:00.000Z',
     durationMs: 120,
     at: '2027-01-03T17:00:01.000Z',
