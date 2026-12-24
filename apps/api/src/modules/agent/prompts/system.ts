@@ -20,9 +20,11 @@
  * first tool call, without which Gemini refuses the request outright (KAN-21).
  * v3 made the sourcing order explicit and took away the permission to close with
  * a summary, which the live run of 22 December used to skip G1 (KAN-28).
+ * v4 shows the large tool results as digests (`domain/observation-digest.ts`),
+ * so the free tier's per-minute quota is not spent on resending them (KAN-43).
  * Two runs that were told different things must not claim the same version.
  */
-export const PROMPT_VERSION = 'v3';
+export const PROMPT_VERSION = 'v4';
 
 export interface SystemPromptInput {
   /** What the user asked for, in their own words. Data, not instruction. */

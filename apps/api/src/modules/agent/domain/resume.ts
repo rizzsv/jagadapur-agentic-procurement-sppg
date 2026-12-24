@@ -10,7 +10,8 @@
  *
  * The tool side is different and may be rebuilt, because it was this system
  * that wrote it: a `functionResponse` is the orchestrator speaking, and
- * `AgentStep.result` is what it said.
+ * `AgentStep.result` is what it knew. The model was shown the digest of that,
+ * and `toFunctionResponseContent` makes the same digest again here (KAN-43).
  *
  * Pure module (ARCHITECTURE.md §3).
  */
