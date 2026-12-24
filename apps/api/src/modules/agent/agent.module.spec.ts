@@ -11,7 +11,10 @@ import { AgentModule } from './agent.module.js';
 import { AgentRunService } from './application/agent-run.service.js';
 import { Orchestrator } from './application/orchestrator.js';
 import { AgentEventBus } from './infrastructure/agent-event.bus.js';
-import { AgentRuntime } from './infrastructure/agent-runtime.js';
+import { AgentRuntime, LLM_PORT } from './infrastructure/agent-runtime.js';
+import { GeminiLlmAdapter } from './infrastructure/gemini-llm.adapter.js';
+import { RecordedLlm } from './infrastructure/recorded-llm.js';
+import { RuleBasedPlanner } from './infrastructure/rule-based-planner.js';
 
 /**
  * That Nest can actually build this module.
@@ -59,6 +62,26 @@ describe('AgentModule', () => {
     expect(runtime.clock()).toBeInstanceOf(Date);
     expect(runtime.limits).toEqual({ maxToolCalls: 40, maxRunMs: 300_000 });
     expect(moduleRef.get(ConfigService).env.AGENT_MODE).toBe('live');
+
+    await moduleRef.close();
+  });
+
+  it.each([
+    ['live', GeminiLlmAdapter],
+    ['manual', RuleBasedPlanner],
+    ['replay', RecordedLlm],
+  ] as const)('mode %s memakai adapternya sendiri', async (mode, adapter) => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [ConfigModule.forRoot({ ...ENV, AGENT_MODE: mode }), PrismaModule, AgentModule],
+    })
+      .overrideProvider(PrismaService)
+      .useValue({})
+      .compile();
+
+    expect(moduleRef.get(LLM_PORT)).toBeInstanceOf(adapter);
+    // Not merely unused outside `live`: Gemini's adapter is never built, so
+    // nothing in the container could call it.
+    expect(() => moduleRef.get(GeminiLlmAdapter)).toThrow();
 
     await moduleRef.close();
   });

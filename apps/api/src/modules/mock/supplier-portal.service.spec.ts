@@ -57,6 +57,38 @@ const RICE_RFQ = {
   items: [{ ingredientCode: 'BERAS-PREMIUM' }],
 };
 
+describe('findSellers', () => {
+  it('menjawab sama persis dengan getOfferings untuk tiap pemasok dan bahan', async () => {
+    const service = serviceWith();
+    const supplierIds = [...WORLD.suppliers.map((row) => row.id), 'tidak-ada'];
+    const ingredientCodes = WORLD.ingredients.map((row) => row.code);
+
+    const sellers = await service.findSellers({ supplierIds, ingredientCodes });
+
+    for (const code of ingredientCodes) {
+      const expected: string[] = [];
+      for (const supplierId of supplierIds) {
+        const { offerings } = await service.getOfferings(supplierId);
+        if (offerings.some((offering) => offering.ingredientCode === code)) {
+          expected.push(supplierId);
+        }
+      }
+      expect(sellers.get(code)).toEqual(expected);
+    }
+    // R4: nobody sells a prohibited commodity, scenario suppliers included.
+    expect(sellers.get('MINYAKITA-1L')).toEqual([]);
+  });
+
+  it('hanya menyebut pemasok yang ditanyakan', async () => {
+    const sellers = await serviceWith().findSellers({
+      supplierIds: ['id-SUP-JEBAKAN-01'],
+      ingredientCodes: ['BAWANG-MERAH'],
+    });
+
+    expect(sellers.get('BAWANG-MERAH')).toEqual(['id-SUP-JEBAKAN-01']);
+  });
+});
+
 describe('getOfferings', () => {
   it('should never offer a prohibited commodity', async () => {
     const result = await serviceWith().getOfferings('id-SUP-JEBAKAN-01');

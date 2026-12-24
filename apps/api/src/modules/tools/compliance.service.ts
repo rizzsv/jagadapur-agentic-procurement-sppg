@@ -23,9 +23,8 @@ import {
   type CompliancePurchaseOrderLine,
   type ComplianceServiceDay,
 } from '../rules/domain/compliance/index.js';
-import { RuleConfigError } from '../rules/domain/errors.js';
 import type { RuleParams } from '../rules/domain/rule-params.js';
-import { RulesService } from '../rules/rules.service.js';
+import { RulesService, type ReferencePriceLookup } from '../rules/rules.service.js';
 
 import { ComplianceRepository, type ComplianceMenuDayRow } from './compliance.repository.js';
 import {
@@ -157,8 +156,14 @@ export class ComplianceService {
       ]),
     ]);
 
-    const poDrafts = await Promise.all(
-      orders.map(async (order) => this.toDraft({ order, codeById, ctx, priceZone })),
+    const lines = orders.flatMap((order) => order.lines);
+    const referencePriceOf = await this.rules.getReferencePrices(
+      [...new Set(lines.map((line) => codeOf(line, codeById)))],
+      priceZone,
+      latest(lines.map((line) => pricedAt(line, ctx))),
+    );
+    const poDrafts = orders.map((order) =>
+      this.toDraft({ order, codeById, ctx, referencePriceOf }),
     );
 
     return {
@@ -170,7 +175,7 @@ export class ComplianceService {
     };
   }
 
-  private async toDraft(request: {
+  private toDraft(request: {
     order: {
       id: string;
       supplierId: string;
@@ -180,12 +185,10 @@ export class ComplianceService {
     };
     codeById: Map<string, string>;
     ctx: ToolContext;
-    priceZone: number;
-  }): Promise<CompliancePurchaseOrder> {
-    const { order, codeById, ctx, priceZone } = request;
-    const lines = await Promise.all(
-      order.lines.map(async (line) => this.toLine({ line, codeById, ctx, priceZone })),
-    );
+    referencePriceOf: ReferencePriceLookup;
+  }): CompliancePurchaseOrder {
+    const { order, ...context } = request;
+    const lines = order.lines.map((line) => this.toLine({ line, ...context }));
     return {
       poDraftId: order.id,
       supplierId: order.supplierId,
@@ -203,27 +206,15 @@ export class ComplianceService {
    * ceiling is missing would stop the whole check over one unpriced commodity
    * (DATA.md §3).
    */
-  private async toLine(request: {
+  private toLine(request: {
     line: PurchaseOrderLine;
     codeById: Map<string, string>;
     ctx: ToolContext;
-    priceZone: number;
-  }): Promise<CompliancePurchaseOrderLine> {
-    const { line, codeById, ctx, priceZone } = request;
-    const ingredientCode = codeById.get(line.ingredientId) ?? line.ingredientId;
-    const at = line.serviceDate === null ? ctx.asOf : new Date(`${line.serviceDate}T00:00:00.000Z`);
-
-    let referencePriceRupiah: bigint | null = null;
-    let referencePriceKind: 'HET' | 'HAP' | null = null;
-    try {
-      const price = await this.rules.getReferencePrice(ingredientCode, priceZone, at);
-      referencePriceRupiah = price.priceRupiah;
-      referencePriceKind = price.kind;
-    } catch (error) {
-      if (!(error instanceof RuleConfigError && error.code === 'REFERENCE_PRICE_NOT_FOUND')) {
-        throw error;
-      }
-    }
+    referencePriceOf: ReferencePriceLookup;
+  }): CompliancePurchaseOrderLine {
+    const { line, codeById, ctx, referencePriceOf } = request;
+    const ingredientCode = codeOf(line, codeById);
+    const price = referencePriceOf(ingredientCode, pricedAt(line, ctx));
 
     return {
       lineId: line.lineId,
@@ -233,8 +224,8 @@ export class ComplianceService {
       unitPriceRupiah: BigInt(line.unitPriceRupiah),
       lineTotalRupiah: BigInt(line.lineTotalRupiah),
       channel: line.channel,
-      referencePriceRupiah,
-      referencePriceKind,
+      referencePriceRupiah: price?.priceRupiah ?? null,
+      referencePriceKind: price?.kind ?? null,
       serviceDate: line.serviceDate,
     };
   }
@@ -357,13 +348,8 @@ export class ComplianceService {
     }
 
     const localSupplierIds = await this.repository.findLocalSupplierIds(ctx.sppgId);
-    const entries = await Promise.all(
-      codes.map(async (code) => {
-        const selling = await this.market.suppliersSelling(localSupplierIds, code);
-        return [code, [...selling].sort()] as const;
-      }),
-    );
-    return Object.fromEntries(entries);
+    const sellers = await this.market.sellersByIngredient(localSupplierIds, codes);
+    return Object.fromEntries(codes.map((code) => [code, [...(sellers.get(code) ?? [])].sort()]));
   }
 
   // ------------------------------------------------------------ SETTLE
@@ -426,4 +412,18 @@ export class ComplianceService {
     }
     return total;
   }
+}
+
+/** The commodity code of a line; its id when the catalogue does not know it. */
+function codeOf(line: PurchaseOrderLine, codeById: ReadonlyMap<string, string>): string {
+  return codeById.get(line.ingredientId) ?? line.ingredientId;
+}
+
+/** The date a line is priced at: its service date, or the run's own day. */
+function pricedAt(line: PurchaseOrderLine, ctx: ToolContext): Date {
+  return line.serviceDate === null ? ctx.asOf : new Date(`${line.serviceDate}T00:00:00.000Z`);
+}
+
+function latest(dates: readonly Date[]): Date {
+  return new Date(Math.max(0, ...dates.map((date) => date.getTime())));
 }

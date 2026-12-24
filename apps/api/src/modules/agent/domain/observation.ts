@@ -14,6 +14,7 @@
 import type { ToolName } from '@dapurjaga/shared';
 
 import type { LlmContent } from './llm-port.js';
+import { digestToolResult } from './observation-digest.js';
 
 export interface ToolObservation {
   ok: boolean;
@@ -70,6 +71,10 @@ export function retryExhaustedObservation(toolName: ToolName, attempts: number):
  * `role: 'user'` is what the Gemini API expects for a function response: the
  * tool result arrives as the user side of the exchange, which is also the
  * honest description of it — the orchestrator, not the model, is speaking.
+ *
+ * A large answer goes in as its digest (KAN-43). Done here, where the live loop
+ * and the replay meet, so neither can show the model something the other did
+ * not. An error or a refusal is short and travels whole.
  */
 export function toFunctionResponseContent(
   toolName: string,
@@ -77,8 +82,15 @@ export function toFunctionResponseContent(
 ): LlmContent {
   return {
     role: 'user',
-    parts: [{ functionResponse: { name: toolName, response: observation.payload } }],
+    parts: [{ functionResponse: { name: toolName, response: readableBy(toolName, observation) } }],
   };
+}
+
+function readableBy(toolName: string, observation: ToolObservation): Record<string, unknown> {
+  const { payload } = observation;
+  return observation.ok && 'hasil' in payload
+    ? { ...payload, hasil: digestToolResult(toolName, payload.hasil) }
+    : payload;
 }
 
 /** A plain instruction from the orchestrator, such as the plan retry. */

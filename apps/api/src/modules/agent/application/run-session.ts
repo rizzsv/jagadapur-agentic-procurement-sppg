@@ -1,7 +1,7 @@
 import type { AgentPlan, ToolName } from '@dapurjaga/shared';
 
 import type { ToolContext } from '../../tools/domain/context.js';
-import type { LlmContent } from '../domain/llm-port.js';
+import type { LastToolCall, LlmContent, RunView } from '../domain/llm-port.js';
 import type { ResumedConversation, StoredStep } from '../domain/resume.js';
 import {
   EMPTY_RUN_FACTS,
@@ -28,6 +28,9 @@ export interface RunInput {
 /** How a stored closing reminder is recognised when a run is resumed. */
 export const REMINDER_KIND = 'PENGINGAT';
 
+/** The steps that are one model turn each. */
+const MODEL_STEP_TYPES: readonly string[] = ['PLAN', 'MODEL_MESSAGE', 'TOOL_CALL'];
+
 /**
  * One run's mutable state, kept out of the orchestrator so the loop reads as a
  * loop and not as bookkeeping.
@@ -49,8 +52,11 @@ export class RunSession {
   public acting = false;
   public summaryRequested = false;
   public plan: AgentPlan | null = null;
-  /** Whether a human has approved the gate this run asked for. */
-  public gateApproved = false;
+  /** What a human decided about the gate this run asked for. */
+  public gate: RunView['gate'] = 'NONE';
+  public lastCall: LastToolCall | null = null;
+  /** Model turns taken, every resume of the run included. */
+  public turnCount = 0;
   /** Times the model has been told the run may not close yet. */
   public reminderCount = 0;
   /** Set once the primary model has failed in this run (KAN-28 decision 7). */
@@ -60,7 +66,7 @@ export class RunSession {
   private readonly failures = new Map<ToolName, number>();
 
   public constructor(
-    input: RunInput,
+    private readonly input: RunInput,
     private readonly startedAt: Date,
   ) {
     this.runId = input.runId;
@@ -110,8 +116,27 @@ export class RunSession {
         this.observeFacts(toolName, args, readToolData(result));
       }
     }
+    const turns = steps.filter((step) => MODEL_STEP_TYPES.includes(step.type));
+    this.turnCount = turns.length;
+    this.model = turns.at(-1)?.model ?? '';
     this.reminderCount = steps.filter((step) => isReminder(step)).length;
     this.useFallback = steps.some((step) => isFallbackModel(step.model ?? null, models));
+  }
+
+  /** The run as a planner that is not a language model reads it. */
+  public view(): RunView {
+    return {
+      runId: this.runId,
+      sppgId: this.ctx.sppgId,
+      goal: this.input.goal,
+      serviceDates: this.input.serviceDates,
+      turnIndex: this.turnCount,
+      acting: this.acting,
+      gate: this.gate,
+      lastCall: this.lastCall,
+      sourcing: this.sourcing,
+      model: this.model,
+    };
   }
 
   public countToolCall(): void {

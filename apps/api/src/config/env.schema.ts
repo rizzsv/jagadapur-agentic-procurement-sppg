@@ -45,6 +45,12 @@ const commaSeparatedOrigins = z
   )
   .pipe(z.array(originSchema).min(1, 'WEB_ORIGINS harus memuat minimal satu origin'));
 
+/** Optional text where `NAME=`, as `.env.example` ships it, means unset. */
+const optionalText = z.preprocess(
+  (value) => (value === '' ? undefined : value),
+  z.string().min(1).optional(),
+);
+
 /**
  * The development JWT secret, which is not a secret and says so.
  *
@@ -105,7 +111,13 @@ export const EnvSchema = z
     AGENT_MAX_RUN_SECONDS: z.coerce.number().int().min(10).max(1_800).default(300),
     GEMINI_MODEL: z.string().min(1).default('gemini-3.8-flash'),
     GEMINI_FALLBACK_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
-    GEMINI_API_KEY: z.string().min(1).optional(),
+    /** Needed in `live` only: the other modes never build a Gemini client. */
+    GEMINI_API_KEY: optionalText,
+    /**
+     * The recorded run `AGENT_MODE=replay` plays back (KAN-43). Empty means the
+     * kitchen's latest live run that reached G1.
+     */
+    REPLAY_SOURCE_RUN_ID: optionalText,
 
     /**
      * How long the model may think before answering (KAN-21).

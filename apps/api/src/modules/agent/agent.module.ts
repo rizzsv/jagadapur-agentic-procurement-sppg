@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { ConfigService } from '../../config/config.service.js';
 import { ApprovalModule } from '../approval/approval.module.js';
 import { AuditModule } from '../audit/audit.module.js';
 import { AuthModule } from '../auth/auth.module.js';
@@ -16,7 +17,7 @@ import { AgentRunService } from './application/agent-run.service.js';
 import { Orchestrator } from './application/orchestrator.js';
 import { AgentRunRepository } from './infrastructure/agent-run.repository.js';
 import { AgentRuntime, LLM_PORT } from './infrastructure/agent-runtime.js';
-import { GeminiLlmAdapter } from './infrastructure/gemini-llm.adapter.js';
+import { createLlm } from './infrastructure/create-llm.js';
 import { AgentRunController } from './presentation/agent-run.controller.js';
 
 /**
@@ -39,8 +40,7 @@ import { AgentRunController } from './presentation/agent-run.controller.js';
   controllers: [AgentRunController],
   providers: [
     AgentRunRepository,
-    GeminiLlmAdapter,
-    { provide: LLM_PORT, useExisting: GeminiLlmAdapter },
+    { provide: LLM_PORT, inject: [ConfigService, AgentRunRepository], useFactory: createLlm },
     AgentRuntime,
     AgentRunSupport,
     AgentHistoryReader,

@@ -2,7 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import { ConfigService } from '../../../config/config.service.js';
 import type { Env } from '../../../config/env.schema.js';
-import { LlmError, type LlmPort } from '../domain/llm-port.js';
+import type { LlmPort } from '../domain/llm-port.js';
 
 import { AgentRuntime } from './agent-runtime.js';
 
@@ -29,21 +29,15 @@ describe('AgentRuntime', () => {
     expect(runtime.limits).toEqual({ maxToolCalls: 12, maxRunMs: 90_000 });
   });
 
-  it('mengizinkan mode live', () => {
-    expect(() => {
-      runtimeWith({ AGENT_MODE: 'live' }).assertModeSupported();
-    }).not.toThrow();
-  });
-
-  it.each(['replay', 'manual'] as const)('menolak mode %s dengan sebutan tugasnya', (mode) => {
-    // A named refusal, not a silent fall through to `live`: that would call a
-    // paid API because an environment variable was misspelled.
+  it.each([
+    ['live', 'model-utama', 2, 'LIVE'],
+    ['manual', 'manual', 0, 'MANUAL'],
+    ['replay', 'replay', 2, 'REPLAY'],
+  ] as const)('mode %s: model, putaran perbaikan, dan mode run', (mode, model, rounds, runMode) => {
+    // Manual has nobody to think of a repair, so a failed rule ends the run.
     const runtime = runtimeWith({ AGENT_MODE: mode });
-    expect(() => {
-      runtime.assertModeSupported();
-    }).toThrow(LlmError);
-    expect(() => {
-      runtime.assertModeSupported();
-    }).toThrow(/T-54/u);
+    expect(runtime.model).toBe(model);
+    expect(runtime.maxRepairRounds).toBe(rounds);
+    expect(runtime.runMode).toBe(runMode);
   });
 });

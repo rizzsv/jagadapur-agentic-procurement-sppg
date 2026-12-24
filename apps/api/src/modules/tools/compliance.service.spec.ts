@@ -32,8 +32,6 @@ const CTX: ToolContext = {
   runId: null,
 };
 
-const NO_PRICE = new RuleConfigError('REFERENCE_PRICE_NOT_FOUND', 'tidak ada harga acuan');
-
 function referencePrice(priceRupiah: bigint): ReferencePriceRow {
   return {
     kind: 'HAP',
@@ -118,7 +116,8 @@ function fakeRepository(data: FakeData): ComplianceRepository {
 
 function fakeMarket(): SourcingDataService {
   return {
-    suppliersSelling: (supplierIds: readonly string[]) => Promise.resolve(new Set(supplierIds)),
+    sellersByIngredient: (supplierIds: readonly string[], codes: readonly string[]) =>
+      Promise.resolve(new Map(codes.map((code) => [code, new Set(supplierIds)]))),
   } as unknown as SourcingDataService;
 }
 
@@ -126,7 +125,7 @@ describe('ComplianceService', () => {
   it('should answer NOTHING_TO_CHECK when the period has no draft purchase orders', async () => {
     const rules = {
       getByVersion: () => Promise.resolve(ruleConfig(1)),
-      getReferencePrice: () => Promise.reject(NO_PRICE),
+      getReferencePrices: () => Promise.resolve(() => null),
     } as unknown as RulesService;
     const service = new ComplianceService(fakeRepository({}), rules, fakeMarket());
 
@@ -142,7 +141,7 @@ describe('ComplianceService', () => {
     const rules = {
       getByVersion,
       getActive,
-      getReferencePrice: () => Promise.reject(NO_PRICE),
+      getReferencePrices: () => Promise.resolve(() => null),
     } as unknown as RulesService;
     const service = new ComplianceService(fakeRepository({}), rules, fakeMarket());
 
@@ -157,7 +156,7 @@ describe('ComplianceService', () => {
     // that caps it at 2.000, and the menu serves 2.400.
     const rules = {
       getByVersion: () => Promise.resolve(ruleConfig(2, { maxPortionsPerDay: 2000 })),
-      getReferencePrice: () => Promise.reject(NO_PRICE),
+      getReferencePrices: () => Promise.resolve(() => null),
     } as unknown as RulesService;
     const service = new ComplianceService(
       fakeRepository({
@@ -187,7 +186,7 @@ describe('ComplianceService', () => {
   it('should report a missing reference price as a warning rather than failing the read', async () => {
     const rules = {
       getByVersion: () => Promise.resolve(ruleConfig(1)),
-      getReferencePrice: () => Promise.reject(NO_PRICE),
+      getReferencePrices: () => Promise.resolve(() => null),
     } as unknown as RulesService;
     const service = new ComplianceService(
       fakeRepository({
@@ -213,7 +212,7 @@ describe('ComplianceService', () => {
   it('should use the resolved ceiling when a reference price exists', async () => {
     const rules = {
       getByVersion: () => Promise.resolve(ruleConfig(1)),
-      getReferencePrice: () => Promise.resolve(referencePrice(32_000n)),
+      getReferencePrices: () => Promise.resolve(() => referencePrice(32_000n)),
     } as unknown as RulesService;
     const service = new ComplianceService(
       fakeRepository({
@@ -241,7 +240,7 @@ describe('ComplianceService', () => {
   it('should let an unexpected reference-price error escape rather than swallow it', async () => {
     const rules = {
       getByVersion: () => Promise.resolve(ruleConfig(1)),
-      getReferencePrice: () =>
+      getReferencePrices: () =>
         Promise.reject(new RuleConfigError('RULE_PARAMS_INVALID', 'baris parameter rusak')),
     } as unknown as RulesService;
     const service = new ComplianceService(
@@ -352,7 +351,7 @@ describe('ComplianceService', () => {
   it("should budget a day from the menu's recorded portion split", async () => {
     const rules = {
       getByVersion: () => Promise.resolve(ruleConfig(1)),
-      getReferencePrice: () => Promise.reject(NO_PRICE),
+      getReferencePrices: () => Promise.resolve(() => null),
     } as unknown as RulesService;
     const service = new ComplianceService(
       fakeRepository({
@@ -405,7 +404,7 @@ describe('ComplianceService', () => {
   it('should refuse to judge a day whose menu records no portion split', async () => {
     const rules = {
       getByVersion: () => Promise.resolve(ruleConfig(1)),
-      getReferencePrice: () => Promise.reject(NO_PRICE),
+      getReferencePrices: () => Promise.resolve(() => null),
     } as unknown as RulesService;
     const service = new ComplianceService(
       fakeRepository({
@@ -453,7 +452,7 @@ describe('ComplianceService', () => {
   it('should refuse to judge a day whose split does not add up to its portions', async () => {
     const rules = {
       getByVersion: () => Promise.resolve(ruleConfig(1)),
-      getReferencePrice: () => Promise.reject(NO_PRICE),
+      getReferencePrices: () => Promise.resolve(() => null),
     } as unknown as RulesService;
     const service = new ComplianceService(
       fakeRepository({
@@ -503,7 +502,7 @@ describe('ComplianceService', () => {
   it('should produce no R5 finding when the drafts carry no service date', async () => {
     const rules = {
       getByVersion: () => Promise.resolve(ruleConfig(1)),
-      getReferencePrice: () => Promise.reject(NO_PRICE),
+      getReferencePrices: () => Promise.resolve(() => null),
     } as unknown as RulesService;
     const service = new ComplianceService(
       fakeRepository({
@@ -539,7 +538,7 @@ describe('ComplianceService', () => {
   it('should ignore a menu day whose items are malformed rather than stop the check', async () => {
     const rules = {
       getByVersion: () => Promise.resolve(ruleConfig(1)),
-      getReferencePrice: () => Promise.reject(NO_PRICE),
+      getReferencePrices: () => Promise.resolve(() => null),
     } as unknown as RulesService;
     const service = new ComplianceService(
       fakeRepository({

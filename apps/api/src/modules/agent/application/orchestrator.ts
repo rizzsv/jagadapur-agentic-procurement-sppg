@@ -17,15 +17,14 @@ import {
   MAX_ARGUMENT_RETRIES_PER_STEP,
   MAX_CLOSING_REMINDERS,
   MAX_PLAN_RETRIES,
-  MAX_REPAIR_ROUNDS,
   MAX_REPLANS_AFTER_REJECTION,
 } from '../domain/limits.js';
 import {
   LlmError,
+  RunStopError,
   type LlmContent,
   type LlmFunctionCall,
   type LlmTurnResult,
-  type LlmUsage,
 } from '../domain/llm-port.js';
 import {
   approvalDecisionObservation,
@@ -116,6 +115,31 @@ interface StopCause {
   code: RunStopCode | null;
 }
 
+/** What a step's model turn cost, on a step no model produced. */
+const NO_TURN_COST = {
+  promptTokens: null,
+  responseTokens: null,
+  thoughtTokens: null,
+  modelDurationMs: null,
+  quotaWaitMs: null,
+} as const;
+
+/**
+ * What the turn behind a step cost, in tokens and in time.
+ *
+ * On every step a model produced, tool calls included: those are the rows that
+ * spend a run's tokens and its thinking time (KAN-21 decision 4).
+ */
+function turnCost(turn: LlmTurnResult, session: RunSession) {
+  return {
+    promptTokens: turn.usage?.promptTokens ?? null,
+    responseTokens: turn.usage?.responseTokens ?? null,
+    thoughtTokens: turn.usage?.thoughtTokens ?? null,
+    modelDurationMs: session.lastTurnMs,
+    quotaWaitMs: turn.quotaWaitMs ?? 0,
+  };
+}
+
 /** The phase a run works in for this checkpoint. EXECUTE arrives with T-39. */
 const WORKING_PHASE: AgentPhase = 'SOURCE';
 
@@ -140,7 +164,6 @@ export class Orchestrator {
   public async run(input: RunInput, emit: Emit): Promise<RunOutcome> {
     const session = new RunSession(input, this.runtime.clock());
     try {
-      this.runtime.assertModeSupported();
       const plan = await this.plan(session, emit);
       await this.runs.setStatus(session.runId, transition('PLANNING', 'RUNNING'), WORKING_PHASE);
       session.startActing(plan);
@@ -190,9 +213,7 @@ export class Orchestrator {
         startedAt: session.lastTurnStartedAt,
         durationMs: session.lastTurnMs,
         model: turn.model,
-        promptTokens: turn.usage?.promptTokens ?? null,
-        responseTokens: turn.usage?.responseTokens ?? null,
-        thoughtTokens: turn.usage?.thoughtTokens ?? null,
+        ...turnCost(turn, session),
         // The planning turn's own event is `AGENT_PLAN_CREATED`, written with
         // the plan below. A rejected attempt writes no event: nothing changed.
         audit: null,
@@ -254,8 +275,7 @@ export class Orchestrator {
         call,
         allowed,
         emit,
-        turnContent: turn.content,
-        usage: turn.usage,
+        turn,
       });
       if (ended !== null) {
         return ended;
@@ -280,11 +300,10 @@ export class Orchestrator {
   public async resume(input: ResumeInput, emit: Emit): Promise<RunOutcome> {
     const session = new RunSession(input, this.runtime.clock());
     try {
-      this.runtime.assertModeSupported();
       const stored = await this.runs.findStepsForResume(input.runId);
       const replayed = rebuildConversation(stored);
       session.restore(replayed, stored, this.runtime);
-      session.gateApproved = input.approval.approved;
+      session.gate = input.approval.approved ? 'APPROVED' : 'REJECTED';
 
       await this.runs.setStatus(session.runId, transition('RESUMABLE', 'RUNNING'), WORKING_PHASE);
       await this.tell(session, 'KEPUTUSAN_APPROVAL', approvalDecisionObservation(input.approval));
@@ -319,18 +338,13 @@ export class Orchestrator {
     call: LlmFunctionCall;
     allowed: ReadonlySet<ToolName>;
     emit: Emit;
-    /** The model turn that made this call, kept so a resume can replay it. */
-    turnContent: LlmContent;
     /**
-     * What the turn that made this call cost.
-     *
-     * Recorded on the step, which it was not before: every tool-call row said
-     * `promptTokens: null`, so a run's tokens and its thinking time were
-     * invisible on exactly the eight rows that spend them (KAN-21 decision 4).
+     * The model turn that made this call: its content, kept so a resume can
+     * replay it, and what it cost.
      */
-    usage: LlmUsage | null;
+    turn: LlmTurnResult;
   }): Promise<RunOutcome | null> {
-    const { session, call, emit } = request;
+    const { session, call, emit, turn } = request;
     const sequence = session.nextSequence();
 
     emit({
@@ -345,6 +359,12 @@ export class Orchestrator {
     const startedAt = this.runtime.clock().getTime();
     const observation = await this.observe(session, call, request.allowed);
     const durationMs = Math.max(0, this.runtime.clock().getTime() - startedAt);
+    session.lastCall = {
+      sequence,
+      toolName: call.name,
+      errorCode: observation.ok ? null : readCode(observation),
+      errorMessage: observation.ok ? null : readMessage(observation),
+    };
 
     await this.runs.recordStep({
       agentRunId: session.runId,
@@ -357,16 +377,14 @@ export class Orchestrator {
       // was fine while nothing resumed: a paused run replays the conversation
       // off these rows, and a function call rebuilt from its arguments loses
       // the thought signature Gemini then refuses (AI_AGENT.md §6, T-38).
-      modelContent: request.turnContent,
+      modelContent: turn.content,
       isError: !observation.ok,
       errorCode: observation.ok ? null : readCode(observation),
       errorMessage: observation.ok ? null : readMessage(observation),
       startedAt: new Date(startedAt),
       durationMs,
       model: session.model,
-      promptTokens: request.usage?.promptTokens ?? null,
-      responseTokens: request.usage?.responseTokens ?? null,
-      thoughtTokens: request.usage?.thoughtTokens ?? null,
+      ...turnCost(turn, session),
       audit: this.toolAudit({ session, call, observation, durationMs }),
     });
 
@@ -388,17 +406,19 @@ export class Orchestrator {
     // run, but every one of them is answered: a `functionCall` left without a
     // `functionResponse` makes the *next* request illegal, and the run would
     // then die on a 400 that names none of this (KAN-21).
-    for (const name of unrunCallNames(request.turnContent, call.name)) {
+    for (const name of unrunCallNames(turn.content, call.name)) {
       session.push(toFunctionResponseContent(name, declinedObservation(name)));
     }
 
-    if (repairsExhausted(session.sourcing)) {
+    const { maxRepairRounds } = this.runtime;
+    if (repairsExhausted(session.sourcing, maxRepairRounds)) {
+      const tried =
+        maxRepairRounds === 0
+          ? 'Aturan gagal, dan mode ini tidak mencoba memperbaikinya.'
+          : `Aturan masih gagal setelah ${String(maxRepairRounds)} putaran perbaikan.`;
       return this.stop(
         session,
-        {
-          code: 'RULE_FAILED',
-          reason: `Aturan masih gagal setelah ${String(MAX_REPAIR_ROUNDS)} putaran perbaikan. ${describeCompliance(session.sourcing)}`,
-        },
+        { code: 'RULE_FAILED', reason: `${tried} ${describeCompliance(session.sourcing)}` },
         emit,
       );
     }
@@ -524,7 +544,8 @@ export class Orchestrator {
     session.clearFailures(call.name);
     session.observeFacts(call.name, call.args, outcome.data);
     const observation = successObservation(outcome.data);
-    if (call.name === 'check_compliance' && rulesFailed(session.sourcing)) {
+    const mayRepair = this.runtime.maxRepairRounds > 0;
+    if (call.name === 'check_compliance' && mayRepair && rulesFailed(session.sourcing)) {
       observation.payload.petunjuk = repairGuidance(session.sourcing);
     }
     return observation;
@@ -543,7 +564,7 @@ export class Orchestrator {
     turn: LlmTurnResult,
     emit: Emit,
   ): Promise<RunOutcome | null> {
-    if (session.gateApproved) {
+    if (session.gate === 'APPROVED') {
       return this.complete(session, turn, emit);
     }
 
@@ -596,9 +617,7 @@ export class Orchestrator {
       startedAt: this.runtime.clock(),
       durationMs: 0,
       model: null,
-      promptTokens: null,
-      responseTokens: null,
-      thoughtTokens: null,
+      ...NO_TURN_COST,
       audit: null,
     });
   }
@@ -670,6 +689,9 @@ export class Orchestrator {
   }
 
   private async fail(session: RunSession, error: unknown, emit: Emit): Promise<RunOutcome> {
+    if (error instanceof RunStopError) {
+      return this.stop(session, { reason: error.message, code: error.code }, emit);
+    }
     // A run that is out of time stopped; it did not fail.
     //
     // The limit used to be checked only between turns, so a turn that hung for
@@ -747,7 +769,9 @@ export class Orchestrator {
       // say (AI_AGENT.md §2, KAN-21 decision 3).
       budgetMs: this.remainingMs(session, startedAt),
       useFallback: session.useFallback,
+      run: session.view(),
     });
+    session.turnCount += 1;
     session.lastTurnMs = Math.max(0, this.runtime.clock().getTime() - startedAt.getTime());
     // An empty turn is not sent back: the API refuses a turn with no parts.
     if (!isEmptyTurn(result.content)) {
@@ -785,9 +809,7 @@ export class Orchestrator {
       startedAt: session.lastTurnStartedAt,
       durationMs: session.lastTurnMs,
       model: turn.model,
-      promptTokens: turn.usage?.promptTokens ?? null,
-      responseTokens: turn.usage?.responseTokens ?? null,
-      thoughtTokens: turn.usage?.thoughtTokens ?? null,
+      ...turnCost(turn, session),
       // No event: a model message changes nothing. The run's own ending is
       // recorded by `finishRun`.
       audit: null,

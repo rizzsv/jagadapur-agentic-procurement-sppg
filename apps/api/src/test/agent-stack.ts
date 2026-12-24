@@ -1,0 +1,90 @@
+import type { PrismaClient } from '../generated/prisma/client.js';
+import type { PrismaService } from '../prisma/prisma.service.js';
+import { AgentHistoryReader } from '../modules/agent/application/agent-history.reader.js';
+import { AgentEventBus } from '../modules/agent/infrastructure/agent-event.bus.js';
+import { AgentRunRepository } from '../modules/agent/infrastructure/agent-run.repository.js';
+import { ApprovalSupport } from '../modules/approval/application/approval-support.js';
+import { ApprovalToolsService } from '../modules/approval/application/approval-tools.service.js';
+import { ApprovalService } from '../modules/approval/application/approval.service.js';
+import {
+  ApprovalPayloadRegistry,
+  G1PayloadBuilder,
+} from '../modules/approval/application/payload-builder.js';
+import { ApprovalSourceRepository } from '../modules/approval/infrastructure/approval-source.repository.js';
+import { ApprovalRepository } from '../modules/approval/infrastructure/approval.repository.js';
+import type { AuditService } from '../modules/audit/application/audit.service.js';
+import { realAudit } from '../modules/audit/test-doubles.js';
+import { MockMarketplaceService } from '../modules/mock/marketplace.service.js';
+import { MockPriceService } from '../modules/mock/mock-price.service.js';
+import { MockRuntime } from '../modules/mock/mock-runtime.js';
+import { MockStateStore } from '../modules/mock/mock-state.store.js';
+import { MockRepository } from '../modules/mock/mock.repository.js';
+import { MockSupplierPortalService } from '../modules/mock/supplier-portal.service.js';
+import { QuoteRepository } from '../modules/quote/quote.repository.js';
+import { QuoteService } from '../modules/quote/quote.service.js';
+import { RulesRepository } from '../modules/rules/rules.repository.js';
+import { RulesService } from '../modules/rules/rules.service.js';
+import { AllocationRepository } from '../modules/tools/allocation.repository.js';
+import { AllocationService } from '../modules/tools/allocation.service.js';
+import { ComplianceRepository } from '../modules/tools/compliance.repository.js';
+import { ComplianceService } from '../modules/tools/compliance.service.js';
+import { ReadToolsService } from '../modules/tools/read-tools.service.js';
+import { SourcingDataService } from '../modules/tools/sourcing-data.service.js';
+import { SourcingToolsService } from '../modules/tools/sourcing-tools.service.js';
+import { ToolRegistryService } from '../modules/tools/tool-registry.service.js';
+import { ToolsRepository } from '../modules/tools/tools.repository.js';
+
+export interface AgentStack {
+  audit: AuditService;
+  rules: RulesService;
+  tools: ToolRegistryService;
+  runs: AgentRunRepository;
+  history: AgentHistoryReader;
+}
+
+/**
+ * Everything an agent run touches except the model, over one real database.
+ *
+ * Assembled by hand and wired as `ToolsModule` wires it, the gate's own tool
+ * included. One pinned clock for all of it, so an approval's twelve hours and a
+ * quote's validity are counted from the run's day and not from today.
+ */
+export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
+  const db = prisma as unknown as PrismaService;
+  const clock = (): Date => now;
+  const audit = realAudit(db, clock);
+  const rules = new RulesService(new RulesRepository(db));
+
+  const mockRepository = new MockRepository(db);
+  const prices = new MockPriceService(rules);
+  const portal = new MockSupplierPortalService(
+    mockRepository,
+    prices,
+    new MockRuntime(new MockStateStore(), { now: clock }),
+  );
+  const market = new SourcingDataService(
+    new MockMarketplaceService(mockRepository, prices),
+    portal,
+  );
+
+  const approvalSource = new ApprovalSourceRepository(db);
+  const approvals = new ApprovalService(
+    new ApprovalRepository(db, audit),
+    approvalSource,
+    new ApprovalSupport(
+      new ApprovalPayloadRegistry({ G1: new G1PayloadBuilder(approvalSource) }),
+      new AgentEventBus(() => undefined),
+      clock,
+    ),
+  );
+
+  const tools = new ToolRegistryService([
+    new ReadToolsService(new ToolsRepository(db), rules, market),
+    new SourcingToolsService(new QuoteService(new QuoteRepository(db, audit), portal)),
+    new AllocationService(new ToolsRepository(db), new AllocationRepository(db, audit), rules),
+    new ComplianceService(new ComplianceRepository(db, audit), rules, market),
+    new ApprovalToolsService(approvals),
+  ]);
+  const runs = new AgentRunRepository(db, audit);
+  return { audit, rules, tools, runs, history: new AgentHistoryReader(runs, audit) };
+}

@@ -24,6 +24,7 @@ import {
 import { z } from 'zod';
 
 import { MAX_REPAIR_ROUNDS } from './limits.js';
+import { isPositiveQuantity } from './observation-digest.js';
 
 /** One rule that is in the way, and the commodities it is in the way of. */
 export interface RuleFailure {
@@ -46,12 +47,24 @@ export interface SourcingProgress {
   draftsChanged: boolean;
   /** Reallocate-and-recheck rounds spent after a failed check. */
   repairRounds: number;
+  /** Tools that have answered at least once, for the rule-based planner. */
+  completedTools: readonly string[];
+  /** What the last `compute_requirements` found short, or null before it. */
+  shortfall: { ingredientCodes: readonly string[]; truncated: boolean } | null;
+  /** Commodities an RFQ of this run has already asked about. */
+  askedCodes: readonly string[];
+  /** The last `allocate_suppliers` status, or null before it. */
+  allocationStatus: string | null;
 }
 
 export const INITIAL_SOURCING_PROGRESS: SourcingProgress = {
   compliance: null,
   draftsChanged: false,
   repairRounds: 0,
+  completedTools: [],
+  shortfall: null,
+  askedCodes: [],
+  allocationStatus: null,
 };
 
 const FAILING_VERDICTS: readonly ComplianceVerdict[] = ['NEEDS_EXCEPTION', 'BLOCKED'];
@@ -67,14 +80,64 @@ const ComplianceResultSchema = z.looseObject({
   truncated: z.boolean().default(false),
 });
 
+const RequirementsSchema = z.looseObject({
+  truncated: z.boolean(),
+  lines: z.array(z.looseObject({ ingredientCode: z.string(), shortfall: z.string() })),
+});
+const RfqArgsSchema = z.looseObject({ ingredientCodes: z.array(z.string()) });
+const AllocationSchema = z.looseObject({ status: z.string() });
+
+interface SuccessfulCall {
+  toolName: string;
+  args: unknown;
+  data: unknown;
+}
+
 /** One successful tool call, folded into the state. */
 export function observeSourcing(
   progress: SourcingProgress,
-  call: { toolName: string; args: unknown; data: unknown },
+  call: SuccessfulCall,
 ): SourcingProgress {
-  if (call.toolName === 'allocate_suppliers') {
-    return { ...progress, draftsChanged: true };
+  return observeCompliance(observeWork(progress, call), call);
+}
+
+/** What has been done so far, whatever the rules made of it. */
+function observeWork(progress: SourcingProgress, call: SuccessfulCall): SourcingProgress {
+  const next = {
+    ...progress,
+    completedTools: [...new Set([...progress.completedTools, call.toolName])],
+  };
+  if (call.toolName === 'compute_requirements') {
+    const parsed = RequirementsSchema.safeParse(call.data);
+    return parsed.success
+      ? {
+          ...next,
+          shortfall: {
+            ingredientCodes: parsed.data.lines
+              .filter((line) => isPositiveQuantity(line.shortfall))
+              .map((line) => line.ingredientCode),
+            truncated: parsed.data.truncated,
+          },
+        }
+      : next;
   }
+  if (call.toolName === 'request_quotes') {
+    const parsed = RfqArgsSchema.safeParse(call.args);
+    const codes = parsed.success ? parsed.data.ingredientCodes : [];
+    return { ...next, askedCodes: [...new Set([...progress.askedCodes, ...codes])] };
+  }
+  if (call.toolName === 'allocate_suppliers') {
+    const parsed = AllocationSchema.safeParse(call.data);
+    return {
+      ...next,
+      draftsChanged: true,
+      allocationStatus: parsed.success ? parsed.data.status : null,
+    };
+  }
+  return next;
+}
+
+function observeCompliance(progress: SourcingProgress, call: SuccessfulCall): SourcingProgress {
   if (call.toolName !== 'check_compliance' || isSettlePhase(call.args)) {
     return progress;
   }
@@ -99,6 +162,7 @@ export function observeSourcing(
   // yet tried.
   const finishedRound = rulesFailed(progress) && progress.draftsChanged;
   return {
+    ...progress,
     compliance,
     draftsChanged: false,
     repairRounds: progress.repairRounds + (finishedRound ? 1 : 0),
@@ -146,10 +210,11 @@ export function rulesPassed(progress: SourcingProgress): boolean {
 }
 
 /** Whether the rules still fail with every repair round spent. */
-export function repairsExhausted(progress: SourcingProgress): boolean {
-  return (
-    rulesFailed(progress) && !progress.draftsChanged && progress.repairRounds >= MAX_REPAIR_ROUNDS
-  );
+export function repairsExhausted(
+  progress: SourcingProgress,
+  maxRounds: number = MAX_REPAIR_ROUNDS,
+): boolean {
+  return rulesFailed(progress) && !progress.draftsChanged && progress.repairRounds >= maxRounds;
 }
 
 /** The last check in one line, every code of it from the tool's own findings. */

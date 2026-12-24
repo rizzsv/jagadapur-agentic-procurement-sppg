@@ -1,5 +1,5 @@
 /**
- * One live agent run against a local database (T-32, fixed in KAN-21).
+ * One real agent run against a local database (T-32, fixed in KAN-21).
  *
  * Deliberately not in CI and not a test. A run here calls Gemini for real,
  * which costs money, needs a key, and fails for reasons that have nothing to do
@@ -20,6 +20,9 @@
  * the simplest fix was to let it compile this file too (TESTING.md §5).
  *
  *   pnpm --filter @dapurjaga/api agent:smoke
+ *
+ * `AGENT_MODE` picks who answers for the model. `manual` and `replay` need no
+ * key and cost nothing, and are held to the same finish line (KAN-43).
  */
 
 import { NestFactory } from '@nestjs/core';
@@ -36,6 +39,7 @@ import {
 } from '../modules/agent/domain/sourcing-progress.js';
 import { AuthRepository } from '../modules/auth/auth.repository.js';
 
+import { describeCost } from './smoke-cost.js';
 import { judgeSmoke } from './smoke-verdict.js';
 
 /** How long to follow the run before giving up on it. */
@@ -52,18 +56,19 @@ type WatchResult = 'GATE_OPENED' | 'ENDED' | 'TIMEOUT';
 async function main(): Promise<number> {
   const logger = new Logger('agent:smoke');
 
-  if (process.env.GEMINI_API_KEY === undefined || process.env.GEMINI_API_KEY === '') {
-    logger.warn(
-      'GEMINI_API_KEY belum diisi, jadi smoke test live dilewati. Isi .env dengan kunci Anda sendiri lalu jalankan lagi.',
-    );
-    return 0;
-  }
   if (process.env.DATABASE_URL === undefined || process.env.DATABASE_URL === '') {
     logger.warn('DATABASE_URL belum diisi. Arahkan ke Postgres lokal yang sudah di-seed (T-23).');
     return 0;
   }
 
   const env = parseEnv(process.env);
+  logger.log(`Mode: ${env.AGENT_MODE}.`);
+  if (env.AGENT_MODE === 'live' && env.GEMINI_API_KEY === undefined) {
+    logger.warn(
+      'GEMINI_API_KEY belum diisi, jadi smoke test live dilewati. Isi .env dengan kunci Anda sendiri, atau jalankan dengan AGENT_MODE=manual.',
+    );
+    return 0;
+  }
   const app = await NestFactory.createApplicationContext(AppModule.forRoot(env), {
     bufferLogs: false,
   });
@@ -141,16 +146,21 @@ function report(
 ): void {
   const { detail, steps, elapsedMs } = run;
   logger.log(
-    `Run selesai: status ${detail.status}, ${String(detail.toolCallCount)} panggilan tool, ${String(detail.steps.length)} langkah tercatat, model ${detail.model}, prompt ${detail.promptVersion}.`,
+    `Run selesai: mode ${detail.mode}, status ${detail.status}, ${String(detail.toolCallCount)} panggilan tool, ${String(detail.steps.length)} langkah tercatat, model ${detail.model}, prompt ${detail.promptVersion}.`,
   );
   logger.log(`Total dari mulai sampai berhenti: ${seconds(elapsedMs)}.`);
 
   for (const step of steps) {
     const tool = step.toolName ?? '—';
     const took = step.durationMs === null ? 'durasi tidak tercatat' : seconds(step.durationMs);
+    // A tool call's own time says nothing about the turn that asked for it.
+    const thinking =
+      step.type === 'TOOL_CALL' && step.modelDurationMs !== null
+        ? `, giliran model ${seconds(step.modelDurationMs)}`
+        : '';
     const failure = step.ok ? '' : ` [${step.errorCode ?? 'GAGAL'}]`;
     logger.log(
-      `  #${String(step.sequence)} ${step.type} ${tool} (${took}) ${step.model ?? 'tanpa model'}${failure}`,
+      `  #${String(step.sequence)} ${step.type} ${tool} (${took}${thinking}) ${step.model ?? 'tanpa model'}${failure}`,
     );
     logger.log(`      ${tokensOf(step)}`);
     logger.log(`      ${step.summary}`);
@@ -159,7 +169,10 @@ function report(
     }
   }
 
-  logger.log(`Giliran paling lambat: ${slowest(steps)}.`);
+  logger.log(`Langkah paling lambat: ${slowest(steps)}.`);
+  for (const line of describeCost(steps)) {
+    logger.log(line);
+  }
 
   // Read back off the stored steps with the orchestrator's own reader, so this
   // is the state the run was judged by and not a second opinion about it.
@@ -171,7 +184,7 @@ function report(
     logger.error(`Alasan gagal: ${detail.errorCode ?? 'RUN_FAILED'} — ${detail.errorMessage}`);
   }
   if (detail.stoppedReason !== null) {
-    logger.warn(`Alasan berhenti: ${detail.errorCode ?? 'BATAS'} — ${detail.stoppedReason}`);
+    logger.warn(`Alasan berhenti: ${detail.errorCode ?? 'tanpa kode'} — ${detail.stoppedReason}`);
   }
 }
 

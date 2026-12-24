@@ -1,4 +1,5 @@
-import { describe, expect, it } from '@jest/globals';
+import { Logger } from '@nestjs/common';
+import { describe, expect, it, jest } from '@jest/globals';
 import {
   ApiError,
   type GenerateContentParameters,
@@ -8,6 +9,8 @@ import {
 import { ConfigService } from '../../../config/config.service.js';
 import type { Env } from '../../../config/env.schema.js';
 import { LLM_ERROR_DETAIL_LIMIT, LlmError, type LlmTurnRequest } from '../domain/llm-port.js';
+
+import { INITIAL_SOURCING_PROGRESS } from '../domain/sourcing-progress.js';
 
 import { GeminiLlmAdapter } from './gemini-llm.adapter.js';
 
@@ -26,6 +29,18 @@ const REQUEST: LlmTurnRequest = {
   tools: [{ name: 'get_menu_plan', description: 'menu', parameters: { type: 'object' } }],
   // No ceiling from the run: these tests are about the adapter's own.
   budgetMs: null,
+  run: {
+    runId: 'run-1',
+    sppgId: 'sppg-1',
+    goal: 'Belanja.',
+    serviceDates: [],
+    turnIndex: 0,
+    acting: false,
+    gate: 'NONE',
+    lastCall: null,
+    sourcing: INITIAL_SOURCING_PROGRESS,
+    model: '',
+  },
 };
 
 function envWith(overrides: Partial<Env> = {}): ConfigService {
@@ -135,6 +150,67 @@ class HangingGemini extends FakeGemini {
 
 function rateLimited(): never {
   throw new ApiError({ message: 'rate limited', status: 429 });
+}
+
+/**
+ * A 429 as the free tier sends it: the SDK puts the whole JSON body in
+ * `message`, with the quota's name and the wait among the details.
+ */
+function quotaExceeded(options: { per: 'Minute' | 'Day' | null; retryDelay?: string }): never {
+  const details: unknown[] = [];
+  if (options.per !== null) {
+    details.push({
+      '@type': 'type.googleapis.com/google.rpc.QuotaFailure',
+      violations: [
+        {
+          quotaMetric:
+            'generativelanguage.googleapis.com/generate_content_free_tier_input_token_count',
+          quotaId: `GenerateContentInputTokensPerModelPer${options.per}-FreeTier`,
+          quotaValue: '250000',
+        },
+      ],
+    });
+  }
+  if (options.retryDelay !== undefined) {
+    details.push({
+      '@type': 'type.googleapis.com/google.rpc.RetryInfo',
+      retryDelay: options.retryDelay,
+    });
+  }
+  throw new ApiError({
+    message: JSON.stringify({
+      error: { code: 429, message: 'You exceeded your current quota.', details },
+    }),
+    status: 429,
+  });
+}
+
+/** An adapter whose clock moves only when it sleeps, so waiting costs no time. */
+class ClockedGemini extends GeminiLlmAdapter {
+  public readonly asked: string[] = [];
+  public readonly slept: number[] = [];
+
+  public constructor(
+    config: ConfigService,
+    private readonly script: (model: string, attempt: number) => GenerateContentResponse,
+  ) {
+    super(
+      config,
+      (ms) => {
+        this.slept.push(ms);
+        return Promise.resolve();
+      },
+      () => this.slept.reduce((sum, ms) => sum + ms, 0),
+    );
+  }
+
+  protected override async send(
+    params: GenerateContentParameters,
+  ): Promise<GenerateContentResponse> {
+    const attempt = this.asked.filter((name) => name === params.model).length;
+    this.asked.push(params.model);
+    return Promise.resolve(this.script(params.model, attempt));
+  }
 }
 
 describe('GeminiLlmAdapter', () => {
@@ -478,5 +554,133 @@ describe('GeminiLlmAdapter', () => {
     const failure: unknown = await adapter.generate(REQUEST).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(LlmError);
     expect((failure as LlmError).retryable).toBe(true);
+  });
+});
+
+describe('GeminiLlmAdapter saat kuota habis (KAN-43)', () => {
+  const PRIMARY = 'model-utama';
+  const FALLBACK = 'model-cadangan';
+  const SAME_MODEL = envWith({ GEMINI_FALLBACK_MODEL: PRIMARY });
+
+  it('menunggu retryDelay lalu berhasil di model utama', async () => {
+    const adapter = new ClockedGemini(envWith(), (_model, attempt) =>
+      attempt === 0 ? quotaExceeded({ per: 'Minute', retryDelay: '37s' }) : answer('pulih'),
+    );
+
+    const result = await adapter.generate({ ...REQUEST, budgetMs: 200_000 });
+
+    expect(result).toMatchObject({ text: 'pulih', usedFallback: false, quotaWaitMs: 37_000 });
+    expect(adapter.asked).toEqual([PRIMARY, PRIMARY]);
+    expect(adapter.slept).toEqual([37_000]);
+  });
+
+  it('pindah ke cadangan kalau sesudah menunggu masih 429', async () => {
+    const adapter = new ClockedGemini(envWith(), (model) =>
+      model === PRIMARY
+        ? quotaExceeded({ per: 'Minute', retryDelay: '12.5s' })
+        : answer('dari cadangan', FALLBACK),
+    );
+
+    const result = await adapter.generate(REQUEST);
+
+    expect(result).toMatchObject({ model: FALLBACK, usedFallback: true, quotaWaitMs: 12_500 });
+    expect(adapter.asked).toEqual([PRIMARY, PRIMARY, FALLBACK]);
+    expect(adapter.slept).toEqual([12_500]);
+  });
+
+  it('langsung pindah ke cadangan pada kuota harian, walau ada retryDelay', async () => {
+    // Google sends a retryDelay with a spent daily quota too. Waiting for it
+    // would only ask the same empty quota again.
+    const adapter = new ClockedGemini(envWith(), (model) =>
+      model === PRIMARY
+        ? quotaExceeded({ per: 'Day', retryDelay: '20s' })
+        : answer('dari cadangan', FALLBACK),
+    );
+
+    const result = await adapter.generate(REQUEST);
+
+    expect(result).toMatchObject({ usedFallback: true, quotaWaitMs: 0 });
+    expect(adapter.asked).toEqual([PRIMARY, FALLBACK]);
+    expect(adapter.slept).toEqual([]);
+  });
+
+  it.each([
+    ['tanpa retryDelay', { per: 'Minute' } as const],
+    ['dengan retryDelay di atas batas', { per: 'Minute', retryDelay: '900s' } as const],
+  ])('menunggu paling lama 60 detik: kuota per menit %s', async (_name, quota) => {
+    const adapter = new ClockedGemini(envWith(), (_model, attempt) =>
+      attempt === 0 ? quotaExceeded(quota) : answer('pulih'),
+    );
+
+    await adapter.generate(REQUEST);
+
+    expect(adapter.slept).toEqual([60_000]);
+  });
+
+  it('tidak menunggu melewati sisa waktu run', async () => {
+    const adapter = new ClockedGemini(envWith(), (model) =>
+      model === PRIMARY
+        ? quotaExceeded({ per: 'Minute', retryDelay: '37s' })
+        : answer('dari cadangan', FALLBACK),
+    );
+
+    const result = await adapter.generate({ ...REQUEST, budgetMs: 30_000 });
+
+    // A wait that would use up the run leaves no time for the answer.
+    expect(adapter.slept).toEqual([]);
+    expect(result.usedFallback).toBe(true);
+  });
+
+  it('juga menunggu sekali di model cadangan, bukan membakar percobaan ulangnya', async () => {
+    const adapter = new ClockedGemini(envWith(), (_model, attempt) =>
+      attempt === 0 ? quotaExceeded({ per: 'Minute', retryDelay: '5s' }) : answer('ok', FALLBACK),
+    );
+
+    const result = await adapter.generate({ ...REQUEST, useFallback: true });
+
+    expect(result.quotaWaitMs).toBe(5_000);
+    expect(adapter.asked).toEqual([FALLBACK, FALLBACK]);
+  });
+
+  it('tidak pindah ke model yang sama: menunggu sekali lalu gagal jujur', async () => {
+    const adapter = new ClockedGemini(SAME_MODEL, () =>
+      quotaExceeded({ per: 'Minute', retryDelay: '10s' }),
+    );
+
+    await expect(adapter.generate(REQUEST)).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+    expect(adapter.asked).toEqual([PRIMARY, PRIMARY]);
+    expect(adapter.slept).toEqual([10_000]);
+  });
+
+  it('tidak mengaku memakai cadangan kalau modelnya sama', async () => {
+    const adapter = new ClockedGemini(SAME_MODEL, (_model, attempt) => {
+      if (attempt === 0) {
+        throw new ApiError({ message: 'server error', status: 503 });
+      }
+      return answer('pulih');
+    });
+
+    // A 5xx still gets its retries, since there is no other model to ask.
+    await expect(adapter.generate(REQUEST)).resolves.toMatchObject({ usedFallback: false });
+  });
+
+  it('memberi peringatan sekali saat start kalau cadangan sama dengan utama', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const adapter = new ClockedGemini(SAME_MODEL, () => answer('ok'));
+      await adapter.generate(REQUEST);
+      await adapter.generate(REQUEST);
+      expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
+        expect.stringContaining(
+          'model cadangan sama dengan model utama, fallback tidak berguna',
+        ) as unknown as string,
+      ]);
+
+      warn.mockClear();
+      expect(new ClockedGemini(envWith(), () => answer('ok')).asked).toEqual([]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

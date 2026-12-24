@@ -77,7 +77,7 @@ export class AgentRunService {
       promptVersion: PROMPT_VERSION,
       model: this.support.runtime.model,
       ruleConfigVersion: rules.version,
-      mode: 'LIVE',
+      mode: this.support.runtime.runMode,
     });
 
     void this.execute({

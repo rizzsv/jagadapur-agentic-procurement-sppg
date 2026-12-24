@@ -5,7 +5,8 @@ import { ToolError } from '../../../tools/domain/errors.js';
 import { toolFailure, type ToolOutcome } from '../../../tools/tool-registry.js';
 import type { ToolRegistryService } from '../../../tools/tool-registry.service.js';
 import type { ToolContext } from '../../../tools/domain/context.js';
-import type { LlmContent, LlmFunctionCall, LlmTurnResult } from '../../domain/llm-port.js';
+import { MAX_REPAIR_ROUNDS } from '../../domain/limits.js';
+import type { LlmContent, LlmFunctionCall, LlmPort, LlmTurnResult } from '../../domain/llm-port.js';
 import type { AgentRunRepository } from '../../infrastructure/agent-run.repository.js';
 import type { AgentRuntime } from '../../infrastructure/agent-runtime.js';
 import { ScriptedLlm, type ScriptedTurn } from '../../infrastructure/scripted-llm.js';
@@ -96,6 +97,8 @@ export interface RecordedStep {
   errorCode: string | null;
   model: string | null;
   startedAt: Date | null;
+  modelDurationMs: number | null;
+  quotaWaitMs: number | null;
   /** The audit event the step carried, if any (T-34). */
   audit: Record<string, unknown> | null;
 }
@@ -120,14 +123,16 @@ export interface Harness {
 
 export interface HarnessOptions {
   turns: readonly ScriptedTurn[];
+  /** Another planner in the model's seat, in place of the script. */
+  llm?: LlmPort;
   /** Answers per tool name; a missing tool behaves as unknown. */
   tools?: Partial<Record<ToolName, () => ToolOutcome>>;
   /** Tools declared in each phase. Defaults to the two the plan uses. */
   declared?: readonly ToolName[];
   limits?: { maxToolCalls: number; maxRunMs: number };
   tickMs?: number;
-  /** Raised instead of running, for the unsupported-mode test. */
-  modeError?: Error;
+  /** Zero is what `AGENT_MODE=manual` runs with. */
+  maxRepairRounds?: number;
 }
 
 /**
@@ -198,6 +203,8 @@ export function buildHarness(options: HarnessOptions): Harness {
         errorCode: (input.errorCode as string | null) ?? null,
         model: (input.model as string | null) ?? null,
         startedAt: (input.startedAt as Date | null) ?? null,
+        modelDurationMs: (input.modelDurationMs as number | null) ?? null,
+        quotaWaitMs: (input.quotaWaitMs as number | null) ?? null,
         audit: (input.audit as Record<string, unknown> | null) ?? null,
       });
       return Promise.resolve();
@@ -224,17 +231,13 @@ export function buildHarness(options: HarnessOptions): Harness {
   } as unknown as ToolRegistryService;
 
   const runtime = {
-    llm: harness.llm,
+    llm: options.llm ?? harness.llm,
     clock,
     mode: 'live',
     model: 'gemini-3.8-flash',
     fallbackModel: 'gemini-3.5-flash-lite',
     limits: options.limits ?? { maxToolCalls: 40, maxRunMs: 300_000 },
-    assertModeSupported: () => {
-      if (options.modeError !== undefined) {
-        throw options.modeError;
-      }
-    },
+    maxRepairRounds: options.maxRepairRounds ?? MAX_REPAIR_ROUNDS,
   } as unknown as AgentRuntime;
 
   harness.orchestrator = new Orchestrator(runs, registry, runtime);

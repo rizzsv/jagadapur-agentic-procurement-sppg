@@ -106,6 +106,14 @@ export const AgentStepDetailSchema = z.strictObject({
    * whether `GEMINI_THINKING_LEVEL` is having any effect (KAN-21).
    */
   thoughtTokens: z.int().nonnegative().nullable(),
+  /**
+   * How long the model turn behind this step took, quota waits included. On a
+   * tool call `durationMs` is the tool's own time, so this is the other half
+   * (KAN-43).
+   */
+  modelDurationMs: z.int().nonnegative().nullable(),
+  /** How much of that turn was spent waiting for a per-minute quota. */
+  quotaWaitMs: z.int().nonnegative().nullable(),
   startedAt: z.iso.datetime().nullable(),
   durationMs: z.int().nonnegative().nullable(),
   at: z.iso.datetime(),

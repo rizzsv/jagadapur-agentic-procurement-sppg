@@ -21,12 +21,13 @@
 |---|---|---|---|
 | `DATABASE_URL` | api | ya | Neon pooled |
 | `DIRECT_DATABASE_URL` | CI migrasi | ya | Neon direct |
-| `GEMINI_API_KEY` | api | ya | |
+| `GEMINI_API_KEY` | api | ya | Wajib hanya saat `AGENT_MODE=live` |
 | `GEMINI_MODEL` | api | tidak | `gemini-3.8-flash` |
-| `GEMINI_FALLBACK_MODEL` | api | tidak | `gemini-3.5-flash-lite` |
+| `GEMINI_FALLBACK_MODEL` | api | tidak | `gemini-3.5-flash-lite`. Harus beda dari `GEMINI_MODEL`; kalau sama, API memberi WARN saat start dan tidak ada cadangan |
 | `GEMINI_THINKING_LEVEL` | api | tidak | `minimal` / `low` / `medium` / `high` / `xhigh`, default `low`. Dikirim sebagai `thinkingConfig.thinkingLevel`. gemini-3 berpikir dinamis kalau tidak diberi tahu, dan giliran rencana pertama di run live memakan 163 detik untuk 1.776 token masuk — PRD meminta menu→G1 di bawah lima menit untuk delapan giliran (KAN-21) |
 | `GEMINI_TIMEOUT_MS` | api | tidak | `45000`. Batas satu panggilan model; yang lewat dibatalkan dan dihitung `SERVER_ERROR`, jadi tangga coba-ulang dan model cadangan mengambil alih. Sisa waktu run selalu menang kalau lebih pendek |
-| `AGENT_MODE` | api | tidak | `live` / `replay` / `manual`; per T-32 baru `live` yang jalan, dua lainnya ditolak dengan pesan yang menyebut T-54 |
+| `AGENT_MODE` | api | tidak | `live` / `replay` / `manual` (AI_AGENT.md §8). Dua yang terakhir tidak memanggil Gemini |
+| `REPLAY_SOURCE_RUN_ID` | api | tidak | Run yang diputar ulang saat `AGENT_MODE=replay`. Kosong = run live terakhir dapur itu yang mencapai G1 |
 | `AGENT_MAX_TOOL_CALLS` | api | tidak | `40` — batas panggilan tool per run |
 | `AGENT_MAX_RUN_SECONDS` | api | tidak | `300` — batas waktu per run |
 | `JWT_SECRET` | api | ya | ≥ 32 karakter. **Wajib di production**; di luar production boleh kosong dan API memakai kunci pengembangan yang bukan rahasia, sambil memperingatkan di log saat boot |
@@ -100,7 +101,7 @@ Auth GitHub → GCP: Workload Identity Federation **[Usulan]**; jangan simpan JS
 ## 8. Aturan hemat kuota
 
 - **Tidak ada cron per menit ke DB** (Neon jadi nyala terus, CU-jam habis).
-- Uji agen di dev pakai `gemini-3.5-flash-lite` atau `AGENT_MODE=replay`.
+- Uji agen di dev pakai `AGENT_MODE=manual` atau `replay` (tanpa kunci), atau `gemini-3.5-flash-lite` sebagai `GEMINI_MODEL`. Kalau begitu, isi `GEMINI_FALLBACK_MODEL` dengan model lain.
 - Satu run live di mesin sendiri: `pnpm --filter @dapurjaga/api agent:smoke`. Tanpa `GEMINI_API_KEY` atau `DATABASE_URL` skripnya melewati dirinya sendiri dengan pesan, bukan stack trace. CI tidak pernah memanggil Gemini.
 - Batas tool call per run dan rate limit endpoint `POST /agent-runs`.
 
@@ -109,7 +110,9 @@ Auth GitHub → GCP: Workload Identity Federation **[Usulan]**; jangan simpan JS
 | Gejala | Langkah |
 |---|---|
 | App lambat pertama kali dibuka | Cold start Cloud Run/Neon → panggil `/health`, tunggu, coba lagi |
-| Gemini 429/5xx | Cek kuota & billing → ganti ke `AGENT_MODE=replay` untuk demo |
+| Gemini 429 kuota per menit | Tidak perlu apa-apa: adapter menunggu (maks. 60 detik) lalu mencoba lagi, dan pindah ke model cadangan kalau masih 429. Lama tunggunya di log dan di `AgentStep.quotaWaitMs` |
+| Gemini 429 kuota harian, 5xx, atau masih gagal sesudah menunggu | Cek kuota & billing. Untuk demo: `AGENT_MODE=manual`, atau `replay` kalau ada run live yang mencapai G1 |
+| Replay berhenti `REPLAY_DIVERGED` | Data berubah sejak direkam. Pilih run lain lewat `REPLAY_SOURCE_RUN_ID`, atau pakai `manual` |
 | Data demo berantakan | `POST /demo/reset` atau `pnpm demo:reset` |
 | Outbox FAILED | Buka run → tombol Kirim ulang |
 | Neon tersuspend karena kuota | Cek CU-jam di dashboard Neon; pindah ke cadangan (Cloud SQL) hanya jika darurat |

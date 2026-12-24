@@ -89,9 +89,11 @@ function fakeCompliance(): ComplianceService {
           note: null,
           params: parseRuleParams(INITIAL_RULE_PARAMS),
         }),
+      getReferencePrices: () => Promise.resolve(() => null),
     } as unknown as RulesService,
     {
       suppliersSelling: () => Promise.resolve(new Set<string>()),
+      sellersByIngredient: () => Promise.resolve(new Map<string, Set<string>>()),
     } as unknown as SourcingDataService,
   );
 }
