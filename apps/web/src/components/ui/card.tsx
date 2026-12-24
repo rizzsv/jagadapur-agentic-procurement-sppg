@@ -3,15 +3,11 @@ import type * as React from 'react';
 import { cn } from '@/lib/utils';
 
 /**
- * Quiet hairline surface container using semantic tokens from globals.css.
+ * Elevated Apple pure-white floating platter using semantic tokens from globals.css.
  */
 function Card({ className, ...props }: React.ComponentProps<'div'>) {
   return (
-    <div
-      data-slot="card"
-      className={cn('rounded-2xl border border-border bg-surface text-foreground', className)}
-      {...props}
-    />
+    <div data-slot="card" className={cn('apple-platter text-foreground', className)} {...props} />
   );
 }
 

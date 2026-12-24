@@ -12,10 +12,7 @@ interface ErrorPageProps {
 
 export default function ErrorPage({ error, reset }: ErrorPageProps) {
   return (
-    <div
-      role="alert"
-      className="mx-auto max-w-lg rounded-3xl border border-border bg-grouped p-8 text-center"
-    >
+    <div role="alert" className="apple-platter mx-auto max-w-lg p-8 text-center">
       <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-fail-surface text-fail">
         <AlertTriangle className="h-6 w-6" aria-hidden="true" />
       </span>
@@ -40,7 +37,7 @@ export default function ErrorPage({ error, reset }: ErrorPageProps) {
         </Button>
         <Link
           href="/dashboard"
-          className="inline-flex h-9 items-center rounded-full bg-surface px-4 text-[13px] font-semibold text-foreground shadow-xs"
+          className="inline-flex h-9 items-center rounded-full bg-grouped px-4 text-[13px] font-semibold text-foreground transition-colors hover:bg-foreground/[0.08]"
         >
           Kembali ke Ringkasan
         </Link>

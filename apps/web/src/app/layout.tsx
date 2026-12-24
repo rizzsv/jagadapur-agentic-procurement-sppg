@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from 'next';
 
 import { APP_DISPLAY_NAME, APP_TAGLINE } from '@dapurjaga/shared';
 
-import { AppHeader } from '@/components/layout/app-header';
 import { AppShell } from '@/components/layout/app-shell';
 
 import './globals.css';
@@ -24,7 +23,6 @@ export default function RootLayout({
   return (
     <html lang="id">
       <body className="min-h-dvh antialiased">
-        <AppHeader />
         <AppShell>{children}</AppShell>
       </body>
     </html>

@@ -1,11 +1,9 @@
 'use client';
 
 import type { StartAgentRunRequest, UserRole } from '@dapurjaga/shared';
-import { ArrowRight, Calendar, Loader2, Sparkles, X } from 'lucide-react';
+import { ArrowRight, ArrowUp, Calendar, Loader2, Sparkles, X } from 'lucide-react';
 import Link from 'next/link';
 import { useId, useRef, useState } from 'react';
-
-import { Button } from '@/components/ui/button';
 
 const MIN_COMMAND_LENGTH = 3;
 const MAX_COMMAND_LENGTH = 500;
@@ -43,7 +41,7 @@ export function AssistantCommandBox({
     return (
       <section
         aria-label="Asisten Belanja"
-        className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-grouped/80 px-4 py-3.5 sm:flex-row sm:items-center sm:px-5"
+        className="apple-platter flex flex-col justify-between gap-3 px-6 py-4.5 sm:flex-row sm:items-center"
       >
         <p className="text-sm text-muted-foreground">
           Hanya Pengawas Keuangan yang dapat menjalankan asisten belanja. Anda tetap dapat meninjau
@@ -84,14 +82,14 @@ export function AssistantCommandBox({
           event.preventDefault();
           void handleLaunch();
         }}
-        className="rounded-2xl border border-border bg-grouped/80 p-3.5 transition-all duration-150 focus-within:border-primary/40 focus-within:bg-surface focus-within:shadow-sm focus-within:ring-2 focus-within:ring-primary/15 sm:p-4"
+        className="apple-glass rounded-[26px] p-5 transition-all duration-200 focus-within:ring-2 focus-within:ring-primary/20 sm:p-6"
       >
         <label
           htmlFor={inputId}
-          className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
+          className="mb-2.5 flex items-center gap-1.5 text-[11.5px] font-medium tracking-[-0.01em] text-muted-foreground"
         >
           <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-          Perintah untuk Asisten Belanja
+          Asisten Belanja
         </label>
 
         <input
@@ -106,62 +104,67 @@ export function AssistantCommandBox({
           onChange={(event) => {
             setCommand(event.target.value);
           }}
-          className="w-full bg-transparent text-[15px] font-medium tracking-[-0.01em] text-foreground placeholder:font-normal placeholder:text-subtle focus:outline-none focus-visible:outline-none disabled:opacity-60"
+          className="w-full bg-transparent py-1 text-[15px] leading-relaxed font-medium tracking-[-0.015em] text-foreground placeholder:font-normal placeholder:text-subtle focus:outline-none focus-visible:outline-none disabled:opacity-60"
         />
 
-        <div className="mt-3.5 flex flex-col gap-3 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <label
-              htmlFor={dateId}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground"
-            >
-              <Calendar className="h-3.5 w-3.5 text-subtle" aria-hidden="true" />
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3.5">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-grouped/85 py-1 pr-2 pl-3 transition-colors hover:bg-grouped">
+            <Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <label htmlFor={dateId} className="sr-only">
               Tanggal layanan
             </label>
-            <div className="inline-flex items-center gap-1">
-              <input
-                id={dateId}
-                type="date"
-                value={serviceDate}
-                min={periodStartDate}
-                max={periodEndDate}
-                disabled={submitting}
-                onChange={(event) => {
-                  setServiceDate(event.target.value);
+            <input
+              id={dateId}
+              type="date"
+              value={serviceDate}
+              min={periodStartDate}
+              max={periodEndDate}
+              disabled={submitting}
+              onChange={(event) => {
+                setServiceDate(event.target.value);
+              }}
+              className="tabular cursor-pointer bg-transparent text-xs font-medium text-foreground focus:outline-none disabled:opacity-60"
+            />
+            {serviceDate.length > 0 && !submitting ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setServiceDate('');
                 }}
-                className="tabular h-8 rounded-full border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:border-border-strong focus:border-primary/40 disabled:opacity-60"
-              />
-              {serviceDate.length > 0 && !submitting ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setServiceDate('');
-                  }}
-                  aria-label="Hapus tanggal layanan"
-                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-subtle transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
+                aria-label="Hapus tanggal layanan"
+                className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-subtle transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            ) : null}
           </div>
 
-          <div className="flex items-center justify-end gap-3">
+          <div className="flex items-center gap-3">
             {trimmedCommand.length > 0 && trimmedCommand.length < MIN_COMMAND_LENGTH ? (
               <span className="text-xs text-subtle">Minimal 3 karakter</span>
             ) : null}
-            <Button type="submit" variant="primary" size="md" disabled={!canSubmit}>
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              aria-label={submitting ? 'Menjalankan asisten belanja' : 'Jalankan Asisten Belanja'}
+              title={submitting ? 'Menjalankan asisten…' : 'Jalankan Asisten Belanja'}
+              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all duration-200 ${
+                canSubmit
+                  ? 'cursor-pointer bg-primary text-primary-foreground shadow-sm hover:scale-105 hover:bg-primary/95 active:scale-95'
+                  : 'cursor-not-allowed bg-grouped text-subtle'
+              }`}
+            >
               {submitting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : null}
-              {submitting ? 'Menjalankan…' : 'Jalankan Asisten'}
-              {submitting ? null : <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />}
-            </Button>
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <ArrowUp className="h-4.5 w-4.5 stroke-[2.25]" aria-hidden="true" />
+              )}
+            </button>
           </div>
         </div>
       </form>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 px-1">
         {SUGGESTIONS.map((suggestion) => (
           <button
             key={suggestion}
@@ -170,7 +173,7 @@ export function AssistantCommandBox({
             onClick={() => {
               handleSelectSuggestion(suggestion);
             }}
-            className="cursor-pointer rounded-full border border-border bg-surface px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-border-strong hover:bg-grouped hover:text-foreground disabled:pointer-events-none disabled:opacity-45"
+            className="cursor-pointer rounded-full bg-surface/80 px-3.5 py-1.5 text-xs font-medium text-muted-foreground shadow-xs backdrop-blur-md transition-all duration-150 hover:-translate-y-px hover:bg-surface hover:text-foreground hover:shadow-sm disabled:pointer-events-none disabled:opacity-45"
           >
             {suggestion}
           </button>

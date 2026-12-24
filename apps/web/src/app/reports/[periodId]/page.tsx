@@ -71,7 +71,7 @@ export default function PeriodReportPage() {
 
   if (!session) {
     return (
-      <div className="rounded-2xl border border-border bg-surface p-6">
+      <div className="apple-platter p-7">
         <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground">
           Masuk untuk Membuka Laporan Periode
         </h1>
@@ -92,9 +92,9 @@ export default function PeriodReportPage() {
 
   return (
     <div className="space-y-8">
-      <header className="flex flex-col justify-between gap-4 border-b border-border pb-6 sm:flex-row sm:items-end">
+      <header className="flex flex-col justify-between gap-4 px-1 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-foreground">
+          <h1 className="text-[28px] leading-tight font-bold tracking-[-0.03em] text-foreground">
             {dashboard ? `Laporan Periode ${String(dashboard.sequence)}` : 'Laporan Periode'}
           </h1>
           {dashboard ? (
@@ -148,8 +148,8 @@ export default function PeriodReportPage() {
 
       {loading && !dashboard ? (
         <div className="space-y-4">
-          <div className="h-28 animate-pulse rounded-2xl bg-grouped" />
-          <div className="h-48 animate-pulse rounded-2xl bg-grouped" />
+          <div className="apple-platter h-28 animate-pulse" />
+          <div className="apple-platter h-48 animate-pulse" />
         </div>
       ) : dashboard ? (
         <PeriodReportView

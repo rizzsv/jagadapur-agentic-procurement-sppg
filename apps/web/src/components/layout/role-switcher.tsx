@@ -91,7 +91,7 @@ export function RoleSwitcher({ session }: RoleSwitcherProps) {
           setOpen((prev) => !prev);
           setSwitchError(null);
         }}
-        className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-full border border-border bg-grouped/80 py-1 pr-2.5 pl-1.5 text-left transition-colors hover:bg-foreground/[0.06]"
+        className="apple-pill inline-flex h-8.5 cursor-pointer items-center gap-2 rounded-full py-1 pr-3 pl-1.5 text-left transition-all duration-150 hover:bg-surface"
       >
         <span
           aria-hidden="true"
@@ -118,7 +118,7 @@ export function RoleSwitcher({ session }: RoleSwitcherProps) {
         <div
           role="menu"
           aria-label="Ganti peran demo"
-          className="animate-apple-rise absolute right-0 z-40 mt-2 w-72 origin-top-right rounded-2xl border border-border-strong bg-surface/95 p-1.5 shadow-lg backdrop-blur-2xl"
+          className="animate-apple-rise apple-popover absolute right-0 z-40 mt-2 w-72 origin-top-right rounded-[20px] p-1.5"
         >
           <p className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-subtle">Ganti peran demo</p>
 

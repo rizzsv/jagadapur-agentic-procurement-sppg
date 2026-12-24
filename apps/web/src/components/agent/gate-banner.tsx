@@ -93,7 +93,7 @@ export function GateBanner({
   return (
     <section
       aria-label="Persetujuan diperlukan"
-      className="space-y-3.5 rounded-2xl border border-warn/30 bg-warn-surface/50 p-5"
+      className="apple-platter space-y-3.5 p-6 ring-1 ring-warn/25"
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex items-center gap-2.5">
@@ -133,7 +133,7 @@ export function GateBanner({
       </div>
 
       {gate.decided ? (
-        <p className="rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-foreground">
+        <p className="rounded-xl bg-grouped/80 px-3.5 py-2.5 text-xs text-foreground">
           Keputusan:{' '}
           <strong>{gate.decided.decision === 'APPROVE' ? 'Disetujui' : 'Ditolak'}</strong> oleh{' '}
           {ROLE_LABELS[gate.decided.decidedByRole]}
@@ -157,13 +157,13 @@ export function GateBanner({
 export function TerminalNoteBanner({ note }: { readonly note: TerminalNote }) {
   const tone =
     note.kind === 'pass'
-      ? 'border-pass/25 bg-pass-surface/60 text-pass'
+      ? 'ring-pass/25 text-pass'
       : note.kind === 'fail'
-        ? 'border-fail/25 bg-fail-surface/60 text-fail'
-        : 'border-warn/25 bg-warn-surface/60 text-warn';
+        ? 'ring-fail/25 text-fail'
+        : 'ring-warn/25 text-warn';
 
   return (
-    <div className={`rounded-2xl border px-4 py-3.5 text-sm ${tone}`}>
+    <div className={`apple-platter px-5 py-4 text-sm ring-1 ${tone}`}>
       <p className="font-semibold">{note.title}</p>
       <p className="mt-1 text-[13.5px] leading-relaxed text-foreground/90">{note.body}</p>
     </div>

@@ -1,7 +1,7 @@
 'use client';
 
 import { formatShortHash, formatWib, type ApprovalSummaryView } from '@dapurjaga/shared';
-import { ArrowRight, Info, RefreshCw } from 'lucide-react';
+import { ArrowRight, ChevronRight, Info, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
@@ -63,9 +63,9 @@ export default function ReceiptsPage() {
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-col justify-between gap-4 border-b border-border pb-6 sm:flex-row sm:items-end">
+      <header className="flex flex-col justify-between gap-4 px-1 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em]">
+          <h1 className="text-[28px] leading-tight font-bold tracking-[-0.03em]">
             Penerimaan Barang
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -90,7 +90,7 @@ export default function ReceiptsPage() {
 
       <div
         role="status"
-        className="flex items-start gap-2.5 rounded-2xl border border-border bg-grouped/70 px-4 py-3 text-xs leading-relaxed text-muted-foreground"
+        className="apple-platter flex items-start gap-2.5 px-5 py-3.5 text-xs leading-relaxed text-muted-foreground"
       >
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
         <p>
@@ -100,7 +100,7 @@ export default function ReceiptsPage() {
       </div>
 
       {!session ? (
-        <div className="rounded-2xl border border-dashed border-border px-6 py-10 text-center">
+        <div className="apple-platter px-6 py-10 text-center">
           <p className="text-sm text-muted-foreground">
             Masuk dengan akun demo untuk melihat pesanan yang siap diterima di dapur.
           </p>
@@ -123,10 +123,10 @@ export default function ReceiptsPage() {
                 onClick={() => {
                   setFilter(tab);
                 }}
-                className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-medium transition-all ${
                   filter === tab
-                    ? 'bg-foreground text-surface'
-                    : 'bg-grouped text-muted-foreground hover:text-foreground'
+                    ? 'bg-foreground text-surface shadow-xs'
+                    : 'apple-pill text-muted-foreground hover:bg-surface hover:text-foreground'
                 }`}
               >
                 {FILTER_LABELS[tab]} ({String(countFor(tab))})
@@ -145,19 +145,19 @@ export default function ReceiptsPage() {
             <div
               role="status"
               aria-label="Memuat daftar pesanan disetujui"
-              className="h-24 animate-pulse rounded-2xl bg-grouped"
+              className="apple-platter h-24 animate-pulse"
             />
           ) : visible.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted-foreground">
+            <div className="apple-platter px-6 py-10 text-center text-sm text-muted-foreground">
               Belum ada pesanan disetujui untuk kategori ini.
             </div>
           ) : (
-            <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+            <div className="apple-platter divide-y divide-border overflow-hidden">
               {visible.map((item) => (
                 <Link
                   key={item.id}
                   href={`/approvals/${item.id}`}
-                  className="flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-grouped/60"
+                  className="flex items-center justify-between gap-4 px-6 py-4 transition-colors hover:bg-grouped/50"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -186,7 +186,7 @@ export default function ReceiptsPage() {
                       </span>
                     </p>
                   </div>
-                  <ArrowRight className="h-4 w-4 shrink-0 text-subtle" aria-hidden="true" />
+                  <ChevronRight className="h-4 w-4 shrink-0 text-subtle" aria-hidden="true" />
                 </Link>
               ))}
             </div>

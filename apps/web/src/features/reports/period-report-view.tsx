@@ -26,9 +26,9 @@ export function PeriodReportView({
   sppgName = 'Dapur SPPG',
 }: PeriodReportViewProps) {
   return (
-    <div className="space-y-8">
-      <div className="grid divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-        <div className="p-5">
+    <div className="space-y-7">
+      <div className="apple-platter grid divide-y divide-border overflow-hidden sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <div className="p-6">
           <p className="text-xs font-medium text-muted-foreground">Total Anggaran Bahan</p>
           <p className="tabular mt-1.5 text-xl font-semibold tracking-[-0.02em] text-foreground">
             {formatRupiah(dashboard.budget.budgetTotalRupiah)}
@@ -36,7 +36,7 @@ export function PeriodReportView({
           <p className="mt-1 text-xs text-subtle">Periode 10 hari · {sppgName}</p>
         </div>
 
-        <div className="p-5">
+        <div className="p-6">
           <p className="text-xs font-medium text-muted-foreground">Sudah Disetujui</p>
           <p className="tabular mt-1.5 text-xl font-semibold tracking-[-0.02em] text-foreground">
             {formatRupiah(dashboard.budget.committedRupiah)}
@@ -44,7 +44,7 @@ export function PeriodReportView({
           <p className="mt-1 text-xs text-subtle">Berdasarkan pesanan terotorisasi</p>
         </div>
 
-        <div className="p-5">
+        <div className="p-6">
           <p className="text-xs font-medium text-muted-foreground">Sisa Dana Periode Berikut</p>
           <p className="tabular mt-1.5 text-xl font-semibold tracking-[-0.02em] text-primary">
             {formatRupiah(dashboard.budget.remainingRupiah)}
@@ -54,7 +54,7 @@ export function PeriodReportView({
       </div>
 
       {verification ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-grouped/60 px-5 py-3.5 text-xs">
+        <div className="apple-platter flex flex-wrap items-center justify-between gap-3 px-6 py-4 text-xs">
           <span className="inline-flex items-center gap-2 font-medium text-foreground">
             <ShieldCheck className="h-4 w-4 text-pass" aria-hidden="true" />
             Catatan aktivitas terverifikasi ({String(verification.eventCount)} catatan)
@@ -69,7 +69,7 @@ export function PeriodReportView({
       ) : null}
 
       <section aria-labelledby="report-approvals-heading" className="space-y-3">
-        <div>
+        <div className="px-1">
           <h2
             id="report-approvals-heading"
             className="text-[15px] font-semibold tracking-[-0.015em] text-foreground"
@@ -82,16 +82,16 @@ export function PeriodReportView({
         </div>
 
         {approvedGates.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border px-5 py-8 text-center text-sm text-muted-foreground">
+          <div className="apple-platter px-6 py-8 text-center text-sm text-muted-foreground">
             Belum ada persetujuan berstatus {formatApprovalStatusLabel('APPROVED').toLowerCase()}{' '}
             pada periode ini.
           </div>
         ) : (
-          <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+          <ul className="apple-platter divide-y divide-border overflow-hidden">
             {approvedGates.map((gate) => (
               <li
                 key={gate.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-sm"
+                className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 text-sm"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="pass" className="border-none px-2 py-0.5 text-xs">
@@ -109,7 +109,7 @@ export function PeriodReportView({
         )}
       </section>
 
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-grouped/60 px-5 py-4 text-xs text-muted-foreground print:hidden">
+      <div className="apple-platter flex flex-wrap items-center justify-between gap-3 px-6 py-4 text-xs text-muted-foreground print:hidden">
         <span className="inline-flex items-center gap-2">
           <Lock className="h-4 w-4 text-primary" aria-hidden="true" />
           Penguncian permanen laporan periode dilakukan oleh Kepala SPPG.

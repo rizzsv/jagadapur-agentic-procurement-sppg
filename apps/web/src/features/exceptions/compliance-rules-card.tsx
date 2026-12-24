@@ -51,7 +51,7 @@ export function ComplianceRulesCard({
 
   return (
     <section aria-labelledby="rules-heading" className="space-y-3">
-      <div className="flex flex-wrap items-end justify-between gap-2">
+      <div className="flex flex-wrap items-end justify-between gap-2 px-1">
         <div>
           <h2
             id="rules-heading"
@@ -80,7 +80,7 @@ export function ComplianceRulesCard({
       </div>
 
       {!isAuthenticated ? (
-        <div className="rounded-2xl border border-dashed border-border px-5 py-6 text-sm text-muted-foreground">
+        <div className="apple-platter px-6 py-6 text-sm text-muted-foreground">
           Masuk terlebih dahulu untuk melihat parameter aturan belanja aktif.{' '}
           <Link href="/login" className="font-semibold text-primary hover:underline">
             Masuk Demo →
@@ -94,17 +94,17 @@ export function ComplianceRulesCard({
           {error}
         </div>
       ) : loading && !rules ? (
-        <div role="status" aria-label="Memuat parameter aturan aktif" className="space-y-2">
-          <div className="h-14 animate-pulse rounded-2xl bg-grouped" />
-          <div className="h-14 animate-pulse rounded-2xl bg-grouped" />
-          <div className="h-14 animate-pulse rounded-2xl bg-grouped" />
+        <div role="status" aria-label="Memuat parameter aturan aktif" className="space-y-2.5">
+          <div className="apple-platter h-16 animate-pulse" />
+          <div className="apple-platter h-16 animate-pulse" />
+          <div className="apple-platter h-16 animate-pulse" />
         </div>
       ) : (
-        <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+        <div className="apple-platter divide-y divide-border overflow-hidden">
           {items.map((rule) => (
             <div
               key={rule.code}
-              className="flex flex-col justify-between gap-2 px-5 py-3.5 sm:flex-row sm:items-center"
+              className="flex flex-col justify-between gap-2 px-6 py-4 sm:flex-row sm:items-center"
             >
               <div className="min-w-0 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-2">

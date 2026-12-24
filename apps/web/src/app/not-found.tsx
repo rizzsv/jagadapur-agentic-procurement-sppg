@@ -3,8 +3,8 @@ import Link from 'next/link';
 
 export default function NotFoundPage() {
   return (
-    <div className="mx-auto max-w-lg rounded-3xl border border-border bg-grouped p-8 text-center">
-      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-surface text-muted-foreground shadow-xs">
+    <div className="apple-platter mx-auto max-w-lg p-8 text-center">
+      <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-grouped text-muted-foreground">
         <Compass className="h-6 w-6" aria-hidden="true" />
       </span>
       <p className="tabular mt-4 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
@@ -28,7 +28,7 @@ export default function NotFoundPage() {
         </Link>
         <Link
           href="/login"
-          className="inline-flex h-10 items-center rounded-full bg-surface px-5 text-sm font-semibold text-foreground shadow-xs"
+          className="inline-flex h-10 items-center rounded-full bg-grouped px-5 text-sm font-semibold text-foreground transition-colors hover:bg-foreground/[0.08]"
         >
           Pilih Peran Demo
         </Link>

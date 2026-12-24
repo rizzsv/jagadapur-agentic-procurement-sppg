@@ -47,7 +47,7 @@ const STREAM_LABELS: Readonly<
 
 export function RunLoginPrompt() {
   return (
-    <div className="rounded-2xl border border-border bg-surface p-6">
+    <div className="apple-platter p-7">
       <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground">
         Masuk untuk Membuka Asisten Belanja
       </h1>
@@ -63,7 +63,7 @@ export function RunLoginPrompt() {
         </Link>
         <Link
           href="/runs/demo"
-          className="inline-flex h-9 items-center gap-2 rounded-full border border-border bg-surface px-4 text-[13px] font-medium text-foreground hover:bg-grouped"
+          className="inline-flex h-9 items-center gap-2 rounded-full bg-grouped px-4 text-[13px] font-medium text-foreground hover:bg-foreground/[0.08]"
         >
           Lihat Simulasi Belanja
         </Link>
@@ -92,14 +92,14 @@ export function RunHeader(props: RunHeaderProps) {
       : STREAM_LABELS[streamStatus.kind];
 
   return (
-    <header className="space-y-4 border-b border-border pb-6">
+    <header className="space-y-4 px-1">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div className="space-y-2">
-          <div className="inline-flex items-center gap-2 rounded-full bg-grouped px-3 py-1 text-xs font-medium text-foreground">
+          <div className="apple-pill inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-medium text-foreground">
             <span className={`h-2 w-2 rounded-full ${status.dot}`} aria-hidden="true" />
             <span>{status.label}</span>
           </div>
-          <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-foreground">
+          <h1 className="text-[28px] leading-tight font-bold tracking-[-0.03em] text-foreground">
             {isDemo ? 'Simulasi Asisten Belanja' : 'Asisten Belanja'}
           </h1>
           <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
@@ -114,7 +114,7 @@ export function RunHeader(props: RunHeaderProps) {
           </Button>
           <Link
             href={isDemo ? '/audit/latest' : `/audit/${runId}`}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-4 text-[13px] font-medium text-foreground hover:bg-grouped"
+            className="apple-pill inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] font-medium text-foreground transition-colors hover:bg-surface"
           >
             Riwayat
             <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -130,7 +130,7 @@ export function RunHeader(props: RunHeaderProps) {
             aria-hidden="true"
           />
         </summary>
-        <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 rounded-xl bg-grouped/80 px-3.5 py-2.5 font-mono text-[11px] text-muted-foreground">
+        <div className="apple-platter mt-2.5 flex flex-wrap gap-x-5 gap-y-1 px-4 py-3 font-mono text-[11px] text-muted-foreground">
           <span>ID: {runId}</span>
           <span>Prompt: {promptVersion ?? '—'}</span>
           <span>Mode: {isDemo ? 'Simulasi SSE' : 'Aliran SSE Langsung'}</span>
@@ -159,9 +159,9 @@ export function PlanList({
         </p>
       </div>
       {plan ? (
-        <ol className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+        <ol className="apple-platter divide-y divide-border overflow-hidden">
           {plan.steps.map((step, index) => (
-            <li key={step.id} className="flex items-start gap-3 px-4 py-3">
+            <li key={step.id} className="flex items-start gap-3 px-4.5 py-3.5">
               <span className="tabular mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-grouped text-[11px] font-semibold text-muted-foreground">
                 {index + 1}
               </span>
@@ -177,7 +177,7 @@ export function PlanList({
           ))}
         </ol>
       ) : (
-        <div className="flex items-center gap-2 rounded-2xl border border-dashed border-border px-4 py-5 text-xs text-muted-foreground">
+        <div className="apple-platter flex items-center gap-2 px-5 py-5 text-xs text-muted-foreground">
           {stopped ? (
             'Rencana kerja belum sempat disusun sebelum proses berhenti.'
           ) : (

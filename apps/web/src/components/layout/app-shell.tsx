@@ -1,17 +1,26 @@
 'use client';
 
+import { APP_DISPLAY_NAME } from '@dapurjaga/shared';
+import { ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useSyncExternalStore } from 'react';
 import type * as React from 'react';
 
+import { getSession, subscribeSession } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
+import { AppHeader } from './app-header';
 import {
   CONTROL_NAV_ITEMS,
   MOBILE_NAV_ITEMS,
   OPERATIONAL_NAV_ITEMS,
   type NavItem,
 } from './nav-items';
+
+function getServerSnapshot(): null {
+  return null;
+}
 
 interface SidebarNavGroupProps {
   readonly title: string;
@@ -22,10 +31,10 @@ interface SidebarNavGroupProps {
 function SidebarNavGroup({ title, items, pathname }: SidebarNavGroupProps) {
   return (
     <div>
-      <p className="px-2.5 pb-1.5 text-[11px] font-medium tracking-[0.04em] text-subtle uppercase">
+      <p className="px-3 pb-1.5 text-[11px] font-semibold tracking-[0.04em] text-subtle uppercase">
         {title}
       </p>
-      <nav aria-label={title} className="space-y-0.5">
+      <nav aria-label={title} className="space-y-1">
         {items.map((item) => {
           const active = pathname.startsWith(item.matchPrefix);
           const Icon = item.icon;
@@ -35,16 +44,16 @@ function SidebarNavGroup({ title, items, pathname }: SidebarNavGroupProps) {
               href={item.href}
               aria-current={active ? 'page' : undefined}
               className={cn(
-                'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] transition-colors',
+                'flex items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] tracking-[-0.01em] transition-all duration-150',
                 active
-                  ? 'bg-foreground/[0.075] font-semibold text-foreground'
-                  : 'font-medium text-foreground/75 hover:bg-foreground/[0.04] hover:text-foreground',
+                  ? 'apple-sidebar-active font-semibold text-foreground'
+                  : 'font-medium text-foreground/70 hover:bg-foreground/[0.045] hover:text-foreground',
               )}
             >
               <Icon
                 aria-hidden="true"
                 className={cn(
-                  'h-4 w-4 shrink-0',
+                  'h-4 w-4 shrink-0 transition-colors',
                   active ? 'text-primary' : 'text-muted-foreground',
                 )}
               />
@@ -58,39 +67,64 @@ function SidebarNavGroup({ title, items, pathname }: SidebarNavGroupProps) {
 }
 
 /**
- * Calm 2-pane macOS Sequoia shell: quiet left vibrancy sidebar + spacious
- * centered pure-white canvas (max-w-[920px]). Mobile uses a 4-tab frosted bar.
+ * Full-height macOS Sequoia 2-pane shell: frosted left vibrancy sidebar from
+ * viewport top + floating translucent toolbar over warm-cool pearl canvas.
  */
 export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) {
   const pathname = usePathname();
+  const session = useSyncExternalStore(subscribeSession, getSession, getServerSnapshot);
 
   if (pathname === '/login') {
     return (
-      <main className="flex min-h-[calc(100dvh-56px)] items-center justify-center bg-grouped/60 px-4 py-12 sm:px-6">
-        <div className="w-full max-w-md">{children}</div>
-      </main>
+      <div className="flex min-h-dvh flex-col">
+        <AppHeader showBrandOnDesktop />
+        <main className="animate-apple-rise flex flex-1 items-center justify-center px-4 py-10 sm:px-6">
+          <div className="w-full max-w-[440px]">{children}</div>
+        </main>
+      </div>
     );
   }
 
   return (
-    <div className="flex min-h-[calc(100dvh-56px)] bg-surface">
+    <div className="flex min-h-dvh">
       <aside
         aria-label="Navigasi utama"
-        className="hidden w-56 shrink-0 flex-col border-r border-border bg-sidebar/85 px-3 py-5 backdrop-blur-2xl lg:flex"
+        className="apple-sidebar sticky top-0 hidden h-dvh w-60 shrink-0 flex-col px-3.5 py-5 lg:flex"
       >
-        <div className="space-y-6">
+        <Link
+          href="/dashboard"
+          className="mb-7 flex items-center gap-3 rounded-xl px-2 py-1 transition-opacity hover:opacity-90"
+        >
+          <span className="apple-app-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-primary-foreground">
+            <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-[15px] leading-tight font-semibold tracking-[-0.02em] text-foreground">
+              {APP_DISPLAY_NAME}
+            </p>
+            <p className="truncate text-[11.5px] leading-tight text-muted-foreground">
+              {session?.sppgName ?? 'Dapur SPPG'}
+            </p>
+          </div>
+        </Link>
+
+        <div className="space-y-6 overflow-y-auto">
           <SidebarNavGroup title="Belanja" items={OPERATIONAL_NAV_ITEMS} pathname={pathname} />
           <SidebarNavGroup title="Pengawasan" items={CONTROL_NAV_ITEMS} pathname={pathname} />
         </div>
       </aside>
 
-      <main className="animate-apple-rise min-w-0 flex-1 bg-surface px-5 pt-7 pb-24 sm:px-8 lg:px-10 lg:py-9">
-        <div className="mx-auto max-w-[920px]">{children}</div>
-      </main>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <AppHeader />
+
+        <main className="animate-apple-rise min-w-0 flex-1 px-5 pt-4 pb-24 sm:px-8 lg:px-10 lg:pt-6 lg:pb-12">
+          <div className="mx-auto max-w-[920px]">{children}</div>
+        </main>
+      </div>
 
       <nav
         aria-label="Navigasi seluler"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface/90 backdrop-blur-2xl lg:hidden"
+        className="apple-glass fixed inset-x-0 bottom-0 z-30 border-t border-border lg:hidden"
       >
         <div className="mx-auto grid max-w-md grid-cols-4">
           {MOBILE_NAV_ITEMS.map((item) => {
@@ -102,7 +136,7 @@ export function AppShell({ children }: Readonly<{ children: React.ReactNode }>) 
                 href={item.href}
                 aria-current={active ? 'page' : undefined}
                 className={cn(
-                  'flex flex-col items-center justify-center gap-0.5 py-2.5 text-[10.5px] font-medium',
+                  'flex flex-col items-center justify-center gap-0.5 py-2.5 text-[10.5px] font-medium transition-colors',
                   active ? 'font-semibold text-primary' : 'text-muted-foreground',
                 )}
               >

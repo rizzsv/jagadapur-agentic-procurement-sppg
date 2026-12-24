@@ -53,7 +53,7 @@ export function G4ConfirmDialog({ open, detail, busy, onCancel, onConfirm }: G4C
         aria-modal="true"
         aria-labelledby="g4-confirm-title"
         aria-describedby="g4-confirm-desc"
-        className="animate-apple-rise w-full max-w-md rounded-3xl border border-border bg-surface p-6 shadow-xl"
+        className="animate-apple-rise apple-popover w-full max-w-md rounded-[26px] p-6"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">

@@ -104,7 +104,7 @@ export default function ApprovalDetailPage() {
 
   if (!session) {
     return (
-      <div className="mx-auto max-w-[440px] rounded-3xl border border-border bg-surface p-6 text-center">
+      <div className="apple-platter mx-auto max-w-[440px] p-7 text-center">
         <h1 className="text-lg font-semibold tracking-[-0.02em]">
           Masuk untuk Meninjau Persetujuan
         </h1>
@@ -125,15 +125,15 @@ export default function ApprovalDetailPage() {
   if (loading && !detail) {
     return (
       <div className="mx-auto max-w-[440px] space-y-4">
-        <div className="h-44 animate-pulse rounded-[22px] bg-grouped" />
-        <div className="h-52 animate-pulse rounded-2xl bg-grouped" />
+        <div className="apple-platter h-44 animate-pulse" />
+        <div className="apple-platter h-52 animate-pulse" />
       </div>
     );
   }
 
   if (!detail) {
     return (
-      <div className="mx-auto max-w-[440px] rounded-2xl border border-border bg-surface p-6">
+      <div className="apple-platter mx-auto max-w-[440px] p-6">
         <p className="font-semibold text-foreground">Persetujuan Tidak Ditemukan</p>
         <p className="mt-1 text-sm text-muted-foreground">{feedback?.text ?? 'Data tidak ada.'}</p>
         <Link href="/approvals" className="mt-4 inline-block text-xs font-semibold text-primary">
@@ -153,7 +153,7 @@ export default function ApprovalDetailPage() {
         Daftar Persetujuan
       </Link>
       <WalletPassCard detail={detail} />
-      <div className="space-y-3 rounded-3xl bg-grouped/80 p-3.5">
+      <div className="space-y-3.5">
         <ApprovalSummaryPanels detail={detail} />
         <DecisionPanel
           detail={detail}

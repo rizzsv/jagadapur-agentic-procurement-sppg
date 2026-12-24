@@ -50,10 +50,10 @@ export default function LoginPage() {
   return (
     <div className="space-y-7">
       <div className="space-y-2.5 text-center">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground shadow-xs">
-          <ShieldCheck className="h-6 w-6" aria-hidden="true" />
+        <div className="apple-app-icon mx-auto flex h-14 w-14 items-center justify-center rounded-[16px] text-primary-foreground">
+          <ShieldCheck className="h-7 w-7" aria-hidden="true" />
         </div>
-        <h1 className="text-2xl font-bold tracking-[-0.03em] text-foreground sm:text-[28px]">
+        <h1 className="pt-1 text-2xl font-bold tracking-[-0.03em] text-foreground sm:text-[28px]">
           Masuk ke DapurJaga
         </h1>
         <p className="mx-auto max-w-sm text-sm leading-relaxed text-muted-foreground">
@@ -70,7 +70,7 @@ export default function LoginPage() {
         </div>
       ) : null}
 
-      <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
+      <div className="apple-platter divide-y divide-border overflow-hidden">
         {DEMO_PERSONAS.map((persona) => {
           const Icon = PERSONA_ICONS[persona.role];
           const isBusy = loadingRole === persona.role;
@@ -82,7 +82,7 @@ export default function LoginPage() {
               onClick={() => {
                 void handleSelectRole(persona.role, persona.landingPath);
               }}
-              className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left transition-colors hover:bg-grouped/70 active:bg-grouped disabled:opacity-50"
+              className="flex w-full cursor-pointer items-center justify-between gap-4 px-6 py-4.5 text-left transition-colors hover:bg-grouped/50 active:bg-grouped disabled:opacity-50"
             >
               <div className="flex items-start gap-3.5">
                 <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary-surface text-primary">

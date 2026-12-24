@@ -1,7 +1,7 @@
 'use client';
 
 import { formatShortHash, formatWib, type ApprovalSummaryView } from '@dapurjaga/shared';
-import { ArrowRight } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
@@ -84,8 +84,8 @@ export default function ExceptionsPage() {
 
   return (
     <div className="space-y-8">
-      <header className="border-b border-border pb-6">
-        <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-foreground">
+      <header className="px-1">
+        <h1 className="text-[28px] leading-tight font-bold tracking-[-0.03em] text-foreground">
           Aturan Belanja
         </h1>
         <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
@@ -95,7 +95,7 @@ export default function ExceptionsPage() {
       </header>
 
       <section aria-labelledby="exceptions-queue-heading" className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-2">
+        <div className="flex flex-wrap items-end justify-between gap-2 px-1">
           <div>
             <h2
               id="exceptions-queue-heading"
@@ -116,7 +116,7 @@ export default function ExceptionsPage() {
         </div>
 
         {!session ? (
-          <div className="rounded-2xl border border-dashed border-border px-5 py-6 text-sm text-muted-foreground">
+          <div className="apple-platter px-6 py-6 text-sm text-muted-foreground">
             Masuk dengan akun demo untuk memantau permintaan pengecualian.{' '}
             <Link href="/login" className="font-semibold text-primary hover:underline">
               Masuk Demo →
@@ -130,18 +130,18 @@ export default function ExceptionsPage() {
             {queueError}
           </div>
         ) : queueLoading ? (
-          <div className="h-20 animate-pulse rounded-2xl bg-grouped" />
+          <div className="apple-platter h-20 animate-pulse" />
         ) : queueItems.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border px-5 py-6 text-center text-sm text-muted-foreground">
+          <div className="apple-platter px-6 py-6 text-center text-sm text-muted-foreground">
             Semua belanja sesuai aturan — belum ada pengecualian yang menunggu saat ini.
           </div>
         ) : (
-          <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+          <div className="apple-platter divide-y divide-border overflow-hidden">
             {queueItems.map((item) => (
               <Link
                 key={item.id}
                 href={`/approvals/${item.id}`}
-                className="flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-grouped/60"
+                className="flex items-center justify-between gap-4 px-6 py-4 transition-colors hover:bg-grouped/50"
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -171,7 +171,7 @@ export default function ExceptionsPage() {
                     </span>
                   </div>
                 </div>
-                <ArrowRight className="h-4 w-4 shrink-0 text-subtle" aria-hidden="true" />
+                <ChevronRight className="h-4 w-4 shrink-0 text-subtle" aria-hidden="true" />
               </Link>
             ))}
           </div>

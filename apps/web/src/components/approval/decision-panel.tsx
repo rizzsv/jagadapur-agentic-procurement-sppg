@@ -65,11 +65,11 @@ export function DecisionPanel(props: DecisionPanelProps) {
 
   return (
     <>
-      <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+      <div className="apple-platter divide-y divide-border overflow-hidden">
         {detail.requiredRoles.map((role) => {
           const match = detail.decisions.find((d) => d.role === role);
           return (
-            <div key={role} className="flex items-center justify-between gap-2 px-4 py-3 text-xs">
+            <div key={role} className="flex items-center justify-between gap-2 px-5 py-3.5 text-xs">
               <span className="font-medium text-foreground">{ROLE_LABELS[role]}</span>
               {match ? (
                 <Badge
@@ -116,7 +116,7 @@ export function DecisionPanel(props: DecisionPanelProps) {
           ) : null}
 
           {rejectMode ? (
-            <div className="space-y-2.5 rounded-2xl border border-border bg-surface p-4">
+            <div className="apple-platter space-y-2.5 p-5">
               <label
                 htmlFor="reject-reason"
                 className="block text-xs font-semibold text-foreground"
@@ -182,7 +182,7 @@ export function DecisionPanel(props: DecisionPanelProps) {
           )}
         </div>
       ) : (
-        <div className="flex items-center gap-2 rounded-2xl border border-border bg-surface px-4 py-3 text-xs text-muted-foreground">
+        <div className="apple-platter flex items-center gap-2 px-5 py-3.5 text-xs text-muted-foreground">
           <ShieldCheck className="h-4 w-4 text-primary" aria-hidden="true" />
           <span>
             Pengajuan selesai dengan status{' '}

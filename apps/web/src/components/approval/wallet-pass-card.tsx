@@ -107,8 +107,8 @@ export function ApprovalSummaryPanels({ detail }: { readonly detail: ApprovalDet
   const verdictVariant = verdict === 'PASS' ? 'pass' : verdict === 'BLOCKED' ? 'fail' : 'warn';
 
   return (
-    <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
-      <div className="flex items-start gap-2.5 bg-warn-surface/45 px-4 py-3.5 text-xs leading-relaxed text-foreground">
+    <div className="apple-platter divide-y divide-border overflow-hidden">
+      <div className="flex items-start gap-2.5 bg-warn-surface/45 px-5 py-3.5 text-xs leading-relaxed text-foreground">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
         <p>
           <strong className="font-semibold">Akibat jika disetujui:</strong>{' '}
@@ -116,7 +116,7 @@ export function ApprovalSummaryPanels({ detail }: { readonly detail: ApprovalDet
         </p>
       </div>
 
-      <div className="px-4 py-3.5">
+      <div className="px-5 py-4">
         <div className="flex items-center justify-between gap-2">
           <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
             Catatan Asisten
@@ -144,15 +144,15 @@ export function ApprovalSummaryPanels({ detail }: { readonly detail: ApprovalDet
 
 export function PoBreakdownDetails({ detail }: { readonly detail: ApprovalDetail }) {
   return (
-    <details className="group overflow-hidden rounded-2xl border border-border bg-surface">
-      <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3.5 text-xs font-semibold text-foreground transition-colors hover:bg-grouped/60">
+    <details className="apple-platter group overflow-hidden">
+      <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 text-xs font-semibold text-foreground transition-colors hover:bg-grouped/50">
         <span>Rincian {detail.payload.orders.length} Pesanan</span>
         <ChevronDown
           className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180"
           aria-hidden="true"
         />
       </summary>
-      <div className="divide-y divide-border border-t border-border px-4 py-1 text-xs">
+      <div className="divide-y divide-border border-t border-border px-5 py-1 text-xs">
         {detail.payload.orders.map((order) => (
           <div key={order.poDraftId} className="py-3">
             <div className="flex items-center justify-between gap-2 font-semibold text-foreground">

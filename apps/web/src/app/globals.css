@@ -1,21 +1,21 @@
 @import 'tailwindcss';
 
 /*
- * Apple macOS Sequoia + Ramp + Linear semantic design tokens.
+ * Apple iCloud / Apple Card / macOS Sequoia / Liquid Glass semantic tokens.
  * Components reference these tokens exclusively — never raw hex (FRONTEND.md §6).
  */
 @theme {
-  --color-background: #ffffff;
+  --color-background: #f5f5f7;
   --color-surface: #ffffff;
-  --color-sidebar: #f5f5f7;
+  --color-sidebar: rgba(238, 238, 242, 0.72);
   --color-inspector: #f5f5f7;
-  --color-grouped: #f5f5f7;
+  --color-grouped: #eeeef2;
   --color-foreground: #1d1d1f;
   --color-muted: #f5f5f7;
   --color-muted-foreground: #6e6e73;
   --color-subtle: #86868b;
-  --color-border: rgba(60, 60, 67, 0.08);
-  --color-border-strong: rgba(60, 60, 67, 0.14);
+  --color-border: rgba(0, 0, 0, 0.06);
+  --color-border-strong: rgba(0, 0, 0, 0.11);
 
   --color-primary: #0b6b4f;
   --color-primary-foreground: #ffffff;
@@ -30,7 +30,7 @@
   --color-info: #0071e3;
   --color-info-surface: rgba(0, 113, 227, 0.08);
 
-  --radius-card: 1rem;
+  --radius-card: 1.375rem;
 }
 
 @layer base {
@@ -41,6 +41,12 @@
 
   body {
     background-color: var(--color-background);
+    background-image: radial-gradient(
+      ellipse 80% 45% at 50% -10%,
+      rgba(11, 107, 79, 0.055),
+      transparent 70%
+    );
+    background-attachment: fixed;
     color: var(--color-foreground);
     font-family:
       -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter', system-ui,
@@ -60,6 +66,73 @@
     outline: 2px solid var(--color-primary);
     outline-offset: 2px;
   }
+}
+
+/* Signature Apple elevation & vibrancy surfaces */
+.apple-platter {
+  background: var(--color-surface);
+  border-radius: 22px;
+  box-shadow:
+    0 2px 14px rgba(0, 0, 0, 0.04),
+    0 0.5px 1px rgba(0, 0, 0, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.apple-glass {
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  box-shadow:
+    0 8px 32px rgba(0, 0, 0, 0.06),
+    0 0.5px 1px rgba(0, 0, 0, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.apple-app-icon {
+  background: linear-gradient(160deg, #158761 0%, #094934 100%);
+  box-shadow:
+    0 4px 12px rgba(11, 107, 79, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.apple-sidebar {
+  background: var(--color-sidebar);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: inset -1px 0 0 rgba(0, 0, 0, 0.055);
+}
+
+.apple-sidebar-active {
+  background: #ffffff;
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.06),
+    0 0.5px 1px rgba(0, 0, 0, 0.05);
+}
+
+.apple-toolbar {
+  background: rgba(245, 245, 247, 0.75);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+}
+
+.apple-pill {
+  background: rgba(255, 255, 255, 0.8);
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.045),
+    0 0.5px 1px rgba(0, 0, 0, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.apple-popover {
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  box-shadow:
+    0 18px 48px rgba(0, 0, 0, 0.12),
+    0 0.5px 1px rgba(0, 0, 0, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
 }
 
 /* Signature iOS Wallet Pass gradients per gate (G1–G5) */

@@ -30,9 +30,9 @@ export interface TimelineStep {
 const COMPLIANCE_STYLE: Readonly<
   Record<ComplianceLevel, { readonly surface: string; readonly label: string }>
 > = {
-  pass: { surface: 'border-pass/25 bg-pass-surface/45', label: 'Lolos aturan' },
-  warn: { surface: 'border-warn/30 bg-warn-surface/55', label: 'Perlu pengecualian' },
-  fail: { surface: 'border-fail/30 bg-fail-surface/55', label: 'Diblokir aturan' },
+  pass: { surface: 'ring-1 ring-pass/25', label: 'Lolos aturan' },
+  warn: { surface: 'ring-1 ring-warn/30', label: 'Perlu pengecualian' },
+  fail: { surface: 'ring-1 ring-fail/30', label: 'Diblokir aturan' },
 };
 
 export function reduceTimelineSteps(
@@ -105,14 +105,14 @@ function ToolCallRow({ step }: { readonly step: TimelineStep }) {
     step.toolName === 'check_compliance' && step.status !== 'running'
       ? classifyComplianceSummary(step.status === 'ok', step.summary)
       : null;
-  const cardTone = level ? COMPLIANCE_STYLE[level].surface : 'border-border bg-surface';
+  const cardTone = level ? COMPLIANCE_STYLE[level].surface : '';
 
   return (
     <li className="relative pl-7">
-      <span className="absolute top-3.5 left-0 flex h-5 w-5 -translate-x-1/2 items-center justify-center rounded-full bg-background">
+      <span className="absolute top-4 left-0 flex h-5 w-5 -translate-x-1/2 items-center justify-center rounded-full bg-background">
         <StepDot status={step.status} level={level} />
       </span>
-      <div className={`rounded-2xl border px-4 py-3.5 transition-colors ${cardTone}`}>
+      <div className={`apple-platter px-5 py-4 transition-all ${cardTone}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-semibold tracking-[-0.01em] text-foreground">
@@ -181,7 +181,7 @@ export function ToolCallList({ steps }: { readonly steps: readonly TimelineStep[
         </div>
       </div>
       {steps.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border px-5 py-8 text-center text-sm text-muted-foreground">
+        <div className="apple-platter px-6 py-8 text-center text-sm text-muted-foreground">
           Belum ada langkah yang dijalankan.
         </div>
       ) : (

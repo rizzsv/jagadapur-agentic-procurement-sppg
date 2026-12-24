@@ -10,7 +10,7 @@ const buttonVariants = cva(
       variant: {
         primary: 'bg-primary text-primary-foreground hover:bg-primary/90 shadow-xs',
         dark: 'bg-foreground text-surface hover:bg-foreground/90 shadow-xs',
-        secondary: 'border border-border bg-grouped/80 text-foreground hover:bg-foreground/[0.07]',
+        secondary: 'bg-surface text-foreground shadow-xs ring-1 ring-border hover:bg-grouped/80',
         ghost: 'text-muted-foreground hover:bg-foreground/[0.045] hover:text-foreground',
         danger: 'bg-fail text-primary-foreground hover:bg-fail/90 shadow-xs',
         'danger-outline': 'border border-fail/20 bg-fail-surface text-fail hover:bg-fail/15',

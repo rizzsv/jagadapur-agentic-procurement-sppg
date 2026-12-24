@@ -79,7 +79,7 @@ export default function AuditReplayPage() {
 
   if (!session) {
     return (
-      <div className="rounded-2xl border border-border bg-surface p-6">
+      <div className="apple-platter p-7">
         <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground">
           Masuk untuk Membuka Riwayat Aktivitas
         </h1>
@@ -100,9 +100,9 @@ export default function AuditReplayPage() {
 
   return (
     <div className="space-y-8">
-      <header className="flex flex-col justify-between gap-4 border-b border-border pb-6 sm:flex-row sm:items-end">
+      <header className="flex flex-col justify-between gap-4 px-1 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em] text-foreground">
+          <h1 className="text-[28px] leading-tight font-bold tracking-[-0.03em] text-foreground">
             Riwayat Aktivitas
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -144,8 +144,8 @@ export default function AuditReplayPage() {
 
       {loading && !verification ? (
         <div className="grid gap-6 lg:grid-cols-2">
-          <div className="h-56 animate-pulse rounded-2xl bg-grouped" />
-          <div className="h-56 animate-pulse rounded-2xl bg-grouped" />
+          <div className="apple-platter h-56 animate-pulse" />
+          <div className="apple-platter h-56 animate-pulse" />
         </div>
       ) : (
         <AuditReplayPanels steps={steps} events={events} />

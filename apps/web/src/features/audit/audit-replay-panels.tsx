@@ -45,11 +45,9 @@ export function AuditVerificationBanner({
 }: {
   readonly verification: AuditVerification;
 }) {
-  const tone = verification.valid
-    ? 'border-pass/25 bg-pass-surface/45'
-    : 'border-fail/30 bg-fail-surface/60';
+  const tone = verification.valid ? 'ring-1 ring-pass/25' : 'ring-1 ring-fail/30';
   return (
-    <section aria-label="Status verifikasi catatan" className={`rounded-2xl border p-5 ${tone}`}>
+    <section aria-label="Status verifikasi catatan" className={`apple-platter p-6 ${tone}`}>
       <div className="flex items-start gap-3">
         {verification.valid ? (
           <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-pass" aria-hidden="true" />
@@ -89,17 +87,17 @@ export function AuditReplayPanels({
   return (
     <div className="grid gap-8 lg:grid-cols-12">
       <section aria-labelledby="audit-steps-heading" className="space-y-3 lg:col-span-6">
-        <h2 id="audit-steps-heading" className="text-[15px] font-semibold tracking-[-0.015em]">
+        <h2 id="audit-steps-heading" className="px-1 text-[15px] font-semibold tracking-[-0.015em]">
           Langkah Asisten ({steps.length})
         </h2>
         {steps.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border px-5 py-8 text-center text-sm text-muted-foreground">
+          <div className="apple-platter px-6 py-8 text-center text-sm text-muted-foreground">
             Belum ada langkah asisten pada riwayat ini.
           </div>
         ) : (
-          <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+          <div className="apple-platter divide-y divide-border overflow-hidden">
             {steps.map((step) => (
-              <div key={step.sequence} className="space-y-2 px-4 py-3.5">
+              <div key={step.sequence} className="space-y-2 px-5 py-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
                     {step.ok ? (
@@ -137,17 +135,20 @@ export function AuditReplayPanels({
       </section>
 
       <section aria-labelledby="audit-events-heading" className="space-y-3 lg:col-span-6">
-        <h2 id="audit-events-heading" className="text-[15px] font-semibold tracking-[-0.015em]">
+        <h2
+          id="audit-events-heading"
+          className="px-1 text-[15px] font-semibold tracking-[-0.015em]"
+        >
           Catatan Aktivitas ({events.length})
         </h2>
         {events.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-border px-5 py-8 text-center text-sm text-muted-foreground">
+          <div className="apple-platter px-6 py-8 text-center text-sm text-muted-foreground">
             Belum ada catatan aktivitas pada riwayat ini.
           </div>
         ) : (
-          <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+          <div className="apple-platter divide-y divide-border overflow-hidden">
             {events.map((ev) => (
-              <div key={ev.seq} className="space-y-1.5 px-4 py-3.5">
+              <div key={ev.seq} className="space-y-1.5 px-5 py-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-sm font-medium text-foreground">
                     {formatAuditActionLabel(ev.action)}

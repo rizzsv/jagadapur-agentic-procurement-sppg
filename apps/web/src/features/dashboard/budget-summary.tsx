@@ -29,7 +29,7 @@ function getBarSegments(budget: DashboardBudget): {
 }
 
 /**
- * Period budget overview with Ramp-style utilization bar.
+ * Apple Card-inspired hero budget platter.
  * Displays exact API rupiah strings only — zero money math in UI (FRONTEND.md §3.7).
  */
 export function BudgetSummary({ budget }: BudgetSummaryProps) {
@@ -37,33 +37,34 @@ export function BudgetSummary({ budget }: BudgetSummaryProps) {
   const { committedWidth, draftedWidth } = getBarSegments(budget);
 
   return (
-    <section aria-label="Ringkasan pagu periode" className="space-y-5">
-      <div className="flex flex-wrap items-baseline justify-between gap-3">
+    <section aria-label="Ringkasan pagu periode" className="apple-platter space-y-6 p-6 sm:p-7">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <p className="text-xs font-medium text-muted-foreground">Sisa Pagu Periode 10 Hari</p>
+          <p className="text-xs font-medium tracking-[-0.01em] text-muted-foreground">
+            Sisa Pagu Periode 10 Hari
+          </p>
           <p
-            className={`tabular mt-1 text-4xl font-bold tracking-[-0.04em] sm:text-[42px] ${
+            className={`tabular mt-1.5 text-[34px] leading-[1.06] font-bold tracking-[-0.04em] sm:text-[44px] ${
               remainingIsNegative ? 'text-fail' : 'text-foreground'
             }`}
           >
             {formatRupiah(budget.remainingRupiah)}
           </p>
         </div>
-        <Badge variant={remainingIsNegative ? 'fail' : 'pass'}>
+        <Badge variant={remainingIsNegative ? 'fail' : 'pass'} className="border-none px-3 py-1">
           {remainingIsNegative ? 'Melebihi pagu' : 'Dana aman'}
         </Badge>
       </div>
 
-      {/* Ramp-style visual utilization bar (presentational width only) */}
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         <div
           role="img"
           aria-label="Visualisasi pemakaian pagu periode"
-          className="flex h-2.5 w-full overflow-hidden rounded-full bg-grouped"
+          className="flex h-2 w-full overflow-hidden rounded-full bg-grouped"
         >
           {committedWidth > 0 ? (
             <span
-              className={`h-full transition-all duration-300 ${
+              className={`h-full rounded-l-full transition-all duration-300 ${
                 remainingIsNegative ? 'bg-fail' : 'bg-primary'
               }`}
               style={{ width: `${String(committedWidth)}%` }}
@@ -71,12 +72,12 @@ export function BudgetSummary({ budget }: BudgetSummaryProps) {
           ) : null}
           {draftedWidth > 0 ? (
             <span
-              className="h-full bg-warn/75 transition-all duration-300"
+              className="h-full bg-warn/80 transition-all duration-300"
               style={{ width: `${String(draftedWidth)}%` }}
             />
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11.5px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[11.5px] text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
             <span
               className={`h-2 w-2 rounded-full ${remainingIsNegative ? 'bg-fail' : 'bg-primary'}`}
@@ -85,12 +86,12 @@ export function BudgetSummary({ budget }: BudgetSummaryProps) {
             Sudah disetujui
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-warn/75" aria-hidden="true" />
+            <span className="h-2 w-2 rounded-full bg-warn/80" aria-hidden="true" />
             Menunggu persetujuan
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span
-              className="h-2 w-2 rounded-full border border-border-strong bg-grouped"
+              className="h-2 w-2 rounded-full bg-grouped ring-1 ring-border-strong"
               aria-hidden="true"
             />
             Sisa tersedia
@@ -98,22 +99,22 @@ export function BudgetSummary({ budget }: BudgetSummaryProps) {
         </div>
       </div>
 
-      <dl className="grid grid-cols-1 divide-y divide-border border-y border-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-        <div className="py-3.5 sm:pr-5">
+      <dl className="grid grid-cols-1 divide-y divide-border border-t border-border pt-1 sm:grid-cols-3 sm:divide-x sm:divide-y-0 sm:pt-5">
+        <div className="py-3 sm:py-0 sm:pr-6">
           <dt className="text-xs text-muted-foreground">Total Pagu</dt>
-          <dd className="tabular mt-1 text-base font-semibold text-foreground">
+          <dd className="tabular mt-1 text-[17px] font-semibold tracking-[-0.02em] text-foreground">
             {formatRupiah(budget.budgetTotalRupiah)}
           </dd>
         </div>
-        <div className="py-3.5 sm:px-5">
+        <div className="py-3 sm:px-6 sm:py-0">
           <dt className="text-xs text-muted-foreground">Sudah Disetujui</dt>
-          <dd className="tabular mt-1 text-base font-semibold text-foreground">
+          <dd className="tabular mt-1 text-[17px] font-semibold tracking-[-0.02em] text-foreground">
             {formatRupiah(budget.committedRupiah)}
           </dd>
         </div>
-        <div className="py-3.5 sm:pl-5">
+        <div className="py-3 sm:py-0 sm:pl-6">
           <dt className="text-xs text-muted-foreground">Menunggu Persetujuan</dt>
-          <dd className="tabular mt-1 text-base font-semibold text-warn">
+          <dd className="tabular mt-1 text-[17px] font-semibold tracking-[-0.02em] text-warn">
             {formatRupiah(budget.draftedRupiah)}
           </dd>
         </div>

@@ -6,7 +6,7 @@ import {
   type ApprovalStatus,
   type ApprovalSummaryView,
 } from '@dapurjaga/shared';
-import { ArrowRight, CheckSquare, Clock, Fingerprint, RefreshCw } from 'lucide-react';
+import { ArrowRight, CheckSquare, ChevronRight, Clock, Fingerprint, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
@@ -60,7 +60,7 @@ export default function ApprovalsQueuePage() {
 
   if (!session) {
     return (
-      <div className="rounded-2xl border border-border bg-surface p-6">
+      <div className="apple-platter p-7">
         <h1 className="text-lg font-semibold tracking-[-0.02em]">
           Masuk untuk Membuka Persetujuan
         </h1>
@@ -80,11 +80,9 @@ export default function ApprovalsQueuePage() {
 
   return (
     <div className="space-y-6">
-      <header className="flex flex-col justify-between gap-4 border-b border-border pb-6 sm:flex-row sm:items-end">
+      <header className="flex flex-col justify-between gap-4 px-1 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-[26px] leading-tight font-semibold tracking-[-0.025em]">
-            Persetujuan
-          </h1>
+          <h1 className="text-[28px] leading-tight font-bold tracking-[-0.03em]">Persetujuan</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             Tinjau pengajuan belanja, pengecualian aturan, dan pembayaran sebelum diproses.
           </p>
@@ -108,10 +106,10 @@ export default function ApprovalsQueuePage() {
             onClick={() => {
               setStatus(value);
             }}
-            className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+            className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-medium transition-all ${
               value === status
-                ? 'bg-foreground text-surface'
-                : 'bg-grouped text-muted-foreground hover:text-foreground'
+                ? 'bg-foreground text-surface shadow-xs'
+                : 'apple-pill text-muted-foreground hover:bg-surface hover:text-foreground'
             }`}
           >
             {formatApprovalStatusLabel(value)}
@@ -129,12 +127,12 @@ export default function ApprovalsQueuePage() {
       ) : null}
 
       {loading ? (
-        <div className="space-y-2.5">
-          <div className="h-24 animate-pulse rounded-2xl bg-grouped" />
-          <div className="h-24 animate-pulse rounded-2xl bg-grouped" />
+        <div className="space-y-3">
+          <div className="apple-platter h-24 animate-pulse" />
+          <div className="apple-platter h-24 animate-pulse" />
         </div>
       ) : items.length === 0 ? (
-        <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-border px-6 py-12 text-center">
+        <div className="apple-platter flex flex-col items-center gap-2 px-6 py-12 text-center">
           <CheckSquare className="h-7 w-7 text-subtle" aria-hidden="true" />
           <p className="text-sm font-medium text-foreground">
             Tidak ada persetujuan berstatus {formatApprovalStatusLabel(status).toLowerCase()}.
@@ -144,12 +142,12 @@ export default function ApprovalsQueuePage() {
           </p>
         </div>
       ) : (
-        <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface">
+        <div className="apple-platter divide-y divide-border overflow-hidden">
           {items.map((item) => (
             <Link
               key={item.id}
               href={`/approvals/${item.id}`}
-              className="flex items-start justify-between gap-4 px-5 py-4 transition-colors hover:bg-grouped/60"
+              className="flex items-start justify-between gap-4 px-6 py-4.5 transition-colors hover:bg-grouped/50"
             >
               <div className="min-w-0 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -184,7 +182,7 @@ export default function ApprovalsQueuePage() {
                   </span>
                 </div>
               </div>
-              <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-subtle" aria-hidden="true" />
+              <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-subtle" aria-hidden="true" />
             </Link>
           ))}
         </div>

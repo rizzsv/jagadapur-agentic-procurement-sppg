@@ -82,8 +82,8 @@ export default function DashboardPage() {
   if (!session) return <DashboardUnauthenticatedState />;
 
   return (
-    <div className="space-y-9">
-      <div className="flex flex-col justify-between gap-4 border-b border-border pb-6 sm:flex-row sm:items-end">
+    <div className="space-y-8">
+      <div className="flex flex-col justify-between gap-4 px-1 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-medium text-muted-foreground">
             {session.sppgName ?? 'Dapur SPPG'} ·{' '}
@@ -91,7 +91,7 @@ export default function DashboardPage() {
               ? `${formatWibDate(dashboard.startDate)} – ${formatWibDate(dashboard.endDate)}`
               : 'Memuat periode…'}
           </p>
-          <h1 className="mt-1 text-3xl font-bold tracking-[-0.035em] text-foreground">
+          <h1 className="mt-1 text-[32px] leading-tight font-bold tracking-[-0.035em] text-foreground">
             {dashboard ? `Periode ${String(dashboard.sequence)}` : 'Ringkasan'}
           </h1>
           {dashboard ? (
@@ -130,9 +130,9 @@ export default function DashboardPage() {
       ) : null}
 
       {loading && !dashboard ? (
-        <div role="status" aria-label="Memuat ringkasan periode" className="space-y-4">
-          <div className="h-32 animate-pulse rounded-2xl bg-grouped" />
-          <div className="h-44 animate-pulse rounded-2xl bg-grouped" />
+        <div role="status" aria-label="Memuat ringkasan periode" className="space-y-5">
+          <div className="apple-platter h-36 animate-pulse" />
+          <div className="apple-platter h-48 animate-pulse" />
         </div>
       ) : dashboard ? (
         <>

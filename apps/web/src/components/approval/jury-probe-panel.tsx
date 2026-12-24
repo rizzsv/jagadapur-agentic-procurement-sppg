@@ -78,10 +78,7 @@ export function JuryProbePanel({ approvalId, payloadHash, accessToken }: JuryPro
   }
 
   return (
-    <section
-      aria-label="Mode Uji Keamanan Demo"
-      className="space-y-3 rounded-2xl border border-border bg-surface p-4 text-xs"
-    >
+    <section aria-label="Mode Uji Keamanan Demo" className="apple-platter space-y-3 p-5 text-xs">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 font-semibold text-foreground">
           <FlaskConical className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
