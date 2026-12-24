@@ -1,122 +1,70 @@
 'use client';
 
-import type { AgentEvent, AgentPlan, AgentRunDetail } from '@dapurjaga/shared';
+import { isTerminalAgentEvent } from '@dapurjaga/shared';
 import { useParams } from 'next/navigation';
-import { useEffect, useReducer, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useReducer, useState, useSyncExternalStore } from 'react';
 
+import { AgenticPhaseBar } from '@/components/agent/agentic-phase-bar';
 import {
-  GateBanner,
-  reduceGateBanner,
-  TerminalNoteBanner,
-  toTerminalNote,
-  type GateBannerData,
-  type TerminalNote,
-} from '@/components/agent/gate-banner';
+  deriveAgenticPhases,
+  extractWorkspaceArtifacts,
+} from '@/components/agent/extract-artifacts';
+import { GateBanner, TerminalNoteBanner } from '@/components/agent/gate-banner';
 import {
   formatRunStreamError,
   PlanList,
   RunErrorAlert,
   RunHeader,
   RunLoginPrompt,
-  type StreamStatus,
 } from '@/components/agent/plan-list';
-import {
-  reduceTimelineSteps,
-  stepsFromRunDetail,
-  ToolCallList,
-  type TimelineStep,
-} from '@/components/agent/tool-call-list';
-import { ApiError, fetchAgentRun } from '@/lib/api';
+import { INITIAL_RUN_STATE, runReducer } from '@/components/agent/run-state';
+import { ToolCallList } from '@/components/agent/tool-call-list';
+import { WorkspaceArtifacts } from '@/components/agent/workspace-artifacts';
+import { ApiError, fetchAgentRun, fetchAgentRunSteps } from '@/lib/api';
 import { getSession, subscribeSession } from '@/lib/auth';
 import { streamAgentEventsWithReconnect } from '@/lib/sse';
 
-interface RunState {
-  readonly runDetail: AgentRunDetail | null;
-  readonly plan: AgentPlan | null;
-  readonly promptVersion: string | null;
-  readonly steps: readonly TimelineStep[];
-  readonly gateBanner: GateBannerData | null;
-  readonly terminalNote: TerminalNote | null;
-  readonly streamStatus: StreamStatus;
-  readonly errorMessage: string | null;
-}
-
-type RunAction =
-  | { readonly type: 'reset' }
-  | { readonly type: 'ended' }
-  | { readonly type: 'hydrated'; readonly detail: AgentRunDetail }
-  | { readonly type: 'event'; readonly event: AgentEvent }
-  | { readonly type: 'status'; readonly status: StreamStatus }
-  | { readonly type: 'error'; readonly message: string };
-
-const INITIAL_STATE: RunState = {
-  runDetail: null,
-  plan: null,
-  promptVersion: null,
-  steps: [],
-  gateBanner: null,
-  terminalNote: null,
-  streamStatus: { kind: 'connecting' },
-  errorMessage: null,
-};
 const getServerSnapshot = (): null => null;
-
-function runReducer(state: RunState, action: RunAction): RunState {
-  if (action.type === 'reset') return INITIAL_STATE;
-  if (action.type === 'status') return { ...state, streamStatus: action.status };
-  if (action.type === 'error') {
-    return { ...state, streamStatus: { kind: 'error' }, errorMessage: action.message };
-  }
-  if (action.type === 'ended') {
-    const active =
-      state.streamStatus.kind === 'streaming' || state.streamStatus.kind === 'connecting';
-    return active ? { ...state, streamStatus: { kind: 'closed' } } : state;
-  }
-  if (action.type === 'hydrated') {
-    const steps = stepsFromRunDetail(action.detail);
-    return {
-      ...state,
-      runDetail: action.detail,
-      plan: action.detail.plan ?? state.plan,
-      promptVersion: action.detail.promptVersion,
-      steps: steps.length > 0 ? steps : state.steps,
-    };
-  }
-  const { event } = action;
-  const note = toTerminalNote(event);
-  const streamStatus: StreamStatus = note
-    ? { kind: 'closed' }
-    : event.event === 'approval.requested'
-      ? { kind: 'waiting_gate' }
-      : state.streamStatus;
-  return {
-    ...state,
-    plan: event.event === 'plan.created' ? event.plan : state.plan,
-    promptVersion: event.event === 'plan.created' ? event.promptVersion : state.promptVersion,
-    steps: reduceTimelineSteps(state.steps, event),
-    gateBanner: reduceGateBanner(state.gateBanner, event),
-    terminalNote: note ?? state.terminalNote,
-    streamStatus,
-  };
-}
+const STEPS_REFRESH_DEBOUNCE_MS = 250;
 
 export default function AgentRunPage() {
   const { id: runId } = useParams<{ id: string }>();
   const isDemo = runId === 'demo';
   const session = useSyncExternalStore(subscribeSession, getSession, getServerSnapshot);
-  const [state, dispatch] = useReducer(runReducer, INITIAL_STATE);
+  const [state, dispatch] = useReducer(runReducer, INITIAL_RUN_STATE);
   const [replayNonce, setReplayNonce] = useState(0);
 
   useEffect(() => {
     if (!isDemo && !session) return;
     const controller = new AbortController();
     let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let stepsTimer: ReturnType<typeof setTimeout> | null = null;
     dispatch({ type: 'reset' });
+
+    const refreshSteps = async (token: string): Promise<void> => {
+      try {
+        const list = await fetchAgentRunSteps(token, runId, controller.signal);
+        if (!controller.signal.aborted) {
+          dispatch({ type: 'steps_loaded', stepDetails: list.steps });
+        }
+      } catch {
+        // Keep live SSE timeline intact if /steps refresh transiently fails.
+      }
+    };
+
+    const scheduleStepsRefresh = (token: string): void => {
+      if (stepsTimer) clearTimeout(stepsTimer);
+      stepsTimer = setTimeout(() => {
+        stepsTimer = null;
+        if (!controller.signal.aborted) void refreshSteps(token);
+      }, STEPS_REFRESH_DEBOUNCE_MS);
+    };
 
     const hydrate = async (token: string): Promise<void> => {
       try {
         const detail = await fetchAgentRun(token, runId, controller.signal);
         dispatch({ type: 'hydrated', detail });
+        await refreshSteps(token);
       } catch (err) {
         if (!controller.signal.aborted && err instanceof ApiError) {
           dispatch({ type: 'error', message: `${err.code}: ${err.message}` });
@@ -137,14 +85,15 @@ export default function AgentRunPage() {
     };
 
     const connect = async (): Promise<void> => {
-      if (!isDemo && session) await hydrate(session.accessToken);
+      const token = isDemo ? null : (session?.accessToken ?? null);
+      if (token) await hydrate(token);
       const path = isDemo
         ? '/api/v1/demo/agent-run-sample/stream'
         : `/api/v1/agent-runs/${encodeURIComponent(runId)}/stream`;
       try {
         await streamAgentEventsWithReconnect({
           path,
-          token: isDemo ? null : (session?.accessToken ?? null),
+          token,
           signal: controller.signal,
           reconnectOnClose: !isDemo,
           onOpen: () => {
@@ -155,6 +104,13 @@ export default function AgentRunPage() {
           },
           onEvent: (event) => {
             dispatch({ type: 'event', event });
+            const shouldRefreshSteps =
+              token !== null &&
+              (event.event === 'step.completed' ||
+                event.event === 'approval.requested' ||
+                event.event === 'approval.decided' ||
+                isTerminalAgentEvent(event));
+            if (shouldRefreshSteps) scheduleStepsRefresh(token);
           },
           onFallbackPolling,
         });
@@ -170,12 +126,33 @@ export default function AgentRunPage() {
     return () => {
       controller.abort();
       if (pollTimer) clearInterval(pollTimer);
+      if (stepsTimer) clearTimeout(stepsTimer);
     };
   }, [isDemo, runId, session, replayNonce]);
 
+  const phases = useMemo(
+    () =>
+      deriveAgenticPhases({
+        timelineSteps: state.steps,
+        gateBanner: state.gateBanner,
+        terminalNote: state.terminalNote,
+      }),
+    [state.steps, state.gateBanner, state.terminalNote],
+  );
+
+  const artifacts = useMemo(
+    () =>
+      extractWorkspaceArtifacts({
+        stepDetails: state.stepDetails,
+        timelineSteps: state.steps,
+        gateBanner: state.gateBanner,
+      }),
+    [state.stepDetails, state.steps, state.gateBanner],
+  );
+
   if (!isDemo && !session) return <RunLoginPrompt />;
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <RunHeader
         runId={runId}
         isDemo={isDemo}
@@ -186,12 +163,18 @@ export default function AgentRunPage() {
           setReplayNonce((n) => n + 1);
         }}
       />
+      <AgenticPhaseBar phases={phases} />
       {state.errorMessage ? <RunErrorAlert message={state.errorMessage} /> : null}
-      {state.gateBanner ? <GateBanner gate={state.gateBanner} isDemo={isDemo} /> : null}
       {state.terminalNote ? <TerminalNoteBanner note={state.terminalNote} /> : null}
-      <div className="grid gap-8 lg:grid-cols-12">
-        <PlanList plan={state.plan} stopped={state.terminalNote !== null} />
-        <ToolCallList steps={state.steps} />
+      <div className="grid items-start gap-6 lg:grid-cols-12">
+        <div className="space-y-6 lg:col-span-5">
+          <PlanList plan={state.plan} stopped={state.terminalNote !== null} />
+          <ToolCallList steps={state.steps} />
+        </div>
+        <div className="space-y-6 lg:col-span-7">
+          <WorkspaceArtifacts artifacts={artifacts} isDemo={isDemo} />
+          {state.gateBanner ? <GateBanner gate={state.gateBanner} isDemo={isDemo} /> : null}
+        </div>
       </div>
     </div>
   );

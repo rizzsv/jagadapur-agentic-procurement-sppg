@@ -139,7 +139,8 @@ export default function DashboardPage() {
           <AssistantCommandBox
             key={dashboard.periodId}
             role={session.user.role}
-            nextServiceDate={dashboard.nextServiceDate?.serviceDate ?? null}
+            nextServiceDate={dashboard.nextServiceDate}
+            draftedRupiah={dashboard.budget.draftedRupiah}
             periodStartDate={dashboard.startDate}
             periodEndDate={dashboard.endDate}
             submitting={startingRun}

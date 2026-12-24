@@ -149,7 +149,7 @@ export function PlanList({
   readonly stopped?: boolean;
 }) {
   return (
-    <section aria-labelledby="plan-heading" className="space-y-3 lg:col-span-4">
+    <section aria-labelledby="plan-heading" className="space-y-3">
       <div>
         <h2 id="plan-heading" className="text-[15px] font-semibold tracking-[-0.015em]">
           Rencana Kerja

@@ -1,50 +1,71 @@
 'use client';
 
-import type { StartAgentRunRequest, UserRole } from '@dapurjaga/shared';
-import { ArrowRight, ArrowUp, Calendar, Loader2, Sparkles, X } from 'lucide-react';
+import {
+  formatRupiah,
+  formatWibDate,
+  type NextServiceDate,
+  type StartAgentRunRequest,
+  type UserRole,
+} from '@dapurjaga/shared';
+import { ArrowRight, Cpu, Loader2, Play } from 'lucide-react';
 import Link from 'next/link';
-import { useId, useRef, useState } from 'react';
+import { useState } from 'react';
 
-const MIN_COMMAND_LENGTH = 3;
-const MAX_COMMAND_LENGTH = 500;
+import { Badge } from '@/components/ui/badge';
+import { MissionOptions } from '@/features/dashboard/mission-options';
 
-const SUGGESTIONS: readonly string[] = [
-  'Siapkan belanja layanan berikutnya',
-  'Siapkan belanja dengan prioritas pemasok lokal',
-  'Periksa stok dapur dan siapkan draf pesanan',
+const AGENT_STAGES: readonly {
+  readonly step: string;
+  readonly title: string;
+  readonly note: string;
+}[] = [
+  { step: '1', title: 'Baca Data Dapur', note: 'Menu, porsi & stok' },
+  { step: '2', title: 'Susun Draf PO', note: 'RFQ, pemasok & aturan' },
+  { step: '3', title: 'Izin Manusia', note: 'Tinjau sebelum kirim' },
+  { step: '4', title: 'Kirim / Revisi', note: 'Eksekusi atau perbaiki' },
 ];
 
 export interface AssistantCommandBoxProps {
   readonly role: UserRole;
-  readonly nextServiceDate: string | null;
+  readonly nextServiceDate: NextServiceDate | null;
+  readonly draftedRupiah: string;
   readonly periodStartDate: string;
   readonly periodEndDate: string;
   readonly submitting: boolean;
   readonly onLaunch: (input: StartAgentRunRequest) => Promise<void>;
 }
 
+function buildOperationalGoal(serviceDate: string, constraint: string): string {
+  const base =
+    serviceDate.length > 0
+      ? `Siapkan rencana belanja, penawaran pemasok, dan draf pesanan untuk layanan ${formatWibDate(serviceDate)}.`
+      : 'Siapkan rencana belanja, penawaran pemasok, dan draf pesanan untuk periode aktif.';
+  const cleanConstraint = constraint.trim();
+  return cleanConstraint.length === 0
+    ? base
+    : `${base} Arahan khusus: ${cleanConstraint}`.slice(0, 500);
+}
+
 export function AssistantCommandBox({
   role,
   nextServiceDate,
+  draftedRupiah,
   periodStartDate,
   periodEndDate,
   submitting,
   onLaunch,
 }: AssistantCommandBoxProps) {
-  const inputId = useId();
-  const dateId = useId();
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const [command, setCommand] = useState('');
-  const [serviceDate, setServiceDate] = useState(nextServiceDate ?? '');
+  const [serviceDate, setServiceDate] = useState(nextServiceDate?.serviceDate ?? '');
+  const [constraint, setConstraint] = useState('');
 
   if (role !== 'PENGAWAS_KEUANGAN') {
     return (
       <section
-        aria-label="Asisten Belanja"
+        aria-label="Misi Belanja Otomatis"
         className="apple-platter flex flex-col justify-between gap-3 px-6 py-4.5 sm:flex-row sm:items-center"
       >
         <p className="text-sm text-muted-foreground">
-          Hanya Pengawas Keuangan yang dapat menjalankan asisten belanja. Anda tetap dapat meninjau
+          Hanya Pengawas Keuangan yang dapat menugaskan agen belanja. Anda tetap dapat meninjau
           persetujuan dan riwayat.
         </p>
         <Link
@@ -58,127 +79,80 @@ export function AssistantCommandBox({
     );
   }
 
-  const trimmedCommand = command.trim();
-  const canSubmit = !submitting && trimmedCommand.length >= MIN_COMMAND_LENGTH;
+  const trimmedDate = serviceDate.trim();
+  const hasDraft = draftedRupiah !== '0';
 
-  function handleSelectSuggestion(text: string): void {
-    setCommand(text);
-    inputRef.current?.focus();
-  }
-
-  async function handleLaunch(): Promise<void> {
-    if (!canSubmit) return;
-    const trimmedDate = serviceDate.trim();
+  async function handleDispatch(): Promise<void> {
+    if (submitting) return;
     await onLaunch({
-      goal: trimmedCommand,
+      goal: buildOperationalGoal(trimmedDate, constraint),
       ...(trimmedDate.length > 0 ? { serviceDates: [trimmedDate] } : {}),
     });
   }
 
   return (
-    <section aria-label="Asisten Belanja" className="space-y-3">
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void handleLaunch();
-        }}
-        className="apple-glass rounded-[26px] p-5 transition-all duration-200 focus-within:ring-2 focus-within:ring-primary/20 sm:p-6"
-      >
-        <label
-          htmlFor={inputId}
-          className="mb-2.5 flex items-center gap-1.5 text-[11.5px] font-medium tracking-[-0.01em] text-muted-foreground"
-        >
-          <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-          Asisten Belanja
-        </label>
-
-        <input
-          ref={inputRef}
-          id={inputId}
-          type="text"
-          value={command}
-          maxLength={MAX_COMMAND_LENGTH}
-          disabled={submitting}
-          autoComplete="off"
-          placeholder="Tulis perintah belanja, mis. Siapkan belanja bahan untuk besok..."
-          onChange={(event) => {
-            setCommand(event.target.value);
-          }}
-          className="w-full bg-transparent py-1 text-[15px] leading-relaxed font-medium tracking-[-0.015em] text-foreground placeholder:font-normal placeholder:text-subtle focus:outline-none focus-visible:outline-none disabled:opacity-60"
-        />
-
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3.5">
-          <div className="inline-flex items-center gap-1.5 rounded-full bg-grouped/85 py-1 pr-2 pl-3 transition-colors hover:bg-grouped">
-            <Calendar className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <label htmlFor={dateId} className="sr-only">
-              Tanggal layanan
-            </label>
-            <input
-              id={dateId}
-              type="date"
-              value={serviceDate}
-              min={periodStartDate}
-              max={periodEndDate}
-              disabled={submitting}
-              onChange={(event) => {
-                setServiceDate(event.target.value);
-              }}
-              className="tabular cursor-pointer bg-transparent text-xs font-medium text-foreground focus:outline-none disabled:opacity-60"
-            />
-            {serviceDate.length > 0 && !submitting ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setServiceDate('');
-                }}
-                aria-label="Hapus tanggal layanan"
-                className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-subtle transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
-              >
-                <X className="h-3 w-3" aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
-
-          <div className="flex items-center gap-3">
-            {trimmedCommand.length > 0 && trimmedCommand.length < MIN_COMMAND_LENGTH ? (
-              <span className="text-xs text-subtle">Minimal 3 karakter</span>
-            ) : null}
-            <button
-              type="submit"
-              disabled={!canSubmit}
-              aria-label={submitting ? 'Menjalankan asisten belanja' : 'Jalankan Asisten Belanja'}
-              title={submitting ? 'Menjalankan asisten…' : 'Jalankan Asisten Belanja'}
-              className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-all duration-200 ${
-                canSubmit
-                  ? 'cursor-pointer bg-primary text-primary-foreground shadow-sm hover:scale-105 hover:bg-primary/95 active:scale-95'
-                  : 'cursor-not-allowed bg-grouped text-subtle'
-              }`}
+    <section aria-label="Misi Belanja Otomatis" className="apple-platter space-y-5 p-6 sm:p-7">
+      <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-[-0.01em] text-primary">
+              <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
+              Misi Belanja Otomatis
+            </span>
+            <Badge
+              variant={hasDraft ? 'warn' : 'pass'}
+              className="tabular border-none px-2.5 py-0.5 text-[11px]"
             >
-              {submitting ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <ArrowUp className="h-4.5 w-4.5 stroke-[2.25]" aria-hidden="true" />
-              )}
-            </button>
+              {hasDraft ? `Draf berjalan ${formatRupiah(draftedRupiah)}` : 'Siap ditugaskan'}
+            </Badge>
           </div>
+          <h2 className="tabular text-[20px] leading-snug font-bold tracking-[-0.025em] text-foreground">
+            {nextServiceDate
+              ? `Belanja ${formatWibDate(nextServiceDate.serviceDate)} · ${nextServiceDate.portionsTotal.toLocaleString('id-ID')} porsi · Pagu ${formatRupiah(nextServiceDate.budgetRupiah)}`
+              : `Belanja Periode ${formatWibDate(periodStartDate)} – ${formatWibDate(periodEndDate)}`}
+          </h2>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Agen membaca menu dan stok dapur, meminta penawaran pemasok, memverifikasi aturan, lalu
+            berhenti meminta izin manusia sebelum mengirim PO.
+          </p>
         </div>
-      </form>
 
-      <div className="flex flex-wrap items-center gap-2 px-1">
-        {SUGGESTIONS.map((suggestion) => (
-          <button
-            key={suggestion}
-            type="button"
-            disabled={submitting}
-            onClick={() => {
-              handleSelectSuggestion(suggestion);
-            }}
-            className="cursor-pointer rounded-full bg-surface/80 px-3.5 py-1.5 text-xs font-medium text-muted-foreground shadow-xs backdrop-blur-md transition-all duration-150 hover:-translate-y-px hover:bg-surface hover:text-foreground hover:shadow-sm disabled:pointer-events-none disabled:opacity-45"
-          >
-            {suggestion}
-          </button>
-        ))}
+        <button
+          type="button"
+          disabled={submitting}
+          onClick={() => void handleDispatch()}
+          className="inline-flex h-11 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full bg-primary px-5 text-[13.5px] font-semibold text-primary-foreground shadow-sm transition-all duration-150 hover:bg-primary/92 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-55"
+        >
+          {submitting ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Play className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+          )}
+          {submitting ? 'Menugaskan Agen…' : 'Tugaskan Agen Siapkan Belanja'}
+        </button>
       </div>
+
+      <ol aria-label="Siklus Kerja Agen" className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+        {AGENT_STAGES.map((stage) => (
+          <li key={stage.step} className="rounded-2xl bg-grouped/60 px-3.5 py-3">
+            <p className="text-xs font-semibold tracking-[-0.01em] text-foreground">
+              {stage.step}. {stage.title}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">{stage.note}</p>
+          </li>
+        ))}
+      </ol>
+
+      <MissionOptions
+        serviceDate={serviceDate}
+        constraint={constraint}
+        periodStartDate={periodStartDate}
+        periodEndDate={periodEndDate}
+        submitting={submitting}
+        onServiceDateChange={setServiceDate}
+        onConstraintChange={setConstraint}
+        onSubmit={() => void handleDispatch()}
+      />
     </section>
   );
 }

@@ -159,7 +159,7 @@ export function ToolCallList({ steps }: { readonly steps: readonly TimelineStep[
     complianceLevels.slice(0, -1).some((level) => level === 'fail' || level === 'warn');
 
   return (
-    <section aria-labelledby="progress-heading" className="space-y-3 lg:col-span-8">
+    <section aria-labelledby="progress-heading" className="space-y-3">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h2 id="progress-heading" className="text-[15px] font-semibold tracking-[-0.015em]">
