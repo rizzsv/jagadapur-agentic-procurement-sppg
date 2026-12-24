@@ -289,7 +289,7 @@ describe('golden run agen di atas Postgres', () => {
       mode: 'live',
       model: 'scripted',
       limits: { maxToolCalls: 40, maxRunMs: 300_000 },
-      assertModeSupported: () => undefined,
+      maxRepairRounds: 2,
     } as unknown as AgentRuntime;
 
     return {

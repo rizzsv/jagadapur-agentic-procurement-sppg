@@ -54,7 +54,7 @@ export interface ResumedConversation {
  * replayed must be dropped rather than sent to the API as `{}` — which would
  * fail the whole resume for one unreadable row.
  */
-function asModelContent(value: unknown): LlmContent | null {
+export function asModelContent(value: unknown): LlmContent | null {
   if (typeof value !== 'object' || value === null || !('role' in value) || !('parts' in value)) {
     return null;
   }

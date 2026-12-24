@@ -17,11 +17,11 @@ import {
   MAX_ARGUMENT_RETRIES_PER_STEP,
   MAX_CLOSING_REMINDERS,
   MAX_PLAN_RETRIES,
-  MAX_REPAIR_ROUNDS,
   MAX_REPLANS_AFTER_REJECTION,
 } from '../domain/limits.js';
 import {
   LlmError,
+  RunStopError,
   type LlmContent,
   type LlmFunctionCall,
   type LlmTurnResult,
@@ -164,7 +164,6 @@ export class Orchestrator {
   public async run(input: RunInput, emit: Emit): Promise<RunOutcome> {
     const session = new RunSession(input, this.runtime.clock());
     try {
-      this.runtime.assertModeSupported();
       const plan = await this.plan(session, emit);
       await this.runs.setStatus(session.runId, transition('PLANNING', 'RUNNING'), WORKING_PHASE);
       session.startActing(plan);
@@ -301,11 +300,10 @@ export class Orchestrator {
   public async resume(input: ResumeInput, emit: Emit): Promise<RunOutcome> {
     const session = new RunSession(input, this.runtime.clock());
     try {
-      this.runtime.assertModeSupported();
       const stored = await this.runs.findStepsForResume(input.runId);
       const replayed = rebuildConversation(stored);
       session.restore(replayed, stored, this.runtime);
-      session.gateApproved = input.approval.approved;
+      session.gate = input.approval.approved ? 'APPROVED' : 'REJECTED';
 
       await this.runs.setStatus(session.runId, transition('RESUMABLE', 'RUNNING'), WORKING_PHASE);
       await this.tell(session, 'KEPUTUSAN_APPROVAL', approvalDecisionObservation(input.approval));
@@ -361,6 +359,12 @@ export class Orchestrator {
     const startedAt = this.runtime.clock().getTime();
     const observation = await this.observe(session, call, request.allowed);
     const durationMs = Math.max(0, this.runtime.clock().getTime() - startedAt);
+    session.lastCall = {
+      sequence,
+      toolName: call.name,
+      errorCode: observation.ok ? null : readCode(observation),
+      errorMessage: observation.ok ? null : readMessage(observation),
+    };
 
     await this.runs.recordStep({
       agentRunId: session.runId,
@@ -406,13 +410,15 @@ export class Orchestrator {
       session.push(toFunctionResponseContent(name, declinedObservation(name)));
     }
 
-    if (repairsExhausted(session.sourcing)) {
+    const { maxRepairRounds } = this.runtime;
+    if (repairsExhausted(session.sourcing, maxRepairRounds)) {
+      const tried =
+        maxRepairRounds === 0
+          ? 'Aturan gagal, dan mode ini tidak mencoba memperbaikinya.'
+          : `Aturan masih gagal setelah ${String(maxRepairRounds)} putaran perbaikan.`;
       return this.stop(
         session,
-        {
-          code: 'RULE_FAILED',
-          reason: `Aturan masih gagal setelah ${String(MAX_REPAIR_ROUNDS)} putaran perbaikan. ${describeCompliance(session.sourcing)}`,
-        },
+        { code: 'RULE_FAILED', reason: `${tried} ${describeCompliance(session.sourcing)}` },
         emit,
       );
     }
@@ -538,7 +544,8 @@ export class Orchestrator {
     session.clearFailures(call.name);
     session.observeFacts(call.name, call.args, outcome.data);
     const observation = successObservation(outcome.data);
-    if (call.name === 'check_compliance' && rulesFailed(session.sourcing)) {
+    const mayRepair = this.runtime.maxRepairRounds > 0;
+    if (call.name === 'check_compliance' && mayRepair && rulesFailed(session.sourcing)) {
       observation.payload.petunjuk = repairGuidance(session.sourcing);
     }
     return observation;
@@ -557,7 +564,7 @@ export class Orchestrator {
     turn: LlmTurnResult,
     emit: Emit,
   ): Promise<RunOutcome | null> {
-    if (session.gateApproved) {
+    if (session.gate === 'APPROVED') {
       return this.complete(session, turn, emit);
     }
 
@@ -682,6 +689,9 @@ export class Orchestrator {
   }
 
   private async fail(session: RunSession, error: unknown, emit: Emit): Promise<RunOutcome> {
+    if (error instanceof RunStopError) {
+      return this.stop(session, { reason: error.message, code: error.code }, emit);
+    }
     // A run that is out of time stopped; it did not fail.
     //
     // The limit used to be checked only between turns, so a turn that hung for
@@ -759,7 +769,9 @@ export class Orchestrator {
       // say (AI_AGENT.md §2, KAN-21 decision 3).
       budgetMs: this.remainingMs(session, startedAt),
       useFallback: session.useFallback,
+      run: session.view(),
     });
+    session.turnCount += 1;
     session.lastTurnMs = Math.max(0, this.runtime.clock().getTime() - startedAt.getTime());
     // An empty turn is not sent back: the API refuses a turn with no parts.
     if (!isEmptyTurn(result.content)) {

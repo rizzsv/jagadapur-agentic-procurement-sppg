@@ -8,6 +8,8 @@ import { hashEntity } from '../../audit/domain/hash.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 
+import type { RecordedStep, RecordingSource } from './recorded-llm.js';
+
 /**
  * The run's rows (T-32, BACKEND.md §1).
  *
@@ -128,7 +130,7 @@ export interface FinishRunInput {
 }
 
 @Injectable()
-export class AgentRunRepository {
+export class AgentRunRepository implements RecordingSource {
   public constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
@@ -462,6 +464,45 @@ export class AgentRunRepository {
         isError: true,
         modelContent: true,
         model: true,
+      },
+    });
+  }
+
+  /**
+   * The run a replay takes its answers from (KAN-43 decision 7).
+   *
+   * Always one of the same kitchen that opened G1: a recording that never got
+   * there cannot bring a replay there. Unnamed, it is the latest live run, so
+   * that a replay is not made of replays.
+   */
+  public async findRecordedRun(query: {
+    sppgId: string;
+    runId: string | null;
+  }): Promise<{ id: string; goal: string } | null> {
+    return this.prisma.agentRun.findFirst({
+      where: {
+        ...(query.runId === null ? { mode: 'LIVE' } : { id: query.runId }),
+        period: { sppgId: query.sppgId },
+        approvals: { some: { gate: 'G1' } },
+      },
+      orderBy: { startedAt: 'desc' },
+      select: { id: true, goal: true },
+    });
+  }
+
+  /** The recorded steps, model turns verbatim. Like a resume, never served. */
+  public async findRecordedSteps(runId: string): Promise<RecordedStep[]> {
+    return this.prisma.agentStep.findMany({
+      where: { agentRunId: runId },
+      orderBy: { sequence: 'asc' },
+      select: {
+        sequence: true,
+        type: true,
+        toolName: true,
+        args: true,
+        isError: true,
+        errorCode: true,
+        modelContent: true,
       },
     });
   }

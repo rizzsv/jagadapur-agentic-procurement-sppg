@@ -10,6 +10,8 @@ import { ConfigService } from '../../../config/config.service.js';
 import type { Env } from '../../../config/env.schema.js';
 import { LLM_ERROR_DETAIL_LIMIT, LlmError, type LlmTurnRequest } from '../domain/llm-port.js';
 
+import { INITIAL_SOURCING_PROGRESS } from '../domain/sourcing-progress.js';
+
 import { GeminiLlmAdapter } from './gemini-llm.adapter.js';
 
 /**
@@ -27,6 +29,18 @@ const REQUEST: LlmTurnRequest = {
   tools: [{ name: 'get_menu_plan', description: 'menu', parameters: { type: 'object' } }],
   // No ceiling from the run: these tests are about the adapter's own.
   budgetMs: null,
+  run: {
+    runId: 'run-1',
+    sppgId: 'sppg-1',
+    goal: 'Belanja.',
+    serviceDates: [],
+    turnIndex: 0,
+    acting: false,
+    gate: 'NONE',
+    lastCall: null,
+    sourcing: INITIAL_SOURCING_PROGRESS,
+    model: '',
+  },
 };
 
 function envWith(overrides: Partial<Env> = {}): ConfigService {

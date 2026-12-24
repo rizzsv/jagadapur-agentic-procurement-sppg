@@ -151,11 +151,14 @@ export const RunFailedEventSchema = z.strictObject({
  *  - `RULE_FAILED` — the rules still failed after every repair round.
  *  - `APPROVAL_REJECTED` — the gate was refused more often than it may be asked.
  *  - `APPROVAL_NOT_REQUESTED` — the model kept closing the run without G1.
+ *  - `REPLAY_DIVERGED` — a tool answered differently from the recorded run, so
+ *    the rest of the recording no longer applies (KAN-43).
  */
 export const RunStopCodeSchema = z.enum([
   'RULE_FAILED',
   'APPROVAL_REJECTED',
   'APPROVAL_NOT_REQUESTED',
+  'REPLAY_DIVERGED',
 ]);
 export type RunStopCode = z.infer<typeof RunStopCodeSchema>;
 

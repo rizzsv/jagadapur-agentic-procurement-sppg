@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { LlmError } from '../domain/llm-port.js';
+import { LlmError, RunStopError, type LlmPort } from '../domain/llm-port.js';
 
 import {
   buildHarness,
@@ -323,20 +323,25 @@ describe('orkestrator: kegagalan model', () => {
     expect(harness.toolCalls).toHaveLength(0);
   });
 
-  it('menolak mode yang belum tersedia tanpa memanggil model sama sekali', async () => {
-    const harness = buildHarness({
-      turns: [textTurn(VALID_PLAN)],
-      modeError: new LlmError('NOT_CONFIGURED', 'AGENT_MODE=replay belum tersedia (T-54).'),
-    });
+  it('menghentikan, bukan menggagalkan, run yang diakhiri perencananya', async () => {
+    // How `manual` and `replay` end a run on purpose, planning included.
+    const planner: LlmPort = {
+      generate: () => Promise.reject(new RunStopError('REPLAY_DIVERGED', 'Menyimpang di #3.')),
+    };
+    const harness = buildHarness({ turns: [], llm: planner });
 
     const outcome = await harness.orchestrator.run(harness.input, emitTo(harness));
 
-    expect(outcome.status).toBe('FAILED');
-    expect(harness.finished?.errorCode).toBe('NOT_CONFIGURED');
-    expect(harness.finished?.errorMessage).toContain('T-54');
-    // Not one model call: a mode nobody implemented must not silently fall
-    // through to the paid one.
-    expect(harness.llm.callCount).toBe(0);
+    expect(outcome.status).toBe('STOPPED');
+    expect(harness.finished).toMatchObject({
+      status: 'STOPPED',
+      stoppedReason: 'Menyimpang di #3.',
+      errorCode: 'REPLAY_DIVERGED',
+    });
+    expect(harness.events.at(-1)).toMatchObject({
+      event: 'run.stopped',
+      reasonCode: 'REPLAY_DIVERGED',
+    });
   });
 });
 

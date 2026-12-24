@@ -9,9 +9,10 @@
  * Pure module: types and errors only. Nothing here imports `@google/genai`.
  */
 
-import type { ToolFunctionDeclaration, ToolName } from '@dapurjaga/shared';
+import type { RunStopCode, ToolFunctionDeclaration, ToolName } from '@dapurjaga/shared';
 
 import type { QuotaLimit } from './quota.js';
+import type { SourcingProgress } from './sourcing-progress.js';
 
 /**
  * One turn of the conversation, kept **verbatim**.
@@ -33,6 +34,40 @@ export interface LlmFunctionCall {
   args: unknown;
   /** The plan step the model said this belongs to, when it said one. */
   planStepId: string | null;
+}
+
+/**
+ * Where the run stands, for a planner that is not a language model (KAN-43).
+ *
+ * Gemini reads the conversation and ignores this. The rule-based planner and
+ * the recording read this and ignore the conversation. It is handed over on
+ * every turn, rather than remembered by the adapter, because one adapter serves
+ * every run and a run may be resumed in another process.
+ */
+export interface RunView {
+  runId: string;
+  sppgId: string;
+  goal: string;
+  serviceDates: readonly string[];
+  /** Model turns already taken in this run, so also this turn's index. */
+  turnIndex: number;
+  /** False while the plan is being asked for. */
+  acting: boolean;
+  /** What a human decided about G1, once they have. */
+  gate: 'NONE' | 'APPROVED' | 'REJECTED';
+  /** How the last tool call ended, or null before the first. */
+  lastCall: LastToolCall | null;
+  sourcing: SourcingProgress;
+  /** The model name the last turn answered with, empty before the first. */
+  model: string;
+}
+
+export interface LastToolCall {
+  /** The `AgentStep.sequence` it was stored under. */
+  sequence: number;
+  toolName: ToolName;
+  errorCode: string | null;
+  errorMessage: string | null;
 }
 
 export interface LlmTurnRequest {
@@ -62,6 +97,7 @@ export interface LlmTurnRequest {
    * by the run rather than by the adapter, which every run shares.
    */
   useFallback?: boolean;
+  run: RunView;
 }
 
 export interface LlmUsage {
@@ -158,7 +194,22 @@ export class LlmError extends Error {
   }
 }
 
-/** One model call. Implementations throw `LlmError` and nothing else. */
+/**
+ * A planner ending the run on purpose, with the reason the user will read.
+ *
+ * Not a failure: nothing broke. The orchestrator turns it into `run.stopped`.
+ */
+export class RunStopError extends Error {
+  public constructor(
+    public readonly code: RunStopCode | null,
+    reason: string,
+  ) {
+    super(reason);
+    this.name = 'RunStopError';
+  }
+}
+
+/** One model turn. Implementations throw `LlmError` or `RunStopError` only. */
 export interface LlmPort {
   generate(request: LlmTurnRequest): Promise<LlmTurnResult>;
 }
