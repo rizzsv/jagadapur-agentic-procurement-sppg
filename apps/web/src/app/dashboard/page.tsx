@@ -5,13 +5,15 @@ import {
   formatWibDate,
   type ApprovalSummaryView,
   type PeriodDashboard,
+  type StartAgentRunRequest,
 } from '@dapurjaga/shared';
-import { CheckSquare, Play, RefreshCw } from 'lucide-react';
+import { CheckSquare, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { AssistantCommandBox } from '@/features/dashboard/assistant-command-box';
 import { BudgetSummary } from '@/features/dashboard/budget-summary';
 import {
   DashboardUnauthenticatedState,
@@ -64,20 +66,12 @@ export default function DashboardPage() {
     void loadData();
   }, [loadData]);
 
-  async function handleStartRun(): Promise<void> {
+  async function handleStartRun(input: StartAgentRunRequest): Promise<void> {
     if (!session || !dashboard) return;
     setStartingRun(true);
     setError(null);
     try {
-      const sppgName = session.sppgName ?? 'Dapur SPPG';
-      const nextDate = dashboard.nextServiceDate?.serviceDate;
-      const goal = nextDate
-        ? `Siapkan belanja untuk tanggal layanan ${nextDate} pada periode ${String(dashboard.sequence)} ${sppgName}.`
-        : `Siapkan rencana belanja periode ${String(dashboard.sequence)} ${sppgName}.`;
-      const started = await startAgentRun(session.accessToken, {
-        goal,
-        ...(nextDate ? { serviceDates: [nextDate] } : {}),
-      });
+      const started = await startAgentRun(session.accessToken, input);
       router.push(`/runs/${started.runId}`);
     } catch (err) {
       setError(formatError(err, 'Gagal menjalankan asisten belanja.'));
@@ -114,17 +108,7 @@ export default function DashboardPage() {
             />
             Segarkan
           </Button>
-          {session.user.role === 'PENGAWAS_KEUANGAN' ? (
-            <Button
-              variant="primary"
-              size="md"
-              disabled={startingRun || !dashboard}
-              onClick={() => void handleStartRun()}
-            >
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              {startingRun ? 'Menyiapkan…' : 'Siapkan Belanja Besok'}
-            </Button>
-          ) : (
+          {session.user.role === 'PENGAWAS_KEUANGAN' ? null : (
             <Link
               href="/approvals"
               className="inline-flex h-9 items-center gap-2 rounded-full bg-primary px-4 text-[13px] font-medium text-primary-foreground shadow-xs transition-opacity hover:opacity-90"
@@ -152,6 +136,15 @@ export default function DashboardPage() {
         </div>
       ) : dashboard ? (
         <>
+          <AssistantCommandBox
+            key={dashboard.periodId}
+            role={session.user.role}
+            nextServiceDate={dashboard.nextServiceDate?.serviceDate ?? null}
+            periodStartDate={dashboard.startDate}
+            periodEndDate={dashboard.endDate}
+            submitting={startingRun}
+            onLaunch={handleStartRun}
+          />
           <BudgetSummary budget={dashboard.budget} />
           <NextServiceList nextServiceDate={dashboard.nextServiceDate} />
           <PendingApprovalsSection approvals={pendingApprovals} />
