@@ -60,7 +60,7 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | Keadaan | Yang terjadi |
 |---|---|
 | `request_approval` G1 atas draf yang lolos | `WAITING_APPROVAL` |
-| `request_approval` G1 padahal draf terakhir belum lolos atau belum diperiksa | Ditolak `COMPLIANCE_REQUIRED` tanpa membuat approval; run lanjut |
+| `request_approval` G1 padahal draf terakhir belum lolos atau belum diperiksa | Ditolak `COMPLIANCE_REQUIRED` tanpa membuat approval; run lanjut. Pemeriksaan sebagian draf (`poDraftIds`) tidak dihitung sebagai lolos, karena G1 mencakup semua draf |
 | `check_compliance` `NEEDS_EXCEPTION`/`BLOCKED` | Hasilnya membawa `petunjuk` untuk memperbaiki. Satu putaran = alokasi ulang + pemeriksaan ulang. Masih gagal setelah 2 putaran → `STOPPED`, `RULE_FAILED`, dengan aturan dan kode bahannya |
 | Model menulis teks tanpa memanggil tool | Pengingat berisi keadaan nyata, maks. 2 per run; yang ketiga → `STOPPED`, `APPROVAL_NOT_REQUESTED` |
 | G1 ditolak | Alasan penolak masuk sebagai data; model menyusun ulang dan boleh mengajukan G1 baru. Penolakan ketiga → `STOPPED`, `APPROVAL_REJECTED`, tanpa memanggil model lagi |

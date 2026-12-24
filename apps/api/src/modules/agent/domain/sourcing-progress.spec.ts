@@ -74,6 +74,26 @@ describe('kemajuan sourcing', () => {
     expect(check(first, 'BLOCKED', FAILING).repairRounds).toBe(0);
   });
 
+  it('tidak menganggap pemeriksaan sebagian draf sebagai kelulusan', () => {
+    // G1 covers every draft of the period; a clean subset says nothing about
+    // the rest, and would otherwise be a way around the failing ones.
+    const partial = (progress: SourcingProgress, verdict: string, poDraftIds: string[]) =>
+      observeSourcing(progress, {
+        toolName: 'check_compliance',
+        args: { phase: 'SOURCE', poDraftIds },
+        data: { verdict, findings: FAILING, truncated: false },
+      });
+
+    const drafted = reallocate(INITIAL_SOURCING_PROGRESS);
+    expect(rulesPassed(partial(drafted, 'PASS', ['po-1']))).toBe(false);
+    expect(rulesPassed(partial(drafted, 'PASS', []))).toBe(false);
+
+    const failed = check(drafted, 'BLOCKED', FAILING);
+    expect(partial(failed, 'PASS', ['po-1'])).toEqual(failed);
+    // A failure in part of the plan is still a failure of the plan.
+    expect(rulesPassed(partial(check(drafted, 'PASS'), 'BLOCKED', ['po-1']))).toBe(false);
+  });
+
   it('menganggap draf yang berubah sesudah lolos sebagai belum diperiksa', () => {
     const progress = reallocate(check(INITIAL_SOURCING_PROGRESS, 'PASS'));
 

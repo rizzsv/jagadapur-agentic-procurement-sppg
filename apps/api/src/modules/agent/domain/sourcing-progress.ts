@@ -83,6 +83,12 @@ export function observeSourcing(
     return progress;
   }
 
+  // G1 covers every draft of the period, so a check of some of them cannot
+  // pass on behalf of the rest. A failure in part of the plan still counts.
+  if (isPartialCheck(call.args) && !FAILING_VERDICTS.includes(parsed.data.verdict)) {
+    return progress;
+  }
+
   const compliance: ComplianceState = {
     verdict: parsed.data.verdict,
     failures: readFailures(parsed.data.findings),
@@ -160,13 +166,13 @@ export function describeCompliance(progress: SourcingProgress): string {
 
 /** What to do about a failed check, sent to the model with the check itself. */
 export function repairGuidance(progress: SourcingProgress): string {
-  return `Aturan belum lolos. Ganti pemasok atau varian: lengkapi penawaran bila perlu, jalankan allocate_suppliers lagi, lalu check_compliance fase SOURCE. Putaran perbaikan terpakai ${String(progress.repairRounds)} dari ${String(MAX_REPAIR_ROUNDS)}.`;
+  return `Aturan belum lolos. Ganti pemasok atau varian: lengkapi penawaran bila perlu, jalankan allocate_suppliers lagi, lalu check_compliance fase SOURCE tanpa poDraftIds. Putaran perbaikan terpakai ${String(progress.repairRounds)} dari ${String(MAX_REPAIR_ROUNDS)}.`;
 }
 
 /** The single next step the state calls for. */
 export function nextStep(progress: SourcingProgress): string {
   if (progress.draftsChanged) {
-    return 'Draf PO yang sekarang belum diperiksa. Panggil check_compliance fase SOURCE.';
+    return 'Draf PO yang sekarang belum diperiksa seluruhnya. Panggil check_compliance fase SOURCE tanpa poDraftIds.';
   }
   if (rulesFailed(progress)) {
     return repairGuidance(progress);
@@ -174,11 +180,16 @@ export function nextStep(progress: SourcingProgress): string {
   if (rulesPassed(progress)) {
     return 'Panggil request_approval dengan gate G1.';
   }
-  return 'Lengkapi penawaran semua bahan, jalankan allocate_suppliers, lalu check_compliance fase SOURCE.';
+  return 'Lengkapi penawaran semua bahan, jalankan allocate_suppliers, lalu check_compliance fase SOURCE tanpa poDraftIds.';
 }
 
 function isSettlePhase(args: unknown): boolean {
   return z.looseObject({ phase: z.literal('SETTLE') }).safeParse(args).success;
+}
+
+/** Whether the check named its drafts instead of judging all of them. */
+function isPartialCheck(args: unknown): boolean {
+  return z.looseObject({ poDraftIds: z.array(z.unknown()) }).safeParse(args).success;
 }
 
 /** The findings in the way, grouped by rule in the order the engine gave them. */
