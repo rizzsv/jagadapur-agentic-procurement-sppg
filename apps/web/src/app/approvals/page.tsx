@@ -16,23 +16,23 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ApiError, fetchApprovals } from '@/lib/api';
 import { getSession, ROLE_LABELS, subscribeSession } from '@/lib/auth';
 
-function getServerSnapshot(): null {
-  return null;
-}
-
-const STATUS_TABS: readonly { readonly value: ApprovalStatus; readonly label: string }[] = [
-  { value: 'PENDING', label: 'Menunggu' },
-  { value: 'APPROVED', label: 'Disetujui' },
-  { value: 'CONSUMED', label: 'Terpakai' },
-  { value: 'REJECTED', label: 'Ditolak' },
-  { value: 'EXPIRED', label: 'Kedaluwarsa' },
+const STATUS_TABS: readonly (readonly [ApprovalStatus, string])[] = [
+  ['PENDING', 'Menunggu'],
+  ['APPROVED', 'Disetujui'],
+  ['CONSUMED', 'Terpakai'],
+  ['REJECTED', 'Ditolak'],
+  ['EXPIRED', 'Kedaluwarsa'],
 ];
 
-function badgeForStatus(status: ApprovalStatus): 'pass' | 'warn' | 'fail' {
-  if (status === 'APPROVED' || status === 'CONSUMED') return 'pass';
-  if (status === 'PENDING') return 'warn';
-  return 'fail';
-}
+const BADGE_VARIANT: Readonly<Record<ApprovalStatus, 'pass' | 'warn' | 'fail'>> = {
+  PENDING: 'warn',
+  APPROVED: 'pass',
+  CONSUMED: 'pass',
+  REJECTED: 'fail',
+  EXPIRED: 'fail',
+};
+
+const getServerSnapshot = (): null => null;
 
 export default function ApprovalsQueuePage() {
   const session = useSyncExternalStore(subscribeSession, getSession, getServerSnapshot);
@@ -49,14 +49,13 @@ export default function ApprovalsQueuePage() {
     setLoading(true);
     setError(null);
     try {
-      const list = await fetchApprovals(session.accessToken, status);
-      setItems(list.data);
+      setItems((await fetchApprovals(session.accessToken, status)).data);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(`${err.code}: ${err.message}`);
-      } else {
-        setError('Gagal memuat antrean persetujuan.');
-      }
+      setError(
+        err instanceof ApiError
+          ? `${err.code}: ${err.message}`
+          : 'Gagal memuat antrean persetujuan.',
+      );
     } finally {
       setLoading(false);
     }
@@ -72,7 +71,7 @@ export default function ApprovalsQueuePage() {
         <CardHeader>
           <CardTitle>Masuk untuk Membuka Antrean Persetujuan</CardTitle>
           <CardDescription>
-            Pilih peran Kepala SPPG (Dimas) atau Mitra untuk meninjau dan memutuskan gerbang G1–G5.
+            Pilih peran Kepala SPPG (Dimas) atau Mitra untuk meninjau gerbang G1–G5.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -80,8 +79,7 @@ export default function ApprovalsQueuePage() {
             href="/login"
             className="inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
           >
-            Masuk Peran Demo
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            Masuk Peran Demo <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </CardContent>
       </Card>
@@ -102,7 +100,6 @@ export default function ApprovalsQueuePage() {
             Setiap keputusan terikat hash SHA-256 isi dokumen dan berlaku maksimal 12 jam.
           </p>
         </div>
-
         <Button
           variant="secondary"
           size="md"
@@ -116,29 +113,25 @@ export default function ApprovalsQueuePage() {
         </Button>
       </div>
 
-      {/* Status Filter Pills */}
       <div className="flex flex-wrap gap-2" role="tablist" aria-label="Filter status persetujuan">
-        {STATUS_TABS.map((tab) => {
-          const active = tab.value === status;
-          return (
-            <button
-              key={tab.value}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => {
-                setStatus(tab.value);
-              }}
-              className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
-                active
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-border bg-surface text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
+        {STATUS_TABS.map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={value === status}
+            onClick={() => {
+              setStatus(value);
+            }}
+            className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors ${
+              value === status
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-border bg-surface text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       {error ? (
@@ -152,12 +145,7 @@ export default function ApprovalsQueuePage() {
 
       {loading ? (
         <div className="space-y-3">
-          {[1, 2].map((n) => (
-            <div
-              key={n}
-              className="h-28 animate-pulse rounded-card border border-border bg-muted/60"
-            />
-          ))}
+          <div className="h-28 animate-pulse rounded-card border border-border bg-muted/60" />
         </div>
       ) : items.length === 0 ? (
         <Card className="bg-surface">
@@ -167,8 +155,7 @@ export default function ApprovalsQueuePage() {
               Tidak ada persetujuan dengan status {status.toLowerCase()}.
             </p>
             <p className="max-w-sm text-xs text-muted-foreground">
-              Jalankan agen dari Dashboard sebagai Pengawas Keuangan untuk memunculkan gerbang G1
-              baru.
+              Jalankan agen dari Dashboard sebagai Pengawas Keuangan untuk memunculkan gerbang G1.
             </p>
           </CardContent>
         </Card>
@@ -178,32 +165,31 @@ export default function ApprovalsQueuePage() {
             <Link
               key={item.id}
               href={`/approvals/${item.id}`}
-              className="block rounded-card border border-border bg-surface p-4 shadow-xs transition-colors hover:border-primary/40 hover:bg-muted/25"
+              className="flex items-start justify-between gap-3 rounded-card border border-border bg-surface p-4 shadow-xs transition-colors hover:border-primary/40 hover:bg-muted/25"
             >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant={badgeForStatus(item.status)} className="px-2.5 py-0.5 text-xs">
-                      {item.gate} · {item.status}
-                    </Badge>
-                    <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
-                      <Fingerprint className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                      {formatShortHash(item.payloadHash)}
-                    </span>
-                  </div>
-                  <p className="text-sm font-semibold text-foreground sm:text-base">
-                    {item.summary}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                    <span className="inline-flex items-center gap-1">
-                      <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-                      Kedaluwarsa: <span className="tabular">{formatWib(item.expiresAt)}</span>
-                    </span>
-                    <span>Wajib: {item.requiredRoles.map((r) => ROLE_LABELS[r]).join(' + ')}</span>
-                  </div>
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={BADGE_VARIANT[item.status]} className="px-2.5 py-0.5 text-xs">
+                    {item.gate} · {item.status}
+                  </Badge>
+                  <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
+                    <Fingerprint className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                    {formatShortHash(item.payloadHash)}
+                  </span>
                 </div>
-                <ArrowRight className="mt-1 h-5 w-5 shrink-0 text-muted-foreground" />
+                <p className="text-sm font-semibold text-foreground sm:text-base">{item.summary}</p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                    Kedaluwarsa: <span className="tabular">{formatWib(item.expiresAt)}</span>
+                  </span>
+                  <span>Wajib: {item.requiredRoles.map((r) => ROLE_LABELS[r]).join(' + ')}</span>
+                </div>
               </div>
+              <ArrowRight
+                className="mt-1 h-5 w-5 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
             </Link>
           ))}
         </div>

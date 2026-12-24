@@ -96,6 +96,33 @@ describe('T-45 approval gate & API client enforcement', () => {
     });
   });
 
+  it('throws typed ApiError on 422 APPROVAL_HASH_MISMATCH so the card can offer reload recovery', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        mockJsonResponse(422, {
+          error: {
+            code: 'APPROVAL_HASH_MISMATCH',
+            message: 'Muat ulang kartu karena isi pengajuan sudah berubah.',
+            traceId: 'trace-test-4',
+          },
+        }),
+      ),
+    );
+
+    await expect(
+      decideApproval('jwt-dimas', 'apr-1', {
+        decision: 'APPROVE',
+        payloadHash: TAMPERED_HASH,
+      }),
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 422,
+      code: 'APPROVAL_HASH_MISMATCH',
+      message: 'Muat ulang kartu karena isi pengajuan sudah berubah.',
+    });
+  });
+
   it('rejects malformed API responses against shared Zod schemas', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockJsonResponse(200, { wrong: true })));
 

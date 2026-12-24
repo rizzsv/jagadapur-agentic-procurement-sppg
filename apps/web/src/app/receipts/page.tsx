@@ -13,8 +13,8 @@ interface ThreeWayRow {
   readonly poNumber: string;
   readonly supplier: string;
   readonly commodity: string;
-  readonly poQtyKg: number;
-  readonly receivedQtyKg: number;
+  readonly poQtyLabel: string;
+  readonly receivedLabel: string;
   readonly invoiceAmountRupiah: string;
   readonly poAmountRupiah: string;
   readonly status: 'MATCHED' | 'DISCREPANCY';
@@ -27,8 +27,8 @@ const SYNTHETIC_RECEIVING_ROWS: readonly ThreeWayRow[] = [
     poNumber: 'PO-2027-001',
     supplier: 'UD Sumber Pangan Bogor',
     commodity: 'Beras Medium Zona 1',
-    poQtyKg: 225,
-    receivedQtyKg: 225,
+    poQtyLabel: '225 kg',
+    receivedLabel: '225 kg (lengkap)',
     poAmountRupiah: '2812500',
     invoiceAmountRupiah: '2812500',
     status: 'MATCHED',
@@ -39,8 +39,8 @@ const SYNTHETIC_RECEIVING_ROWS: readonly ThreeWayRow[] = [
     poNumber: 'PO-2027-004',
     supplier: 'CV Ternak Mandiri Ciawi',
     commodity: 'Daging Ayam Ras Segar',
-    poQtyKg: 210,
-    receivedQtyKg: 202,
+    poQtyLabel: '210 kg',
+    receivedLabel: '202 kg (kurang 8 kg)',
     poAmountRupiah: '7350000',
     invoiceAmountRupiah: '7350000',
     status: 'DISCREPANCY',
@@ -51,8 +51,8 @@ const SYNTHETIC_RECEIVING_ROWS: readonly ThreeWayRow[] = [
     poNumber: 'PO-2027-009',
     supplier: 'Koperasi Tani Sukamakmur',
     commodity: 'Telur Ayam Ras',
-    poQtyKg: 150,
-    receivedQtyKg: 150,
+    poQtyLabel: '150 kg',
+    receivedLabel: '150 kg (lengkap)',
     poAmountRupiah: '4200000',
     invoiceAmountRupiah: '4200000',
     status: 'MATCHED',
@@ -82,35 +82,39 @@ export default function ReceiptsPage() {
             selisih.
           </p>
         </div>
-
         <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setFilter('ALL');
-            }}
-            className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-medium ${
-              filter === 'ALL'
-                ? 'border-primary bg-primary text-primary-foreground'
-                : 'border-border bg-surface text-muted-foreground hover:bg-muted'
-            }`}
-          >
-            Semua ({SYNTHETIC_RECEIVING_ROWS.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setFilter('DISCREPANCY');
-            }}
-            className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-medium ${
-              filter === 'DISCREPANCY'
-                ? 'border-fail bg-fail text-primary-foreground'
-                : 'border-border bg-surface text-muted-foreground hover:bg-muted'
-            }`}
-          >
-            Selisih Saja (1)
-          </button>
+          {(['ALL', 'DISCREPANCY'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => {
+                setFilter(tab);
+              }}
+              className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-medium ${
+                filter === tab
+                  ? tab === 'ALL'
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-fail bg-fail text-primary-foreground'
+                  : 'border-border bg-surface text-muted-foreground hover:bg-muted'
+              }`}
+            >
+              {tab === 'ALL'
+                ? `Semua (${String(SYNTHETIC_RECEIVING_ROWS.length)})`
+                : 'Selisih Saja (1)'}
+            </button>
+          ))}
         </div>
+      </div>
+
+      <div
+        role="status"
+        className="flex items-start gap-2.5 rounded-2xl border border-warn/30 bg-warn-surface px-4 py-3 text-xs font-medium text-foreground"
+      >
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
+        <p>
+          Data contoh sintetis — halaman ini menunggu endpoint penerimaan barang (T-49/T-50) dari
+          backend.
+        </p>
       </div>
 
       <Card className="bg-surface">
@@ -143,25 +147,19 @@ export default function ReceiptsPage() {
                   {row.status === 'MATCHED' ? 'Cocok 3 Arah' : 'Selisih > 2% (Picu G3)'}
                 </Badge>
               </div>
-
               <div className="grid gap-2 rounded-xl border border-border bg-muted/30 p-3 text-xs sm:grid-cols-3">
                 <div>
                   <p className="text-muted-foreground">Komoditas &amp; PO</p>
                   <p className="tabular mt-0.5 font-medium text-foreground">
-                    {row.commodity} · {row.poQtyKg} kg
+                    {row.commodity} · {row.poQtyLabel}
                   </p>
                 </div>
                 <div>
                   <p className="text-muted-foreground">Diterima Dapur</p>
                   <p
-                    className={`tabular mt-0.5 font-medium ${
-                      row.receivedQtyKg < row.poQtyKg ? 'text-fail' : 'text-pass'
-                    }`}
+                    className={`tabular mt-0.5 font-medium ${row.status === 'DISCREPANCY' ? 'text-fail' : 'text-pass'}`}
                   >
-                    {row.receivedQtyKg} kg
-                    {row.receivedQtyKg < row.poQtyKg
-                      ? ` (kurang ${String(row.poQtyKg - row.receivedQtyKg)} kg)`
-                      : ' (lengkap)'}
+                    {row.receivedLabel}
                   </p>
                 </div>
                 <div>
@@ -171,7 +169,6 @@ export default function ReceiptsPage() {
                   </p>
                 </div>
               </div>
-
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5">
                   <Scale className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
