@@ -101,6 +101,7 @@ function fakeRepository(world: World): QuoteRepository {
 
 function fakePortal(world: World): SupplierPortalPort {
   return {
+    findSellers: () => Promise.reject(new Error('Tidak dipakai saat mengirim RFQ.')),
     getOfferings: (supplierId: string) =>
       Promise.resolve({
         supplierId,

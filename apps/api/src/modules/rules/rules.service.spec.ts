@@ -52,6 +52,18 @@ class FakeRulesRepository {
     return Promise.resolve(this.rows.find((row) => row.version === version) ?? null);
   }
 
+  public findReferencePricesByCode(
+    commodityCodes: readonly string[],
+    priceZone: number,
+    until: Date,
+  ): Promise<Map<string, ReferencePriceRow[]>> {
+    // Only CABAI is published here, so any other code has no rows at all.
+    const rows = this.prices.filter(
+      (row) => row.priceZone === priceZone && row.effectiveFrom.getTime() <= until.getTime(),
+    );
+    return Promise.resolve(new Map(commodityCodes.includes('CABAI') ? [['CABAI', rows]] : []));
+  }
+
   public findReferencePrices(
     _commodityCode: string,
     priceZone: number,
@@ -195,5 +207,19 @@ describe('RulesService.getReferencePrice', () => {
     const at = new Date('2026-09-01T00:00:00.000Z');
 
     await expect(service.getReferencePrice('CABAI', 1, at)).rejects.toThrow(/CABAI \(zona 1\)/);
+  });
+
+  it('should answer a batch exactly as it answers one commodity at a time', async () => {
+    const service = serviceWith([VERSION_1], prices);
+    const earlier = new Date('2026-11-15T00:00:00.000Z');
+
+    const priceOf = await service.getReferencePrices(['CABAI', 'IKAN'], 1, NOW);
+
+    expect(priceOf('CABAI', NOW)).toEqual(await service.getReferencePrice('CABAI', 1, NOW));
+    // Read once up to the latest date, and still the older ceiling for the
+    // older line: a batch that took the newest row would rewrite history.
+    expect(priceOf('CABAI', earlier)).toEqual(await service.getReferencePrice('CABAI', 1, earlier));
+    expect(priceOf('CABAI', new Date('2026-09-01T00:00:00.000Z'))).toBeNull();
+    expect(priceOf('IKAN', NOW)).toBeNull();
   });
 });

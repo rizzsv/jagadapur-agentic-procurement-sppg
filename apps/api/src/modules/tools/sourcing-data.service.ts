@@ -52,15 +52,16 @@ export class SourcingDataService {
     supplierIds: readonly string[],
     ingredientCode: string,
   ): Promise<Set<string>> {
-    const answers = await Promise.all(
-      supplierIds.map(async (supplierId) => {
-        const offerings = await this.portal.getOfferings(supplierId);
-        const sells = offerings.offerings.some(
-          (offering) => offering.ingredientCode === ingredientCode,
-        );
-        return sells ? supplierId : null;
-      }),
-    );
-    return new Set(answers.filter((supplierId) => supplierId !== null));
+    const sellers = await this.sellersByIngredient(supplierIds, [ingredientCode]);
+    return sellers.get(ingredientCode) ?? new Set();
+  }
+
+  /** The same question for many commodities, in one read of the portal. */
+  public async sellersByIngredient(
+    supplierIds: readonly string[],
+    ingredientCodes: readonly string[],
+  ): Promise<Map<string, Set<string>>> {
+    const sellers = await this.portal.findSellers({ supplierIds, ingredientCodes });
+    return new Map([...sellers].map(([code, ids]) => [code, new Set(ids)]));
   }
 }
