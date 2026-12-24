@@ -199,7 +199,7 @@ export class QuoteService {
       return { ...base, status: 'NO_MATCHING_OFFERING', rfqId: null, quoteCount: 0 };
     }
 
-    const claim = await this.repository.claimRfq({
+    const claimRequest = {
       sppgId: ctx.sppgId,
       periodId: ctx.periodId,
       supplierId: supplier.id,
@@ -210,7 +210,12 @@ export class QuoteService {
       supplierCode: supplier.code,
       occurredAt: ctx.asOf,
       items: items.map((ingredient) => ({ ingredientId: ingredient.id, unit: ingredient.unit })),
-    });
+    };
+    // A day this run already claimed may still take commodities it has not
+    // asked this supplier about; anything else is the limit doing its job.
+    const claim =
+      (await this.repository.claimRfq(claimRequest)) ??
+      (await this.repository.continueRfq(claimRequest));
 
     if (claim === null) {
       return {
@@ -221,16 +226,17 @@ export class QuoteService {
       };
     }
 
+    const sent = items.filter((ingredient) => claim.quoteIdByIngredientId.has(ingredient.id));
     const response = await this.portal.receiveRfq({
-      rfqId: claim.rfqId,
+      rfqId: claim.messageId,
       supplierId: supplier.id,
       serviceDate: rfqDate,
-      items: items.map((ingredient) => ({ ingredientCode: ingredient.code })),
+      items: sent.map((ingredient) => ({ ingredientCode: ingredient.code })),
     });
 
     return {
       ...base,
-      status: await this.recordQuoteResponse({ response, claim, ingredients: items }),
+      status: await this.recordQuoteResponse({ response, claim, ingredients: sent }),
       rfqId: claim.rfqId,
       quoteCount: claim.quoteIdByIngredientId.size,
     };
