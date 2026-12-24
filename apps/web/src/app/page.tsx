@@ -30,7 +30,7 @@ export default async function HomePage(): Promise<React.ReactElement> {
       <section className="rounded-card border border-border bg-surface p-6 shadow-xs sm:p-8">
         <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary-surface px-3 py-1 text-xs font-medium text-primary">
           <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-          SPPG Melati · Periode 10 Hari · Data Sintetis
+          Dapur SPPG · Periode 10 Hari · Data Sintetis
         </div>
         <h1 className="mt-4 text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
           {APP_DISPLAY_NAME}

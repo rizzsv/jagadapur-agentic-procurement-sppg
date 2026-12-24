@@ -4,9 +4,16 @@ import { APP_DISPLAY_NAME, SYNTHETIC_DATA_NOTICE } from '@dapurjaga/shared';
 import { LogIn, LogOut, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 
-import { clearSession, getSession, ROLE_LABELS, subscribeSession } from '@/lib/auth';
+import { fetchMe } from '@/lib/api';
+import {
+  clearSession,
+  getSession,
+  ROLE_LABELS,
+  subscribeSession,
+  updateSessionSppgName,
+} from '@/lib/auth';
 
 function getServerSnapshot(): null {
   return null;
@@ -19,6 +26,21 @@ function getServerSnapshot(): null {
 export function AppHeader() {
   const router = useRouter();
   const session = useSyncExternalStore(subscribeSession, getSession, getServerSnapshot);
+
+  useEffect(() => {
+    if (!session || session.sppgName) return;
+    const controller = new AbortController();
+    void fetchMe(session.accessToken, controller.signal)
+      .then((me) => {
+        updateSessionSppgName(me.sppgName);
+      })
+      .catch(() => {
+        // Keep generic kitchen label if /me cannot be reached right now.
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [session]);
 
   function handleLogout(): void {
     clearSession();
@@ -37,7 +59,7 @@ export function AppHeader() {
               {APP_DISPLAY_NAME}
             </span>
             <span className="hidden text-xs text-muted-foreground md:inline">
-              SPPG Melati · Zona 1
+              {session?.sppgName ?? 'Dapur SPPG'}
             </span>
           </div>
         </Link>

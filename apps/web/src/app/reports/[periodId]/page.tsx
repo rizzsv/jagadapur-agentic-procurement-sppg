@@ -156,6 +156,7 @@ export default function PeriodReportPage() {
           dashboard={dashboard}
           approvedGates={approvedGates}
           verification={verification}
+          sppgName={session.sppgName ?? 'Dapur SPPG'}
         />
       ) : null}
     </div>

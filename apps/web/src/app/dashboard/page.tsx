@@ -69,10 +69,11 @@ export default function DashboardPage() {
     setStartingRun(true);
     setError(null);
     try {
+      const sppgName = session.sppgName ?? 'Dapur SPPG';
       const nextDate = dashboard.nextServiceDate?.serviceDate;
       const goal = nextDate
-        ? `Siapkan belanja untuk tanggal layanan ${nextDate} pada periode ${String(dashboard.sequence)} SPPG Melati.`
-        : `Siapkan rencana belanja periode ${String(dashboard.sequence)} SPPG Melati.`;
+        ? `Siapkan belanja untuk tanggal layanan ${nextDate} pada periode ${String(dashboard.sequence)} ${sppgName}.`
+        : `Siapkan rencana belanja periode ${String(dashboard.sequence)} ${sppgName}.`;
       const started = await startAgentRun(session.accessToken, {
         goal,
         ...(nextDate ? { serviceDates: [nextDate] } : {}),
@@ -91,7 +92,7 @@ export default function DashboardPage() {
       <div className="flex flex-col justify-between gap-4 border-b border-border pb-6 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-medium text-muted-foreground">
-            SPPG Melati ·{' '}
+            {session.sppgName ?? 'Dapur SPPG'} ·{' '}
             {dashboard
               ? `${formatWibDate(dashboard.startDate)} – ${formatWibDate(dashboard.endDate)}`
               : 'Memuat periode...'}

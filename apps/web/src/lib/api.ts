@@ -32,7 +32,36 @@ import {
   type StartAgentRunResponse,
   type UserRole,
 } from '@dapurjaga/shared';
-import type { z } from 'zod';
+import { z } from 'zod';
+
+const RupiahDigitsSchema = z.string().regex(/^\d+$/);
+const ShareDecimalSchema = z.number().min(0).max(1);
+const NonEmptyItemListSchema = z.array(z.string().trim().min(1)).min(1);
+
+export const ActiveRuleParamsSchema = z.strictObject({
+  minSuppliers: z.number().int().min(1),
+  maxSupplierShare: ShareDecimalSchema,
+  localSupplierTarget: ShareDecimalSchema,
+  invoiceTolerance: ShareDecimalSchema,
+  maxPortionsPerDay: z.number().int().min(1),
+  ingredientBudgetPerPortion: z.strictObject({
+    kelompokA: RupiahDigitsSchema,
+    kelompokB: RupiahDigitsSchema,
+  }),
+  maxOperationalPerPortion: RupiahDigitsSchema,
+  forbiddenItems: NonEmptyItemListSchema,
+  mandatoryPortalItems: NonEmptyItemListSchema,
+});
+
+export const ActiveRuleConfigSchema = z.strictObject({
+  version: z.number().int().min(1),
+  effectiveFrom: z.iso.datetime(),
+  note: z.string().nullable(),
+  params: ActiveRuleParamsSchema,
+});
+
+export type ActiveRuleParams = z.infer<typeof ActiveRuleParamsSchema>;
+export type ActiveRuleConfig = z.infer<typeof ActiveRuleConfigSchema>;
 
 /**
  * Typed API client.
@@ -141,6 +170,18 @@ export async function fetchMe(token: string, signal?: AbortSignal): Promise<MeRe
     path: '/api/v1/me',
     token,
     schema: MeResponseSchema,
+    ...(signal ? { signal } : {}),
+  });
+}
+
+export async function fetchActiveRules(
+  token: string,
+  signal?: AbortSignal,
+): Promise<ActiveRuleConfig> {
+  return requestJson({
+    path: '/api/v1/rules/active',
+    token,
+    schema: ActiveRuleConfigSchema,
     ...(signal ? { signal } : {}),
   });
 }

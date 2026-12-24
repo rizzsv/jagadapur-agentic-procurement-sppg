@@ -15,12 +15,14 @@ interface PeriodReportViewProps {
   readonly dashboard: PeriodDashboard;
   readonly approvedGates: readonly ApprovalSummaryView[];
   readonly verification: AuditVerification | null;
+  readonly sppgName?: string;
 }
 
 export function PeriodReportView({
   dashboard,
   approvedGates,
   verification,
+  sppgName = 'Dapur SPPG',
 }: PeriodReportViewProps) {
   return (
     <>
@@ -33,7 +35,7 @@ export function PeriodReportView({
             </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Periode 10 hari · SPPG Melati
+            Periode 10 hari · {sppgName}
           </CardContent>
         </Card>
 

@@ -5,7 +5,7 @@ import { ChevronRight, ShieldCheck, UserCheck, Users } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-import { ApiError, demoLogin } from '@/lib/api';
+import { ApiError, demoLogin, fetchMe } from '@/lib/api';
 import { DEMO_PERSONAS, setSession } from '@/lib/auth';
 
 const PERSONA_ICONS: Readonly<
@@ -26,7 +26,8 @@ export default function LoginPage() {
     setErrorMessage(null);
     try {
       const session = await demoLogin(role);
-      setSession(session);
+      const me = await fetchMe(session.accessToken).catch(() => null);
+      setSession(me ? { ...session, sppgName: me.sppgName } : session);
       router.push(landingPath);
     } catch (error) {
       if (error instanceof ApiError) {
@@ -48,8 +49,8 @@ export default function LoginPage() {
           Masuk ke DapurJaga
         </h1>
         <p className="text-sm text-muted-foreground">
-          Pilih salah satu peran fiktif SPPG Melati untuk menguji alur agen &amp; gerbang
-          persetujuan tanpa kata sandi.
+          Pilih salah satu peran demo Dapur SPPG untuk menguji alur agen &amp; gerbang persetujuan
+          tanpa kata sandi.
         </p>
       </div>
 

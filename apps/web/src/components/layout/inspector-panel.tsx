@@ -5,7 +5,7 @@ import { Fingerprint, Lock, ShieldCheck } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-import { ApiError, demoLogin } from '@/lib/api';
+import { ApiError, demoLogin, fetchMe } from '@/lib/api';
 import { DEMO_PERSONAS, ROLE_LABELS, setSession } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 
@@ -23,7 +23,8 @@ export function InspectorPanel({ activeRole }: InspectorPanelProps) {
     setSwitchError(null);
     try {
       const next = await demoLogin(role);
-      setSession(next);
+      const me = await fetchMe(next.accessToken).catch(() => null);
+      setSession(me ? { ...next, sppgName: me.sppgName } : next);
       router.push(landingPath);
     } catch (err) {
       setSwitchError(

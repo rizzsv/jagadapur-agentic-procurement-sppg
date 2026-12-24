@@ -8,28 +8,44 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ComplianceRulesCard } from '@/features/exceptions/compliance-rules-card';
-import { ApiError, fetchApprovals } from '@/lib/api';
+import { ApiError, fetchActiveRules, fetchApprovals, type ActiveRuleConfig } from '@/lib/api';
 import { getSession, subscribeSession } from '@/lib/auth';
 
 function getServerSnapshot(): null {
   return null;
 }
 
+function toErrorMessage(err: unknown, fallback: string): string {
+  return err instanceof ApiError ? `${err.code}: ${err.message}` : fallback;
+}
+
 export default function ExceptionsPage() {
   const session = useSyncExternalStore(subscribeSession, getSession, getServerSnapshot);
   const [pending, setPending] = useState<readonly ApprovalSummaryView[]>([]);
   const [rejected, setRejected] = useState<readonly ApprovalSummaryView[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [queueLoading, setQueueLoading] = useState(false);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [rules, setRules] = useState<ActiveRuleConfig | null>(null);
+  const [rulesLoading, setRulesLoading] = useState(false);
+  const [rulesError, setRulesError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!session) return;
+    if (!session) {
+      setPending([]);
+      setRejected([]);
+      setRules(null);
+      return;
+    }
+    const controller = new AbortController();
     let active = true;
-    setLoading(true);
-    setError(null);
+    setQueueLoading(true);
+    setQueueError(null);
+    setRulesLoading(true);
+    setRulesError(null);
+
     void Promise.all([
-      fetchApprovals(session.accessToken, 'PENDING'),
-      fetchApprovals(session.accessToken, 'REJECTED'),
+      fetchApprovals(session.accessToken, 'PENDING', controller.signal),
+      fetchApprovals(session.accessToken, 'REJECTED', controller.signal),
     ])
       .then(([p, r]) => {
         if (!active) return;
@@ -37,18 +53,29 @@ export default function ExceptionsPage() {
         setRejected(r.data);
       })
       .catch((err: unknown) => {
-        if (!active) return;
-        setError(
-          err instanceof ApiError
-            ? `${err.code}: ${err.message}`
-            : 'Gagal memuat antrean pengecualian.',
-        );
+        if (!active || controller.signal.aborted) return;
+        setQueueError(toErrorMessage(err, 'Gagal memuat antrean pengecualian.'));
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) setQueueLoading(false);
       });
+
+    void fetchActiveRules(session.accessToken, controller.signal)
+      .then((activeRules) => {
+        if (!active) return;
+        setRules(activeRules);
+      })
+      .catch((err: unknown) => {
+        if (!active || controller.signal.aborted) return;
+        setRulesError(toErrorMessage(err, 'Gagal memuat parameter aturan aktif dari API.'));
+      })
+      .finally(() => {
+        if (active) setRulesLoading(false);
+      });
+
     return () => {
       active = false;
+      controller.abort();
     };
   }, [session]);
 
@@ -82,16 +109,21 @@ export default function ExceptionsPage() {
           <Badge variant={pending.length > 0 ? 'warn' : 'pass'}>{pending.length} menunggu</Badge>
         </CardHeader>
         <CardContent className="space-y-3">
-          {error ? (
+          {!session ? (
+            <div className="rounded-xl border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
+              Masuk dengan peran demo untuk memantau antrean pengecualian G2/G3.{' '}
+              <Link href="/login" className="font-semibold text-primary hover:underline">
+                Masuk Demo →
+              </Link>
+            </div>
+          ) : queueError ? (
             <div
               role="alert"
               className="rounded-xl border border-fail/30 bg-fail-surface px-4 py-3 text-xs text-fail"
             >
-              {error}
+              {queueError}
             </div>
-          ) : null}
-
-          {loading ? (
+          ) : queueLoading ? (
             <div className="h-20 animate-pulse rounded-xl bg-muted/60" />
           ) : queueItems.length === 0 ? (
             <p className="rounded-xl border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
@@ -130,7 +162,12 @@ export default function ExceptionsPage() {
         </CardContent>
       </Card>
 
-      <ComplianceRulesCard />
+      <ComplianceRulesCard
+        rules={rules}
+        loading={rulesLoading}
+        error={rulesError}
+        isAuthenticated={session !== null}
+      />
     </div>
   );
 }

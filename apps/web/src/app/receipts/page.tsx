@@ -1,109 +1,115 @@
 'use client';
 
-import { formatRupiah } from '@dapurjaga/shared';
-import { AlertTriangle, CheckCircle2, PackageCheck, Scale } from 'lucide-react';
+import { formatShortHash, formatWib, type ApprovalSummaryView } from '@dapurjaga/shared';
+import { AlertTriangle, ArrowRight, PackageCheck, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ApiError, fetchApprovals } from '@/lib/api';
+import { getSession, subscribeSession } from '@/lib/auth';
 
-interface ThreeWayRow {
-  readonly id: string;
-  readonly poNumber: string;
-  readonly supplier: string;
-  readonly commodity: string;
-  readonly poQtyLabel: string;
-  readonly receivedLabel: string;
-  readonly invoiceAmountRupiah: string;
-  readonly poAmountRupiah: string;
-  readonly status: 'MATCHED' | 'DISCREPANCY';
-  readonly note: string;
+type GateFilter = 'ALL' | 'G1' | 'G3';
+
+function getServerSnapshot(): null {
+  return null;
 }
 
-const SYNTHETIC_RECEIVING_ROWS: readonly ThreeWayRow[] = [
-  {
-    id: 'gr-01',
-    poNumber: 'PO-2027-001',
-    supplier: 'UD Sumber Pangan Bogor',
-    commodity: 'Beras Medium Zona 1',
-    poQtyLabel: '225 kg',
-    receivedLabel: '225 kg (lengkap)',
-    poAmountRupiah: '2812500',
-    invoiceAmountRupiah: '2812500',
-    status: 'MATCHED',
-    note: 'Cocok 3 arah (PO = Terima = Invoice). Siap masuk antrean bayar G4.',
-  },
-  {
-    id: 'gr-02',
-    poNumber: 'PO-2027-004',
-    supplier: 'CV Ternak Mandiri Ciawi',
-    commodity: 'Daging Ayam Ras Segar',
-    poQtyLabel: '210 kg',
-    receivedLabel: '202 kg (kurang 8 kg)',
-    poAmountRupiah: '7350000',
-    invoiceAmountRupiah: '7350000',
-    status: 'DISCREPANCY',
-    note: 'Kurang 8 kg (3,8% > toleransi R7 2%). Pembayaran ditahan; usulkan potong tagihan di G3.',
-  },
-  {
-    id: 'gr-03',
-    poNumber: 'PO-2027-009',
-    supplier: 'Koperasi Tani Sukamakmur',
-    commodity: 'Telur Ayam Ras',
-    poQtyLabel: '150 kg',
-    receivedLabel: '150 kg (lengkap)',
-    poAmountRupiah: '4200000',
-    invoiceAmountRupiah: '4200000',
-    status: 'MATCHED',
-    note: 'Cocok 3 arah. Rekening pemasok terverifikasi.',
-  },
-];
-
 export default function ReceiptsPage() {
-  const [filter, setFilter] = useState<'ALL' | 'DISCREPANCY'>('ALL');
-  const rows =
-    filter === 'DISCREPANCY'
-      ? SYNTHETIC_RECEIVING_ROWS.filter((r) => r.status === 'DISCREPANCY')
-      : SYNTHETIC_RECEIVING_ROWS;
+  const session = useSyncExternalStore(subscribeSession, getSession, getServerSnapshot);
+  const [filter, setFilter] = useState<GateFilter>('ALL');
+  const [items, setItems] = useState<readonly ApprovalSummaryView[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadApprovedOrders = useCallback(async () => {
+    if (!session) {
+      setItems([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const [approved, consumed] = await Promise.all([
+        fetchApprovals(session.accessToken, 'APPROVED'),
+        fetchApprovals(session.accessToken, 'CONSUMED'),
+      ]);
+      setItems(
+        [...approved.data, ...consumed.data].filter((i) => i.gate === 'G1' || i.gate === 'G3'),
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? `${err.code}: ${err.message}`
+          : 'Gagal memuat daftar PO disetujui dari API.',
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    void loadApprovedOrders();
+  }, [loadApprovedOrders]);
+
+  const counts = {
+    ALL: items.length,
+    G1: items.filter((i) => i.gate === 'G1').length,
+    G3: items.filter((i) => i.gate === 'G3').length,
+  };
+  const visible = filter === 'ALL' ? items : items.filter((i) => i.gate === filter);
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-medium tracking-wider text-muted-foreground uppercase">
-            Cocok Tiga Dokumen · Toleransi R7 (2%)
+            Cocok Tiga Dokumen · Aturan R7
           </p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight text-foreground">
             Penerimaan Barang &amp; 3-Way Matching
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Membandingkan PO, bukti terima dapur, dan tagihan pemasok agar petugas hanya mengurus
-            selisih.
+            Gerbang PO (G1/G3) disetujui dari database yang menunggu pencatatan barang datang.
           </p>
         </div>
-        <div className="flex gap-2">
-          {(['ALL', 'DISCREPANCY'] as const).map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => {
-                setFilter(tab);
-              }}
-              className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-medium ${
-                filter === tab
-                  ? tab === 'ALL'
+        {session ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {(['ALL', 'G1', 'G3'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => {
+                  setFilter(tab);
+                }}
+                className={`cursor-pointer rounded-full border px-3.5 py-1.5 text-xs font-medium ${
+                  filter === tab
                     ? 'border-primary bg-primary text-primary-foreground'
-                    : 'border-fail bg-fail text-primary-foreground'
-                  : 'border-border bg-surface text-muted-foreground hover:bg-muted'
-              }`}
+                    : 'border-border bg-surface text-muted-foreground hover:bg-muted'
+                }`}
+              >
+                {tab === 'ALL'
+                  ? `Semua (${String(counts.ALL)})`
+                  : `${tab} (${String(counts[tab])})`}
+              </button>
+            ))}
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={loading}
+              onClick={() => void loadApprovedOrders()}
             >
-              {tab === 'ALL'
-                ? `Semua (${String(SYNTHETIC_RECEIVING_ROWS.length)})`
-                : 'Selisih Saja (1)'}
-            </button>
-          ))}
-        </div>
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              Segarkan
+            </Button>
+          </div>
+        ) : null}
       </div>
 
       <div
@@ -112,76 +118,80 @@ export default function ReceiptsPage() {
       >
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warn" aria-hidden="true" />
         <p>
-          Data contoh sintetis — halaman ini menunggu endpoint penerimaan barang (T-49/T-50) dari
-          backend.
+          Pencatatan bukti terima dapur dan pencocokan 3 arah PO–Terima–Tagihan (T-49/T-50) menunggu
+          endpoint backend. Daftar di bawah ditarik langsung dari persetujuan G1/G3 di database.
         </p>
       </div>
 
       <Card className="bg-surface">
         <CardHeader className="flex-row items-center justify-between space-y-0">
           <div>
-            <CardTitle className="text-base">Daftar Penerimaan Sintetis (Skenario Demo)</CardTitle>
+            <CardTitle className="text-base">Gerbang PO Disetujui (Menunggu Penerimaan)</CardTitle>
             <CardDescription>
-              Menampilkan skenario gangguan ayam kurang 8 kg yang memicu gerbang G3 sebelum
-              pembayaran G4.
+              Data langsung dari <code className="font-mono text-xs">/api/v1/approvals</code>{' '}
+              (status APPROVED &amp; CONSUMED).
             </CardDescription>
           </div>
           <PackageCheck className="h-5 w-5 text-primary" aria-hidden="true" />
         </CardHeader>
-        <CardContent className="divide-y divide-border">
-          {rows.map((row) => (
-            <div key={row.id} className="space-y-2 py-4 first:pt-0 last:pb-0">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  {row.status === 'MATCHED' ? (
-                    <CheckCircle2 className="h-4 w-4 text-pass" aria-hidden="true" />
-                  ) : (
-                    <AlertTriangle className="h-4 w-4 text-fail" aria-hidden="true" />
-                  )}
-                  <span className="font-mono text-xs font-semibold text-foreground">
-                    {row.poNumber}
-                  </span>
-                  <span className="text-sm font-medium text-foreground">{row.supplier}</span>
-                </div>
-                <Badge variant={row.status === 'MATCHED' ? 'pass' : 'fail'}>
-                  {row.status === 'MATCHED' ? 'Cocok 3 Arah' : 'Selisih > 2% (Picu G3)'}
-                </Badge>
-              </div>
-              <div className="grid gap-2 rounded-xl border border-border bg-muted/30 p-3 text-xs sm:grid-cols-3">
-                <div>
-                  <p className="text-muted-foreground">Komoditas &amp; PO</p>
-                  <p className="tabular mt-0.5 font-medium text-foreground">
-                    {row.commodity} · {row.poQtyLabel}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">Diterima Dapur</p>
-                  <p
-                    className={`tabular mt-0.5 font-medium ${row.status === 'DISCREPANCY' ? 'text-fail' : 'text-pass'}`}
-                  >
-                    {row.receivedLabel}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-muted-foreground">Tagihan vs PO</p>
-                  <p className="tabular mt-0.5 font-medium text-foreground">
-                    {formatRupiah(row.invoiceAmountRupiah)} / {formatRupiah(row.poAmountRupiah)}
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <Scale className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-                  {row.note}
-                </span>
-                {row.status === 'DISCREPANCY' ? (
-                  <Link href="/approvals" className="font-medium text-primary hover:underline">
-                    Tinjau Gerbang G3 →
-                  </Link>
-                ) : null}
-              </div>
+        <CardContent className="space-y-3">
+          {!session ? (
+            <div className="rounded-xl border border-dashed border-border p-6 text-center">
+              <p className="text-sm text-muted-foreground">
+                Masuk dengan peran demo untuk melihat gerbang PO disetujui yang menunggu penerimaan.
+              </p>
+              <Link
+                href="/login"
+                className="mt-4 inline-flex h-9 items-center gap-2 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground"
+              >
+                Masuk Peran Demo <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
             </div>
-          ))}
+          ) : error ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-fail/30 bg-fail-surface px-4 py-3 text-xs text-fail"
+            >
+              {error}
+            </div>
+          ) : loading ? (
+            <div role="status" aria-label="Memuat gerbang PO disetujui" className="space-y-2">
+              <div className="h-16 animate-pulse rounded-xl bg-muted/60" />
+              <div className="h-16 animate-pulse rounded-xl bg-muted/60" />
+            </div>
+          ) : visible.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
+              Belum ada gerbang {filter === 'ALL' ? 'G1/G3' : filter} berstatus disetujui di
+              database. Jalankan agen belanja lalu setujui G1 untuk melihat PO di sini.
+            </p>
+          ) : (
+            visible.map((item) => (
+              <Link
+                key={item.id}
+                href={`/approvals/${item.id}`}
+                className="flex items-center justify-between gap-3 rounded-xl border border-border p-3.5 hover:border-primary/40 hover:bg-muted/30"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant={item.gate === 'G3' ? 'warn' : 'pass'} className="text-xs">
+                      {item.gate} · {item.status}
+                    </Badge>
+                    <span className="font-mono text-xs text-muted-foreground">
+                      {formatShortHash(item.payloadHash)}
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate text-sm font-medium text-foreground">
+                    {item.summary}
+                  </p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Disetujui:{' '}
+                    <span className="tabular">{formatWib(item.decidedAt ?? item.createdAt)}</span>
+                  </p>
+                </div>
+                <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              </Link>
+            ))
+          )}
         </CardContent>
       </Card>
     </div>

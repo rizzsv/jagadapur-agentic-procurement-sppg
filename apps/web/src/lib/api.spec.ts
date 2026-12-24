@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError, decideApproval, demoLogin, probeApprovalDecisionRaw } from './api';
+import {
+  ApiError,
+  decideApproval,
+  demoLogin,
+  fetchActiveRules,
+  probeApprovalDecisionRaw,
+} from './api';
 
 const VALID_HASH = 'a'.repeat(64);
 const TAMPERED_HASH = 'b'.repeat(64);
@@ -127,5 +133,61 @@ describe('T-45 approval gate & API client enforcement', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(mockJsonResponse(200, { wrong: true })));
 
     await expect(demoLogin('PENGAWAS_KEUANGAN')).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('validates live active rule config from GET /api/v1/rules/active', async () => {
+    const validPayload = {
+      version: 1,
+      effectiveFrom: '2027-01-01T00:00:00.000Z',
+      note: 'Aturan awal SPPG',
+      params: {
+        minSuppliers: 15,
+        maxSupplierShare: 0.2,
+        localSupplierTarget: 0.6,
+        invoiceTolerance: 0.02,
+        maxPortionsPerDay: 3000,
+        ingredientBudgetPerPortion: {
+          kelompokA: '8000',
+          kelompokB: '10000',
+        },
+        maxOperationalPerPortion: '3000',
+        forbiddenItems: ['Minyakita', 'LPG 3 kg', 'Beras SPHP'],
+        mandatoryPortalItems: ['Beras', 'Minyak Goreng', 'Ayam'],
+      },
+    };
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(mockJsonResponse(200, validPayload));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const rules = await fetchActiveRules('jwt-rina');
+
+    expect(rules).toEqual(validPayload);
+    const firstCall = fetchMock.mock.calls[0];
+    const requestUrl = typeof firstCall?.[0] === 'string' ? firstCall[0] : '';
+    expect(requestUrl).toContain('/api/v1/rules/active');
+    expect((firstCall?.[1]?.headers as Record<string, string>).authorization).toBe(
+      'Bearer jwt-rina',
+    );
+  });
+
+  it('rejects invalid active rule config payloads with INVALID_RESPONSE', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        mockJsonResponse(200, {
+          version: 1,
+          effectiveFrom: '2027-01-01T00:00:00.000Z',
+          note: null,
+          params: {
+            minSuppliers: 15,
+            maxSupplierShare: 20, // invalid: must be decimal in [0, 1]
+          },
+        }),
+      ),
+    );
+
+    await expect(fetchActiveRules('jwt-rina')).rejects.toMatchObject({
+      name: 'ApiError',
+      code: 'INVALID_RESPONSE',
+    });
   });
 });

@@ -21,7 +21,7 @@ export function DashboardUnauthenticatedState() {
   return (
     <div className="rounded-3xl bg-grouped p-8 text-center">
       <p className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-        SPPG Melati · Demo Interaktif
+        Dapur SPPG · Demo Interaktif
       </p>
       <h1 className="mt-2 text-2xl font-bold tracking-[-0.03em] text-foreground">
         Masuk dengan Peran Demo
