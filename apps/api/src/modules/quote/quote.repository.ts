@@ -52,7 +52,9 @@ export interface RfqClaimRequest {
   agentRunId: string | null;
   /** Readable in the trail, where a cuid says nothing to a reviewer. */
   supplierCode: string;
-  /** The run's clock, so the event is dated by the run and not by now. */
+  /** The run's `asOf`: when the suppliers were asked, on the run's own day. */
+  askedAt: Date;
+  /** When the audit event says it happened, which is always real time. */
   occurredAt: Date;
   items: readonly { ingredientId: string; unit: Unit }[];
 }
@@ -346,7 +348,7 @@ async function openQuotes(
   items: RfqClaimRequest['items'],
 ): Promise<{ id: string; ingredientId: string }[]> {
   const asking = {
-    requestedAt: request.occurredAt,
+    requestedAt: request.askedAt,
     ...(request.agentRunId === null ? {} : { agentRunId: request.agentRunId }),
   };
   await tx.quote.createMany({
@@ -368,7 +370,7 @@ async function openQuotes(
   };
   await tx.quote.updateMany({ where, data: asking });
   await tx.quote.updateMany({
-    where: { ...where, OR: [{ status: 'EXPIRED' }, { validUntil: { lt: request.occurredAt } }] },
+    where: { ...where, OR: [{ status: 'EXPIRED' }, { validUntil: { lt: request.askedAt } }] },
     data: {
       status: 'REQUESTED',
       unitPriceRupiah: null,

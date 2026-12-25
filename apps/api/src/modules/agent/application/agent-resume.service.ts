@@ -5,11 +5,12 @@ import { AgentEventBus } from '../infrastructure/agent-event.bus.js';
 import { AgentRunRepository } from '../infrastructure/agent-run.repository.js';
 
 import { Orchestrator } from './orchestrator.js';
+import { RunContexts } from './run-contexts.js';
 
 /**
- * The two collaborators a resume needs that are not the loop itself.
+ * What a resume needs that is not the loop itself.
  *
- * A bundle rather than two constructor parameters, because `max-params: 3` is
+ * A bundle rather than more constructor parameters, because `max-params: 3` is
  * a real limit here and the alternative is a service that reaches for a global.
  * Same shape as `ApprovalSupport`, for the same reason.
  */
@@ -18,6 +19,7 @@ export class AgentResumeSupport {
   public constructor(
     public readonly runs: AgentRunRepository,
     public readonly events: AgentEventBus,
+    public readonly contexts: RunContexts,
   ) {}
 }
 
@@ -98,13 +100,7 @@ export class AgentResumeService {
           goal: target.goal,
           serviceDates: target.serviceDates,
           sppgName: target.sppgName,
-          ctx: {
-            sppgId: target.sppgId,
-            periodId: target.periodId,
-            asOf: target.startedAt,
-            ruleConfigVersion: target.ruleConfigVersion,
-            runId,
-          },
+          ctx: this.support.contexts.reopen({ ...target, runId }),
           approval: decision,
         },
         (event) => {

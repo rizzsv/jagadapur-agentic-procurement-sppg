@@ -59,14 +59,14 @@ export class AgentRunService {
     requester: AuthenticatedUser,
   ): Promise<StartAgentRunResponse> {
     const target = await this.resolveTarget(requester);
-    const asOf = this.support.runtime.clock();
-    const rules = await this.support.rules.getActive(asOf);
+    const startedAt = this.support.runtime.clock();
+    const context = await this.support.contexts.open(target, startedAt);
     const serviceDates = request.serviceDates ?? [];
 
     const created = await this.runs.createRun({
       sppgId: target.sppgId,
       periodId: target.periodId,
-      startedAt: asOf,
+      startedAt,
       createdById: target.createdById,
       createdByRole: requester.role,
       goal: request.goal,
@@ -76,7 +76,7 @@ export class AgentRunService {
       serviceDates,
       promptVersion: PROMPT_VERSION,
       model: this.support.runtime.model,
-      ruleConfigVersion: rules.version,
+      ruleConfigVersion: context.ruleConfigVersion,
       mode: this.support.runtime.runMode,
     });
 
@@ -85,13 +85,7 @@ export class AgentRunService {
       goal: request.goal,
       serviceDates,
       sppgName: target.sppgName,
-      ctx: {
-        sppgId: target.sppgId,
-        periodId: target.periodId,
-        asOf,
-        ruleConfigVersion: rules.version,
-        runId: created.id,
-      },
+      ctx: { ...context, runId: created.id },
     });
 
     return { runId: created.id, status: 'PLANNING' };

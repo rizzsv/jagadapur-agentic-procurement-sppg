@@ -28,7 +28,7 @@ import type { RuleParams } from '../rules/domain/rule-params.js';
 import { RulesService } from '../rules/rules.service.js';
 
 import { AllocationRepository, type DraftOrderInput } from './allocation.repository.js';
-import type { ToolContext } from './domain/context.js';
+import { recordedAtOf, type ToolContext } from './domain/context.js';
 import { ToolError } from './domain/errors.js';
 import { MenuItemsSchema } from './domain/menu-item.js';
 import { findUncoveredIngredients, quotesIncompleteError } from './domain/quote-coverage.js';
@@ -347,7 +347,7 @@ export class AllocationService {
       sppgId: request.ctx.sppgId,
       periodId: request.ctx.periodId,
       runId: request.ctx.runId,
-      occurredAt: request.ctx.asOf,
+      occurredAt: recordedAtOf(request.ctx),
       orders,
       metadata: {
         status: request.result.status,
