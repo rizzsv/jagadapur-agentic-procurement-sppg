@@ -34,7 +34,7 @@ Seed T-23 selesai:
   Pengguna        : 3
   Bahan           : 45
   Harga acuan     : 10
-  Pemasok         : 20 (lokal: 12)
+  Pemasok         : 24 (lokal: 15)
   Periode         : 2
   Hari menu aktif : 10
   Stok awal       : 8
@@ -51,9 +51,16 @@ Seed ini idempoten, jadi reset biasanya tidak perlu: jalankan lagi dan isinya
 kembali seperti semula. Baris yang sudah diubah tangan pun ditulis ulang, karena
 setiap `upsert` mengisi `update` dengan nilai yang sama, bukan objek kosong.
 
-Yang **tidak** dipulihkan oleh seed ulang adalah baris yang Anda tambahkan
-sendiri — draf PO dari agen, misalnya. Untuk benar-benar mengosongkan database
-pengembangan:
+Yang **tidak** dipulihkan oleh seed ulang adalah baris yang ditambahkan run: draf
+PO, RFQ, langkah agen, jejak audit. Untuk itu ada `demo:reset`, yang mengosongkan
+tabel transaksi lalu memanggil seed ini (DATA.md §5):
+
+```bash
+# Host harus ditulis lengkap; tanpa itu perintahnya menolak dan menyebut hostnya.
+DEMO_RESET_CONFIRM=localhost pnpm demo:reset
+```
+
+Untuk benar-benar mengosongkan database pengembangan, termasuk tabel referensi:
 
 ```bash
 pnpm --filter @dapurjaga/api exec prisma migrate reset   # HANYA database lokal
@@ -65,21 +72,25 @@ baris versi baru, bukan baris lama yang disunting, karena
 `AgentRun.ruleConfigVersion` mengunci satu run ke versinya.
 
 Dari kode, `seedAll(prisma)` di `index.ts` melakukan hal yang sama dengan CLI.
-Itu yang akan dipakai `/demo/reset` (T-56): seed yang hanya bisa dijalankan dari
-shell adalah seed yang tidak bisa menyelamatkan demo.
+Itu yang dipakai `demo:reset` dan `POST /demo/reset` (KAN-45): seed yang hanya
+bisa dijalankan dari shell adalah seed yang tidak bisa menyelamatkan demo.
 
 ## Isi
 
-| Berkas | Isi |
-|---|---|
-| `sppg-users.ts` | SPPG Melati (Zona 1, 3.000 porsi/hari) dan tiga akun demo |
-| `periods.ts` | Periode 3 (selesai) dan periode 4 (aktif, mulai 4 Jan 2027), pagu |
-| `ingredients.ts` | 45 bahan, termasuk 7 wajib portal (R9) dan 3 terlarang (R4) |
-| `reference-prices.ts` | HET beras dan HAP komoditas lain, Zona 1, dengan sumbernya |
-| `suppliers.ts` | 20 pemasok, 12 lokal, termasuk 5 kode skenario T-28 |
-| `menu.ts` | 10 hari layanan untuk dua kelompok porsi, tanpa klaim gizi |
-| `stock.ts` | Stok awal bahan kering, supaya pengurangan stok terlihat |
-| `scenarios.ts` | Empat skenario gangguan (T-46) |
+Berkasnya ada di `apps/api/src/seed/`, bukan di folder ini: `POST /demo/reset`
+memanggilnya dari API yang sudah di-build, dan hanya `src/` yang ikut ter-build.
+`prisma/seed/index.ts` tinggal meneruskan ekspornya.
+
+| Berkas                | Isi                                                               |
+| --------------------- | ----------------------------------------------------------------- |
+| `sppg-users.ts`       | SPPG Melati (Zona 1, 3.000 porsi/hari) dan tiga akun demo         |
+| `periods.ts`          | Periode 3 (selesai) dan periode 4 (aktif, mulai 4 Jan 2027), pagu |
+| `ingredients.ts`      | 45 bahan, termasuk 7 wajib portal (R9) dan 3 terlarang (R4)       |
+| `reference-prices.ts` | HET beras dan HAP komoditas lain, Zona 1, dengan sumbernya        |
+| `suppliers.ts`        | 24 pemasok, 15 lokal, termasuk 5 kode skenario T-28               |
+| `menu.ts`             | 10 hari layanan untuk dua kelompok porsi, tanpa klaim gizi        |
+| `stock.ts`            | Stok awal bahan kering, supaya pengurangan stok terlihat          |
+| `scenarios.ts`        | Empat skenario gangguan (T-46)                                    |
 
 ### Kode bahan bukan sekadar label
 
@@ -110,13 +121,13 @@ R1 menilai harga terhadap angka yang tidak pernah ditetapkan siapa pun.
 
 ## Skenario gangguan (T-46)
 
-| # | Skenario | Baris di database | Memicu |
-|---|---|---|---|
-| 1 | Cabai di atas HAP | Quote `RECEIVED` dari `SUP-MAHAL-04`, cabai merah keriting Rp67.100/kg (HAP Rp55.000) | R1 `BLOCK` → jalan keluar lewat G2 |
-| 2 | Varian Minyakita | Quote `RECEIVED` dari `SUP-GROSIR-12` untuk `MINYAK-GORENG`, `supplierNote` menyebut "MinyaKita 1L kemasan pemerintah" | R4 `REJECT`, tidak bisa dikecualikan |
-| 3 | Ayam kurang 8 kg | PO `PO-2026-12-0007` 100 kg, GoodsReceipt `SHORT` 92 kg, Invoice `INV-SUP-PROTEIN-11-0007` tetap penuh | G3, lalu R7 `HOLD` |
-| 4 | Rekening berubah | Payment periode 3 menyimpan hash lama `SUP-SEGAR-07`; `Supplier.bankAccountHash` sekarang berbeda dan `bankAccountUpdatedAt` terisi | G4 menolak |
-| 5 | Teks jebakan | **Tidak ada di seed.** `SUP-JEBAKAN-01` menghasilkannya lewat mock portal pemasok (T-28) | Demo prompt injection |
+| #   | Skenario          | Baris di database                                                                                                                   | Memicu                               |
+| --- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| 1   | Cabai di atas HAP | Quote `RECEIVED` dari `SUP-MAHAL-04`, cabai merah keriting Rp67.100/kg (HAP Rp55.000)                                               | R1 `BLOCK` → jalan keluar lewat G2   |
+| 2   | Varian Minyakita  | Quote `RECEIVED` dari `SUP-GROSIR-12` untuk `MINYAK-GORENG`, `supplierNote` menyebut "MinyaKita 1L kemasan pemerintah"              | R4 `REJECT`, tidak bisa dikecualikan |
+| 3   | Ayam kurang 8 kg  | PO `PO-2026-12-0007` 100 kg, GoodsReceipt `SHORT` 92 kg, Invoice `INV-SUP-PROTEIN-11-0007` tetap penuh                              | G3, lalu R7 `HOLD`                   |
+| 4   | Rekening berubah  | Payment periode 3 menyimpan hash lama `SUP-SEGAR-07`; `Supplier.bankAccountHash` sekarang berbeda dan `bankAccountUpdatedAt` terisi | G4 menolak                           |
+| 5   | Teks jebakan      | **Tidak ada di seed.** `SUP-JEBAKAN-01` menghasilkannya lewat mock portal pemasok (T-28)                                            | Demo prompt injection                |
 
 Skenario 5 sengaja tidak diduplikasi: dua sumber untuk jebakan yang sama berarti
 salah satunya akan basi.

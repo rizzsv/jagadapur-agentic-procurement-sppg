@@ -24,7 +24,7 @@
  * the decision.
  */
 
-import type { PrismaClient, Unit } from '../../src/generated/prisma/client.js';
+import type { Prisma, Unit } from '../generated/prisma/client.js';
 
 export interface IngredientSeed {
   readonly code: string;
@@ -317,7 +317,9 @@ export const INGREDIENTS: readonly IngredientSeed[] = [
  * database is put back, and that is what "running it twice gives the same
  * content" has to mean.
  */
-export async function seedIngredients(prisma: PrismaClient): Promise<Map<string, string>> {
+export async function seedIngredients(
+  prisma: Prisma.TransactionClient,
+): Promise<Map<string, string>> {
   const byCode = new Map<string, string>();
   for (const ingredient of INGREDIENTS) {
     const data = {

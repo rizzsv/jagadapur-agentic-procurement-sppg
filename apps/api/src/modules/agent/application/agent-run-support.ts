@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 
-import { RulesService } from '../../rules/rules.service.js';
 import { AgentEventBus } from '../infrastructure/agent-event.bus.js';
 import { AgentRuntime } from '../infrastructure/agent-runtime.js';
 
+import { RunContexts } from './run-contexts.js';
+
 /**
- * Where a run gets its context from: the rule parameters, the model and clock,
+ * Where a run gets its context from: its day and rule version, the model and clock,
  * and the stream its events go to.
  *
  * Bundled so `AgentRunService` keeps three constructor parameters, and in its
@@ -18,7 +19,7 @@ import { AgentRuntime } from '../infrastructure/agent-runtime.js';
 @Injectable()
 export class AgentRunSupport {
   public constructor(
-    public readonly rules: RulesService,
+    public readonly contexts: RunContexts,
     public readonly runtime: AgentRuntime,
     public readonly events: AgentEventBus,
   ) {}

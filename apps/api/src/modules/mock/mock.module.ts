@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { DemoClock } from '../../config/demo-clock.js';
 import { RulesModule } from '../rules/rules.module.js';
 
 import {
@@ -7,7 +8,6 @@ import {
   MOCK_CLOCK_PORT,
   PAYMENT_PORT,
   SUPPLIER_PORTAL_PORT,
-  type MockClockPort,
 } from './domain/ports.js';
 import { MockMarketplaceService } from './marketplace.service.js';
 import { MockPriceService } from './mock-price.service.js';
@@ -35,10 +35,8 @@ import { MockSupplierPortalService } from './supplier-portal.service.js';
     MockMarketplaceService,
     MockSupplierPortalService,
     MockPaymentService,
-    {
-      provide: MOCK_CLOCK_PORT,
-      useValue: { now: () => new Date() } satisfies MockClockPort,
-    },
+    // The day the pretend world is on, shared with the dashboard (KAN-45).
+    { provide: MOCK_CLOCK_PORT, useExisting: DemoClock },
     { provide: MARKETPLACE_PORT, useExisting: MockMarketplaceService },
     { provide: SUPPLIER_PORTAL_PORT, useExisting: MockSupplierPortalService },
     { provide: PAYMENT_PORT, useExisting: MockPaymentService },

@@ -26,7 +26,7 @@
 
 import { splitPortionsByShare, totalPortionsOf } from '@dapurjaga/shared';
 
-import type { PrismaClient } from '../../src/generated/prisma/client.js';
+import type { Prisma } from '../generated/prisma/client.js';
 
 import { ACTIVE_SERVICE_DATES, PORTIONS_GROUP_A, PORTIONS_GROUP_B, utcDate } from './periods.js';
 
@@ -360,7 +360,7 @@ if (totalPortionsOf(PORTION_GROUPS) !== PORTIONS_PER_DAY) {
 }
 
 export async function seedMenu(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   options: {
     readonly periodId: string;
     readonly ingredientIdByCode: ReadonlyMap<string, string>;

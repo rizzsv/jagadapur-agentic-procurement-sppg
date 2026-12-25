@@ -102,7 +102,7 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | POST | `/invoices/:id/match` | PENGAWAS_KEUANGAN | cocok 3 arah |
 | GET | `/reports/:periodId` | semua | laporan periode |
 | POST | `/outbox/:id/retry` | PENGAWAS_KEUANGAN | kirim ulang yang gagal |
-| POST | `/demo/reset` | demo | reset data (< 30 detik) |
+| POST | `/demo/reset` | KEPALA_SPPG | data demo kembali ke seed (< 30 detik), satu kali per 30 detik (`429` `RATE_LIMITED`); **hanya ada bila `DEMO_ENDPOINTS=true`** → `{ host, durationMs, tables: [{ table, before, after }], mockEntriesCleared }` (KAN-45) |
 | POST | `/demo/judge-test/unauthorized-po` | demo | uji juri: kirim PO tanpa/dengan hash salah → harus ditolak |
 | GET | `/health` | publik | status + ping DB |
 | * | `/mock/supplier-portal/*`, `/mock/marketplace/*`, `/mock/payments/*` | internal | layanan tiruan |
@@ -165,6 +165,17 @@ Draf tidak dikurangkan karena draf adalah usulan agen yang belum dilewati manusi
 
 `asOf` dikembalikan supaya panel bisa menulis "per 3 Jan 2027" alih-alih menyiratkan angkanya langsung. Itu juga cara `DEMO_AS_OF` jadi kelihatan: juri yang melihat menu Januari 2027 bisa melihat "hari ini" mana yang menghasilkannya.
 
+**Satu jam demo, `DemoClock` (KAN-45).** Dengan `DEMO_AS_OF`, `now()` adalah pukul 10.00 WIB di tanggal itu ditambah waktu sejak proses mulai. Tanpa itu, jam asli.
+
+| Ikut jam demo | Tetap jam asli |
+|---|---|
+| Dashboard (`asOf`) | Batas lima menit run, `startedAt`, durasi langkah |
+| Layanan tiruan: harga, balasan RFQ, ACK PO, pembayaran | `createdAt` di database |
+| `ToolContext.asOf`: hari RFQ dikirim, masa berlaku penawaran, harga acuan | Kedaluwarsa approval, token |
+| | `AuditEvent.occurredAt` (`ToolContext.recordedAt`) |
+
+Yang di kiri adalah dunia pura-pura, dan harus sama setiap kali demo diputar. Yang di kanan mengukur atau membuktikan sesuatu yang sungguh terjadi: jejak audit bertanggal pura-pura tidak membuktikan apa pun. `ToolContext.asOf` wajib di kiri, karena harga dan jawaban pemasok ditentukan oleh **tanggal RFQ dikirim**; mengunci `MOCK_CLOCK_PORT` saja tidak mengubah angkanya.
+
 Contoh `GET /periods/active/dashboard` dengan `DEMO_AS_OF=2027-01-03` pada data seed:
 
 ```json
@@ -174,7 +185,7 @@ Contoh `GET /periods/active/dashboard` dengan `DEMO_AS_OF=2027-01-03` pada data 
   "status": "ACTIVE",
   "startDate": "2027-01-04",
   "endDate": "2027-01-15",
-  "asOf": "2027-01-03T05:00:00.000Z",
+  "asOf": "2027-01-03T03:00:00.000Z",
   "nextServiceDate": {
     "serviceDate": "2027-01-04",
     "portionsTotal": 3000,
@@ -385,7 +396,7 @@ POST /api/v1/mock/payments
 
 **Skenario demo** ada di `mock/fixtures/scenarios.ts`, dikunci ke `Supplier.code` (lihat DATA.md §4). Pemasok skenario membawa seluruh katalog, supaya demo bisa diarahkan ke bahan mana pun.
 
-**State tiruan** (ACK PO, hasil pembayaran, balasan RFQ) ada di memori proses, di satu `MockStateStore` dengan `reset()` untuk `/demo/reset` (T-56). Asumsinya satu instance Cloud Run saat demo; instance kedua akan punya salinan store sendiri dan bisa mengakui PO yang sama dua kali.
+**State tiruan** (ACK PO, hasil pembayaran, balasan RFQ) ada di memori proses, di satu `MockStateStore` yang dikosongkan `POST /demo/reset` (KAN-45). Asumsinya satu instance Cloud Run saat demo; instance kedua akan punya salinan store sendiri dan bisa mengakui PO yang sama dua kali.
 
 **Env:** `MOCK_PAYMENT_FAILURE_RATE` (0–1, default 0) adalah peluang gagal acak berbasis seed. Dibandingkan dalam basis poin, jadi rate 0 benar-benar tidak pernah gagal. Kegagalan skenario mengabaikan angka ini.
 

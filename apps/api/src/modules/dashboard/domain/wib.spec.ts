@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { middayWibAsUtc, wibDateOf, WIB_OFFSET_MS } from './wib.js';
+import { wibDateOf, WIB_OFFSET_MS } from './wib.js';
 
 describe('wibDateOf', () => {
   it('should read 07:00 WIB as that day', () => {
@@ -24,25 +24,5 @@ describe('wibDateOf', () => {
 
   it('should offset by exactly seven hours', () => {
     expect(WIB_OFFSET_MS).toBe(25_200_000);
-  });
-});
-
-describe('middayWibAsUtc', () => {
-  it('should land inside the day it names', () => {
-    const instant = middayWibAsUtc('2027-01-03');
-
-    expect(wibDateOf(instant)).toBe('2027-01-03');
-  });
-
-  it('should be 05:00 UTC', () => {
-    expect(middayWibAsUtc('2027-01-03').toISOString()).toBe('2027-01-03T05:00:00.000Z');
-  });
-
-  it('should round-trip every date it is given', () => {
-    // Midday rather than midnight is the reason this holds: a boundary instant
-    // would fall on the wrong side for one of the two conversions.
-    for (const date of ['2027-01-01', '2027-01-04', '2027-06-30', '2027-12-31']) {
-      expect(wibDateOf(middayWibAsUtc(date))).toBe(date);
-    }
   });
 });

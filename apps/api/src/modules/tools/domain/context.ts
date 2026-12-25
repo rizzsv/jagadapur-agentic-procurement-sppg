@@ -6,13 +6,19 @@
  * the run, so no prompt — and no supplier note inside one — can widen what a
  * tool reads beyond the run it belongs to.
  *
- * `asOf` is the run's clock. Passing it rather than reading `Date.now()` is
- * what makes a replayed run (AI_AGENT.md §8) produce the same answers.
+ * `asOf` is the day the run is working on. Passing it rather than reading
+ * `Date.now()` is what makes a replayed run (AI_AGENT.md §8) produce the same
+ * answers, and what lets `DEMO_AS_OF` fix the demo's day (KAN-45).
  */
 export interface ToolContext {
   sppgId: string;
   periodId: string;
   asOf: Date;
+  /**
+   * The real moment the run started, for the audit trail. Absent when it is
+   * the same as `asOf`; read it through `recordedAtOf`.
+   */
+  recordedAt?: Date;
   /** The RuleConfig version the run locked onto at its start (ADR-008). */
   ruleConfigVersion: number;
   /**
@@ -37,4 +43,9 @@ export interface ToolContext {
    * `CONSUMED` while its own write rolled back (T-38 decision 8).
    */
   tx?: unknown;
+}
+
+/** When an audit event says this run's work happened: never a demo date. */
+export function recordedAtOf(ctx: ToolContext): Date {
+  return ctx.recordedAt ?? ctx.asOf;
 }

@@ -542,7 +542,51 @@ describe('API untuk frontend (KAN-31)', () => {
         (await call(app, '/api/v1/periods/active/dashboard', { headers: bearer(token) })).body,
       );
 
-      expect(dashboard.asOf).toBe('2027-01-03T05:00:00.000Z');
+      // 10.00 WIB plus the moments the app has been up, still the same day.
+      expect(dashboard.asOf).toMatch(/^2027-01-03T03:0\d:/u);
+    });
+  });
+
+  describe('POST /demo/reset', () => {
+    const RESET = '/api/v1/demo/reset';
+
+    async function resetAs(role: UserRole): Promise<HttpResult> {
+      const token = await login(app!, role);
+      return call(app!, RESET, { method: 'POST', headers: bearer(token) });
+    }
+
+    it('should not exist at all when DEMO_ENDPOINTS is off', async () => {
+      app = await startApp();
+
+      expect((await resetAs('KEPALA_SPPG')).status).toBe(404);
+    });
+
+    it('should refuse a caller without a token, and one without the role', async () => {
+      app = await startApp({ demoEndpoints: true });
+
+      expect((await call(app, RESET, { method: 'POST' })).status).toBe(401);
+      expect((await resetAs('PENGAWAS_KEUANGAN')).status).toBe(403);
+      expect((await resetAs('MITRA')).status).toBe(403);
+    });
+
+    it('should reset once, then answer 429 inside thirty seconds', async () => {
+      app = await startApp({ demoEndpoints: true });
+      await prisma.quote.updateMany({ data: { supplierNote: 'belum direset' } });
+
+      const first = await resetAs('KEPALA_SPPG');
+
+      expect(first.status).toBe(200);
+      expect(first.body).toMatchObject({
+        host: new URL(requireDatabaseUrl()).hostname,
+        mockEntriesCleared: { purchaseOrderAcks: 0, payments: 0, rfqResponses: 0 },
+      });
+      expect(JSON.stringify(first.body)).not.toContain(requireDatabaseUrl());
+      expect(await prisma.quote.count({ where: { supplierNote: 'belum direset' } })).toBe(0);
+
+      const second = await resetAs('KEPALA_SPPG');
+
+      expect(second.status).toBe(429);
+      expect(second.body).toMatchObject({ error: { code: 'RATE_LIMITED' } });
     });
   });
 

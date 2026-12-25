@@ -33,8 +33,9 @@
 | `JWT_SECRET` | api | ya | ≥ 32 karakter. **Wajib di production**; di luar production boleh kosong dan API memakai kunci pengembangan yang bukan rahasia, sambil memperingatkan di log saat boot |
 | `WEB_ORIGINS` | api | tidak | Daftar origin browser dipisah koma. Default `http://localhost:3000`. **Tidak pernah `*`** |
 | `DEMO_MODE` | api | tidak | `true` di live demo; menyalakan `/mock/*` |
-| `DEMO_ENDPOINTS` | api | tidak | `true` menyalakan `GET /demo/agent-run-sample/stream` (putar ulang fixture golden run). Default `false`, dan **404 saat mati** |
-| `DEMO_AS_OF` | api | tidak | Tanggal (`YYYY-MM-DD`) yang dianggap "hari ini" oleh dashboard. Kosong = tanggal sungguhan WIB |
+| `DEMO_ENDPOINTS` | api | tidak | `true` menyalakan `GET /demo/agent-run-sample/stream` (putar ulang fixture golden run) dan `POST /demo/reset`. Default `false`, dan **404 saat mati** |
+| `DEMO_AS_OF` | api, `agent:smoke` | tidak | Tanggal (`YYYY-MM-DD`) yang dianggap "hari ini" oleh dashboard **dan dunia tiruan**: harga, balasan RFQ, ACK PO, pembayaran, dan hari RFQ dikirim. Kosong = jam sungguhan. Untuk demo: `2027-01-04` |
+| `DEMO_RESET_CONFIRM` | shell yang menjalankan `pnpm demo:reset` | tidak | Host database yang boleh dikosongkan, ditulis lengkap. Tanpa ini, atau kalau tidak sama persis, CLI keluar dengan kode 1 sebelum membuka koneksi. Jangan disimpan di `.env` |
 | `REDIS_URL` | api | ya | **hanya jalur B** |
 | `NEXT_PUBLIC_API_BASE_URL` | web | tidak | URL Cloud Run |
 
@@ -47,9 +48,25 @@
 
 **`CORS_ORIGINS` berganti nama jadi `WEB_ORIGINS`.** Nilainya sama persis dan formatnya sama. Kalau sudah ada `gh variable set CORS_ORIGINS`, setel ulang dengan nama baru sebelum deploy berikutnya — variabel lama akan diabaikan dan API jatuh ke default `http://localhost:3000`, yang di production berarti browser memblokir semua request dari Vercel.
 
-**`DEMO_AS_OF` wajib diisi untuk demo juri.** Tanpa itu dashboard benar tetapi kosong: periode aktif seluruhnya di masa depan, jadi `nextServiceDate` `null`. Isi `2027-01-03` supaya 4 Januari terbaca sebagai besok.
+**`DEMO_ENDPOINTS` biarkan `false` di production**, kecuali sengaja dinyalakan saat jendela juri (SECURITY.md). Sejak KAN-45 ia juga menyalakan `POST /demo/reset`.
 
-**`DEMO_ENDPOINTS` biarkan `false` di production**, kecuali sengaja dinyalakan saat jendela juri (SECURITY.md).
+### Jam demo (KAN-45)
+
+**Tanggal demo adalah 4 Januari 2027, dan `DEMO_AS_OF=2027-01-04` wajib diisi untuk demo juri**, di API maupun saat `agent:smoke`. Pemasok tiruan menjawab menurut hari RFQ dikirim. Dengan jam asli, tujuan yang sama menghasilkan belanja yang berbeda setiap hari.
+
+Hasil tujuan "Siapkan belanja untuk 4 Januari 2027." di mode manual pada seed bersih:
+
+| `DEMO_AS_OF` | Akhir run | Total |
+|---|---|---|
+| `2026-12-31` | G1, 15 PO | Rp26.549.994 |
+| `2027-01-01` | `STOPPED`, R5 di atas pagu | Rp34.391.965 |
+| `2027-01-02`, `2027-01-03` | `STOPPED`, alokasi `INFEASIBLE` | – |
+| **`2027-01-04`** | **G1, 15 PO, sama dengan golden run** | **Rp25.776.112** |
+
+- Jam mulai pukul 10.00 WIB dan maju mengikuti waktu sejak proses mulai. Ia berhenti di 23.59 WIB, jadi instance yang menyala berhari-hari tetap di tanggal yang sama.
+- Dengan `2027-01-04`, dashboard menulis **5 Januari** sebagai tanggal layanan berikutnya, karena 4 Januari sudah "hari ini". `2026-12-31` menampilkan 4 Januari dan juga sampai G1, tetapi totalnya bukan angka golden run.
+- **`deploy.yml` belum mengisi `DEMO_AS_OF`**, dan `--set-env-vars` mengganti seluruh env. Nilai yang diisi manual di Cloud Run hilang pada deploy berikutnya: isi ulang sesudah deploy terakhir sebelum demo, lalu cek `asOf` di dashboard.
+- Hari yang terkunci berarti jatah RFQ juga terkunci: satu RFQ per pemasok per hari. **Reset dulu sebelum menjalankan tujuan lain**, kalau tidak run berhenti `QUOTES_INCOMPLETE`.
 
 ## 3. Docker (apps/api)
 
@@ -113,6 +130,10 @@ Auth GitHub → GCP: Workload Identity Federation **[Usulan]**; jangan simpan JS
 | Gemini 429 kuota per menit | Tidak perlu apa-apa: adapter menunggu (maks. 60 detik) lalu mencoba lagi, dan pindah ke model cadangan kalau masih 429. Lama tunggunya di log dan di `AgentStep.quotaWaitMs` |
 | Gemini 429 kuota harian, 5xx, atau masih gagal sesudah menunggu | Cek kuota & billing. Untuk demo: `AGENT_MODE=manual`, atau `replay` kalau ada run live yang mencapai G1 |
 | Replay berhenti `REPLAY_DIVERGED` | Data berubah sejak direkam. Pilih run lain lewat `REPLAY_SOURCE_RUN_ID`, atau pakai `manual` |
-| Data demo berantakan | `POST /demo/reset` atau `pnpm demo:reset` |
+| Data demo berantakan | `POST /demo/reset` atau `pnpm demo:reset` (TESTING.md §5). Jangan saat ada run yang masih jalan |
+| Angka demo beda dari Rp25.776.112, atau run berhenti di R5 / `INFEASIBLE` | Cek `DEMO_AS_OF=2027-01-04`. Baris pertama `agent:smoke` mencetak jam yang dipakai; di API, lihat `asOf` di dashboard |
+| Run berhenti `QUOTES_INCOMPLETE` | Pemasok sudah ditanyai run lain di hari demo yang sama. Reset, lalu ulangi |
+| `demo:reset` menolak jalan | `DEMO_RESET_CONFIRM` harus sama persis dengan host di pesannya. Kalau host itu bukan yang dimaksud, periksa `DIRECT_DATABASE_URL`: ia dipakai lebih dulu daripada `DATABASE_URL` |
+| `demo:reset` lewat 30 detik | Data tidak berubah kalau pesannya "Reset gagal". Biasanya jaringan: sekitar 125 bolak-balik ke database, jadi 13 detik pada latensi 100 ms dan 25 detik pada 200 ms. Pakai `POST /demo/reset`, yang jalan di dekat Neon |
 | Outbox FAILED | Buka run → tombol Kirim ulang |
 | Neon tersuspend karena kuota | Cek CU-jam di dashboard Neon; pindah ke cadangan (Cloud SQL) hanya jika darurat |

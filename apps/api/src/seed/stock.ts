@@ -13,7 +13,7 @@
  * `Decimal(12,3)` column holds, and never JavaScript numbers (DATA.md §1).
  */
 
-import type { PrismaClient, Unit } from '../../src/generated/prisma/client.js';
+import type { Prisma, Unit } from '../generated/prisma/client.js';
 
 /**
  * Counted before the active period opens. It is part of the unique key
@@ -40,7 +40,7 @@ export const STOCK_ITEMS: readonly StockSeed[] = [
 ];
 
 export async function seedStock(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   options: {
     readonly sppgId: string;
     readonly ingredientIdByCode: ReadonlyMap<string, string>;

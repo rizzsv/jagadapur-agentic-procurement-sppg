@@ -1,10 +1,10 @@
 /**
  * Seed entry point.
  *
- * The data set itself lives in `prisma/seed/` (T-23, T-46), one file per group,
- * and is reachable from code as `seedAll(prisma)` so `/demo/reset` (T-56) can
- * call the same thing the CLI does. This file owns only the connection and the
- * append-only rule-parameter row.
+ * The data set itself lives in `src/seed/` (T-23, T-46), one file per group, and
+ * is reachable from code as `seedAll(prisma)` so the demo reset (KAN-45) calls
+ * the same thing the CLI does. This file owns only the connection and what is
+ * printed.
  *
  * Two rules hold throughout (DATA.md §5):
  *  - every value is synthetic; no real person, kitchen or beneficiary
@@ -14,15 +14,9 @@
 
 import { PrismaPg } from '@prisma/adapter-pg';
 
-import {
-  INITIAL_RULE_CONFIG_EFFECTIVE_FROM,
-  INITIAL_RULE_CONFIG_NOTE,
-  INITIAL_RULE_CONFIG_VERSION,
-  INITIAL_RULE_PARAMS,
-} from '../src/modules/rules/domain/initial-rule-config.js';
-import { parseRuleParams } from '../src/modules/rules/domain/rule-params.js';
 import { PrismaClient } from '../src/generated/prisma/client.js';
-import { seedAll } from './seed/index.js';
+import { INITIAL_RULE_CONFIG_VERSION } from '../src/modules/rules/domain/initial-rule-config.js';
+import { ensureInitialRuleConfig, seedAll } from '../src/seed/index.js';
 
 const databaseUrl = process.env.DIRECT_DATABASE_URL ?? process.env.DATABASE_URL;
 
@@ -32,44 +26,13 @@ if (databaseUrl === undefined || databaseUrl === '') {
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
 
-/**
- * Rule parameters version 1 (T-26 §7).
- *
- * `create` rather than `upsert`: `RuleConfig` is append only, so a version that
- * already exists must not be rewritten by a re-run. A changed parameter is a
- * new version row, which is what `AgentRun.ruleConfigVersion` depends on.
- *
- * The figures are validated here before they are written, with the same schema
- * that validates them on every read: a typo in the seed fails at seed time
- * instead of at the first agent run.
- */
-async function seedRuleConfig(): Promise<void> {
-  parseRuleParams(INITIAL_RULE_PARAMS, INITIAL_RULE_CONFIG_VERSION);
-
-  const existing = await prisma.ruleConfig.findUnique({
-    where: { version: INITIAL_RULE_CONFIG_VERSION },
-    select: { version: true },
-  });
-  if (existing !== null) {
-    process.stdout.write(
-      `RuleConfig versi ${String(INITIAL_RULE_CONFIG_VERSION)} sudah ada, dibiarkan apa adanya\n`,
-    );
-    return;
-  }
-
-  await prisma.ruleConfig.create({
-    data: {
-      version: INITIAL_RULE_CONFIG_VERSION,
-      effectiveFrom: INITIAL_RULE_CONFIG_EFFECTIVE_FROM,
-      note: INITIAL_RULE_CONFIG_NOTE,
-      params: INITIAL_RULE_PARAMS,
-    },
-  });
-  process.stdout.write(`RuleConfig versi ${String(INITIAL_RULE_CONFIG_VERSION)} dibuat\n`);
-}
-
 async function seed(): Promise<void> {
-  await seedRuleConfig();
+  const created = await ensureInitialRuleConfig(prisma);
+  process.stdout.write(
+    `RuleConfig versi ${String(INITIAL_RULE_CONFIG_VERSION)} ${
+      created ? 'dibuat' : 'sudah ada, dibiarkan apa adanya'
+    }\n`,
+  );
   const summary = await seedAll(prisma);
 
   // What a successful run must print, and what the README tells the operator to

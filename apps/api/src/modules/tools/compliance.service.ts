@@ -33,7 +33,7 @@ import {
   type ToolOutcome,
   type ToolRegistryEntry,
 } from './tool-registry.js';
-import type { ToolContext } from './domain/context.js';
+import { recordedAtOf, type ToolContext } from './domain/context.js';
 import { ToolError } from './domain/errors.js';
 import { MenuItemsSchema, type MenuItem } from './domain/menu-item.js';
 import { toServiceDate } from './domain/result.js';
@@ -119,7 +119,7 @@ export class ComplianceService {
       sppgId: ctx.sppgId,
       periodId: ctx.periodId,
       runId: ctx.runId,
-      occurredAt: ctx.asOf,
+      occurredAt: recordedAtOf(ctx),
       phase: args.phase,
       verdict: summary.verdict,
       resultCount: summary.resultCount,

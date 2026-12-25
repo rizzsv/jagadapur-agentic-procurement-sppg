@@ -279,7 +279,7 @@ Nama berkas muncul sebagai nama test, jadi kasus yang gagal langsung menunjuk be
 - Waktu di-inject (fake clock), acak dengan seed tetap.
 - Tidak ada test yang memanggil Gemini asli di CI. Model di balik `LlmPort`, test memakai `ScriptedLlm`; run live hanya lewat `agent:smoke` yang dijalankan manual.
 - Bug yang ditemukan → tulis test yang gagal dulu, baru perbaiki.
-- Test integrasi boleh mematikan trigger append-only **di dalam satu test**, dan wajib menyalakannya lagi di test yang sama. Itu satu-satunya cara menguji bahwa merusak jejak tetap ketahuan; di luar itu `TRUNCATE` dari `resetDatabase` adalah satu-satunya cara tabel audit dikosongkan (DATA.md §1a).
+- Test integrasi boleh mematikan trigger append-only **di dalam satu test**, dan wajib menyalakannya lagi di test yang sama. Itu satu-satunya cara menguji bahwa merusak jejak tetap ketahuan; di luar itu `TRUNCATE` dari `resetDatabase` dan `demo:reset` adalah satu-satunya cara tabel audit dikosongkan (DATA.md §1a).
 
 ## 5.1 Smoke test: `agent:smoke`
 
@@ -291,11 +291,13 @@ AGENT_MODE=live pnpm --filter @dapurjaga/api agent:smoke      # butuh GEMINI_API
 AGENT_MODE=manual pnpm --filter @dapurjaga/api agent:smoke    # tanpa Gemini
 AGENT_MODE=replay REPLAY_SOURCE_RUN_ID=<runId> pnpm --filter @dapurjaga/api agent:smoke
 
-# Tujuan lain:
+# Tujuan lain (reset dulu, lihat di bawah):
 pnpm --filter @dapurjaga/api agent:smoke "Siapkan belanja untuk 5 Januari 2027."
 ```
 
-**Mode manual tidak selalu sampai G1, dan itu bukan bug.** Pemasok tiruan menjawab menurut tanggal RFQ dikirim, dan mode manual tidak punya putaran perbaikan. Pada seed bersih, tujuan "4 Januari 2027" sampai G1 kalau dijalankan pada 31 Desember atau 4, 6, 7, 9 Januari; pada tanggal lain antara 25 Desember dan 10 Januari berhenti karena R5 atau penawaran kurang. Pada 25 Desember yang sampai G1 adalah tujuan 5, 11, 13, 14, dan 15 Januari. Satu pemasok juga hanya menerima satu RFQ per hari, jadi tujuan lain di hari yang sama bisa berhenti `QUOTES_INCOMPLETE`. Coba dulu pada tanggal demo.
+**Isi `DEMO_AS_OF=2027-01-04`.** Baris pertama mencetak jam yang dipakai: `Jam demo: 2027-01-04 (DEMO_AS_OF)` atau `Jam demo: asli`. Dengan tanggal itu dan seed bersih, mode manual selalu berhenti di G1 dengan 15 PO, Rp25.776.112, dan `PASS_WITH_WARNINGS`. `demo-run.int-spec.ts` menjaganya lewat wiring aplikasi yang asli, tanpa jam buatan.
+
+**Tanpa `DEMO_AS_OF`, mode manual tidak selalu sampai G1, dan itu bukan bug.** Pemasok tiruan menjawab menurut tanggal RFQ dikirim, dan mode manual tidak punya putaran perbaikan. Pada seed bersih, tujuan "4 Januari 2027" sampai G1 kalau dijalankan pada 31 Desember atau 4, 6, 7, 9 Januari; pada tanggal lain antara 25 Desember dan 10 Januari berhenti karena R5 atau penawaran kurang. Pada 25 Desember yang sampai G1 adalah tujuan 5, 11, 13, 14, dan 15 Januari. Satu pemasok juga hanya menerima satu RFQ per hari, jadi tujuan lain di hari yang sama bisa berhenti `QUOTES_INCOMPLETE`. Karena itu demo mengunci tanggalnya.
 
 **Ia dikompilasi, bukan dijalankan lewat `tsx`.** Skripnya `nest build && node dist/scripts/agent-smoke.js`, dan filenya ada di `src/scripts/` supaya ikut terbangun. Sebabnya satu: `tsx` (esbuild) tidak memancarkan `emitDecoratorMetadata`, jadi Nest tidak bisa menyelesaikan satu konstruktor pun dan prosesnya mati di `AuditService` sebelum sampai ke model. Versi `tsx`-nya belum pernah sekali pun berhasil jalan sejak T-32. `nest build` sudah memancarkan metadata itu dan sudah menyalin client Prisma dari `src/generated` ke `dist/generated`, jadi tidak ada dependensi baru yang perlu ditambahkan.
 
@@ -314,6 +316,17 @@ Kalau watch-nya menyerah di menit keenam, script menghentikan run itu (`STOPPED`
 
 ## 5. QA demo (T-60)
 
+Urutan sebelum tampil: **reset → smoke manual → reset → live**. Reset yang kedua wajib: smoke manual sudah memakai jatah RFQ hari demo itu.
+
+```bash
+export DEMO_AS_OF=2027-01-04
+DEMO_RESET_CONFIRM=<host database> pnpm demo:reset
+AGENT_MODE=manual pnpm --filter @dapurjaga/api agent:smoke   # harus Rp25.776.112
+DEMO_RESET_CONFIRM=<host database> pnpm demo:reset
+AGENT_MODE=live pnpm --filter @dapurjaga/api agent:smoke
+```
+
+- `agent:smoke` memakai `DATABASE_URL`, sedangkan `demo:reset` memakai `DIRECT_DATABASE_URL` lebih dulu. Pastikan keduanya menunjuk branch Neon yang sama.
 - Jalankan skenario demo penuh **3 kali berturut-turut** dari URL live setelah `demo:reset`, catat waktu dan hasil.
 - Uji di laptop presentasi + koneksi cadangan (hotspot).
 - Uji cold start: buka app setelah idle > 15 menit.
