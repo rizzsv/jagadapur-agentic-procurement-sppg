@@ -23,6 +23,9 @@
  *
  * `AGENT_MODE` picks who answers for the model. `manual` and `replay` need no
  * key and cost nothing, and are held to the same finish line (KAN-43).
+ *
+ * `DEMO_AS_OF` fixes the day, and with it what the run buys (KAN-45). The first
+ * line printed says which day that was.
  */
 
 import { NestFactory } from '@nestjs/core';
@@ -30,6 +33,7 @@ import { Logger } from '@nestjs/common';
 import { isTerminalAgentEvent, type AgentRunDetail, type AgentStepDetail } from '@dapurjaga/shared';
 
 import { AppModule } from '../app.module.js';
+import { DemoClock } from '../config/demo-clock.js';
 import { parseEnv } from '../config/env.schema.js';
 import { AgentHistoryReader } from '../modules/agent/application/agent-history.reader.js';
 import { AgentRunService } from '../modules/agent/application/agent-run.service.js';
@@ -62,6 +66,7 @@ async function main(): Promise<number> {
   }
 
   const env = parseEnv(process.env);
+  logger.log(new DemoClock(env.DEMO_AS_OF).describe());
   logger.log(`Mode: ${env.AGENT_MODE}.`);
   if (env.AGENT_MODE === 'live' && env.GEMINI_API_KEY === undefined) {
     logger.warn(
