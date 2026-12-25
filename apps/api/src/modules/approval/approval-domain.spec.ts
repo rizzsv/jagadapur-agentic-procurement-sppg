@@ -400,9 +400,9 @@ describe('G2: dua cacat dari review', () => {
     // skemanya tidak boleh keluar dari builder: kartu G2 dengan alasan kosong
     // adalah tanda tangan atas kalimat yang tidak ada, dan gerbang akan
     // menolak hash-nya sendiri saat eksekusi.
-    expect(() =>
-      buildG2Payload({ ...BASE, findings: [finding()], reason: '   ' }),
-    ).toThrow(/alasan/i);
+    expect(() => buildG2Payload({ ...BASE, findings: [finding()], reason: '   ' })).toThrow(
+      /alasan/i,
+    );
   });
 
   it('menyaring temuan yang tidak bisa dikecualikan, bukan menggagalkan semuanya', () => {

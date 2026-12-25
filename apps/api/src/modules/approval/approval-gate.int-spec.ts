@@ -1105,5 +1105,4 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
       expect(hashPayload(after.payload)).toBe(stored.payloadHash);
     });
   });
-
 });

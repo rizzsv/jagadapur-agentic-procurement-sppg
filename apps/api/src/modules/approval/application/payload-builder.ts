@@ -105,7 +105,6 @@ export class G1PayloadBuilder implements ApprovalPayloadBuilder {
   }
 }
 
-
 /**
  * G2: the rule findings the agent is asking a human to waive (T-42).
  *

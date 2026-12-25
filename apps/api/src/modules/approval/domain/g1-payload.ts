@@ -126,9 +126,10 @@ function toPayloadOrder(
  * be a card that lies, and the only way to keep them in step is to compute both
  * from the same list in the same breath (FRONTEND.md §5.1).
  */
-export function buildG1Payload(
-  input: G1PayloadInput,
-): { payload: G1ApprovalPayload; summary: string } {
+export function buildG1Payload(input: G1PayloadInput): {
+  payload: G1ApprovalPayload;
+  summary: string;
+} {
   if (input.drafts.length === 0) {
     throw new ApprovalError(
       'APPROVAL_TARGET_EMPTY',

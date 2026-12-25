@@ -40,7 +40,10 @@ export interface G2PayloadInput {
   reason: string;
 }
 
-export function buildG2Payload(input: G2PayloadInput): { payload: G2ApprovalPayload; summary: string } {
+export function buildG2Payload(input: G2PayloadInput): {
+  payload: G2ApprovalPayload;
+  summary: string;
+} {
   // A waiver with no stated reason is a signature on nothing, and
   // `requestedReason` is `min(1)` in the schema. Refused here rather than
   // stored and discovered by the hash check at execution time.
@@ -71,7 +74,9 @@ export function buildG2Payload(input: G2PayloadInput): { payload: G2ApprovalPayl
   const waivable = input.findings.filter((finding) => finding.exceptionAllowed);
 
   if (waivable.length === 0) {
-    const blocked = [...new Set(input.findings.filter((f) => !f.exceptionAllowed).map((f) => f.rule))].sort();
+    const blocked = [
+      ...new Set(input.findings.filter((f) => !f.exceptionAllowed).map((f) => f.rule)),
+    ].sort();
     throw new ApprovalError(
       'RULE_NOT_EXCEPTABLE',
       blocked.length > 0
@@ -80,7 +85,6 @@ export function buildG2Payload(input: G2PayloadInput): { payload: G2ApprovalPayl
       { runId: input.runId, rules: blocked.join(',') },
     );
   }
-
 
   // Sorted so the hash does not depend on the order the rules happened to run.
   const exceptions: G2PayloadException[] = [...waivable]

@@ -26,9 +26,7 @@ export const SchedulePaymentArgsSchema = z.strictObject({
     .string()
     .trim()
     .min(1)
-    .describe(
-      'Id persetujuan G4 yang sudah disetujui kedua penyetuju. Tanpa ini gerbang menolak.',
-    ),
+    .describe('Id persetujuan G4 yang sudah disetujui kedua penyetuju. Tanpa ini gerbang menolak.'),
   invoiceIds: z
     .array(z.string().trim().min(1))
     .min(1)
