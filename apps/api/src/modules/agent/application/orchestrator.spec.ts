@@ -155,7 +155,10 @@ describe('orkestrator: tool', () => {
     const harness = buildHarness({
       turns: [
         textTurn(VALID_PLAN),
-        callTurn('send_purchase_orders' as 'get_menu_plan'),
+        // A tool this phase did not declare. Every tool name is real now, so
+        // this test is about the *declaration* rather than about a name that
+        // happens not to exist.
+        callTurn('schedule_payment'),
         ...GIVE_UP,
       ],
       declared: ['get_menu_plan', 'check_compliance'],

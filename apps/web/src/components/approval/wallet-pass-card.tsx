@@ -11,6 +11,8 @@ import { AlertTriangle, ChevronDown, Clock, Fingerprint } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { formatGateTitle } from '@/components/agent/tool-labels';
+
+import { headlineFor, ruleConfigVersionOf } from './payload-headline';
 import { Badge } from '@/components/ui/badge';
 import { formatApprovalStatusLabel, formatVerdictLabel } from '@/lib/labels';
 
@@ -40,6 +42,8 @@ function formatRemainingTtl(expiresAtIso: string, nowMs: number): string {
 }
 
 export function WalletPassCard({ detail }: { readonly detail: ApprovalDetail }) {
+  const headline = headlineFor(detail.payload);
+  const headlineCaption = detail.gate === 'G2' ? 'Pengecualian Diajukan' : 'Total Nilai Pengajuan';
   const isPending = detail.status === 'PENDING';
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -78,17 +82,20 @@ export function WalletPassCard({ detail }: { readonly detail: ApprovalDetail }) 
         </span>
       </div>
 
-      <p className="mt-5 text-xs text-primary-foreground/75">Total Nilai Pengajuan</p>
-      <p className="tabular mt-0.5 text-[30px] leading-tight font-bold tracking-[-0.035em] sm:text-[32px]">
-        {formatRupiah(detail.payload.grandTotalRupiah)}
-      </p>
+      <p className="mt-5 text-xs text-primary-foreground/75">{headlineCaption}</p>
+      {headline.amountRupiah !== null ? (
+        <p className="tabular mt-0.5 text-[30px] leading-tight font-bold tracking-[-0.035em] sm:text-[32px]">
+          {formatRupiah(headline.amountRupiah)}
+        </p>
+      ) : null}
       <p className="mt-2 text-sm leading-snug font-medium text-primary-foreground/95">
         {detail.summary}
       </p>
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-surface/15 pt-3 text-[11.5px] text-primary-foreground/80">
         <span>
-          {detail.payload.orderCount} pesanan · Aturan v{detail.payload.ruleConfigVersion}
+          {headline.countLabel !== null ? `${headline.countLabel} · ` : ''}Aturan v
+          {ruleConfigVersionOf(detail.payload)}
         </span>
         <span
           className="tabular inline-flex items-center gap-1"
@@ -143,17 +150,23 @@ export function ApprovalSummaryPanels({ detail }: { readonly detail: ApprovalDet
 }
 
 export function PoBreakdownDetails({ detail }: { readonly detail: ApprovalDetail }) {
+  // Only G1's payload carries orders. A G2 approval has findings instead, and
+  // an empty breakdown would read as "no orders" rather than "not this gate".
+  if (detail.payload.gate !== 'G1') {
+    return null;
+  }
+  const orders = detail.payload.orders;
   return (
     <details className="apple-platter group overflow-hidden">
       <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-4 text-xs font-semibold text-foreground transition-colors hover:bg-grouped/50">
-        <span>Rincian {detail.payload.orders.length} Pesanan</span>
+        <span>Rincian {orders.length} Pesanan</span>
         <ChevronDown
           className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180"
           aria-hidden="true"
         />
       </summary>
       <div className="divide-y divide-border border-t border-border px-5 py-1 text-xs">
-        {detail.payload.orders.map((order) => (
+        {orders.map((order) => (
           <div key={order.poDraftId} className="py-3">
             <div className="flex items-center justify-between gap-2 font-semibold text-foreground">
               <span className="truncate">

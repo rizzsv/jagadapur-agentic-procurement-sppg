@@ -1,8 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { ApprovalGate } from '@dapurjaga/shared';
+import type { ApprovalGate, ApprovalPayload } from '@dapurjaga/shared';
 
 import { ApprovalError } from '../domain/errors.js';
-import { buildG1Payload, type BuiltApprovalPayload } from '../domain/g1-payload.js';
+import { buildG1Payload } from '../domain/g1-payload.js';
+import { buildG2Payload } from '../domain/g2-payload.js';
 import {
   ApprovalSourceRepository,
   type ComplianceSnapshot,
@@ -28,6 +29,15 @@ import type { ApprovalRunRow, ApprovalTx } from '../infrastructure/approval.repo
 
 export interface PayloadBuildRequest {
   run: ApprovalRunRow;
+  /**
+   * The agent's reason, when the caller has one (T-42).
+   *
+   * Only G2 puts it inside the payload, and only at creation: the executor
+   * rebuilds the payload without it, and `assertPayloadUnchanged` therefore
+   * re-inserts the stored reason before hashing. A reason that could differ
+   * between the two calls would make every G2 fail its own hash check.
+   */
+  reason?: string;
   /** The ids the agent named, or undefined for "all of this period's drafts". */
   targetIds: readonly string[] | undefined;
   /**
@@ -41,7 +51,10 @@ export interface PayloadBuildRequest {
   tx: ApprovalTx | undefined;
 }
 
-export interface PayloadBuildResult extends BuiltApprovalPayload {
+export interface PayloadBuildResult {
+  /** Whichever gate's payload the builder produced. */
+  payload: ApprovalPayload;
+  summary: string;
   /** The rule check the payload quotes, for the card's context block. */
   compliance: ComplianceSnapshot;
 }
@@ -81,6 +94,42 @@ export class G1PayloadBuilder implements ApprovalPayloadBuilder {
         verdict: compliance.verdict,
         failedRuleCodes: compliance.failedRuleCodes,
       },
+    });
+
+    return { ...built, compliance };
+  }
+}
+
+
+/**
+ * G2: the rule findings the agent is asking a human to waive (T-42).
+ *
+ * Reads the findings off the run's own trail rather than re-running the rules:
+ * what has to be hashed is what the approver was shown, not what today's
+ * parameters would say (ADR-008). A run whose trail holds no findings has
+ * nothing to waive, and `buildG2Payload` refuses with `APPROVAL_TARGET_EMPTY`.
+ */
+@Injectable()
+export class G2PayloadBuilder implements ApprovalPayloadBuilder {
+  public constructor(private readonly source: ApprovalSourceRepository) {}
+
+  public async build(request: PayloadBuildRequest): Promise<PayloadBuildResult> {
+    const compliance = await this.source.findLastComplianceCheck(
+      request.run.id,
+      'SOURCE',
+      request.tx,
+    );
+
+    const built = buildG2Payload({
+      periodId: request.run.periodId,
+      runId: request.run.id,
+      ruleConfigVersion: request.run.ruleConfigVersion,
+      verdict: compliance.verdict ?? 'NEEDS_EXCEPTION',
+      findings: compliance.findings,
+      // Required rather than defaulted: a waiver with no stated reason is a
+      // signature on nothing, and the card would have a blank where the
+      // argument belongs.
+      reason: request.reason ?? '',
     });
 
     return { ...built, compliance };

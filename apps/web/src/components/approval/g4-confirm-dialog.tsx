@@ -5,6 +5,7 @@ import { AlertTriangle, Fingerprint, ShieldAlert, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 
 import { Button } from '@/components/ui/button';
+import { headlineFor } from './payload-headline';
 
 interface G4ConfirmDialogProps {
   readonly open: boolean;
@@ -20,6 +21,7 @@ interface G4ConfirmDialogProps {
  */
 export function G4ConfirmDialog({ open, detail, busy, onCancel, onConfirm }: G4ConfirmDialogProps) {
   const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const headline = headlineFor(detail.payload);
 
   useEffect(() => {
     if (!open) return;
@@ -88,7 +90,7 @@ export function G4ConfirmDialog({ open, detail, busy, onCancel, onConfirm }: G4C
           <div className="flex items-center justify-between gap-2 px-4 py-3">
             <span className="text-muted-foreground">Total Nominal</span>
             <span className="tabular text-base font-bold text-foreground">
-              {formatRupiah(detail.payload.grandTotalRupiah)}
+              {headline.amountRupiah !== null ? formatRupiah(headline.amountRupiah) : '—'}
             </span>
           </div>
           <div className="flex items-center justify-between gap-2 px-4 py-3">
