@@ -98,6 +98,7 @@ function readGoldenRunFixture(): GoldenRunFrame[] {
   return parseGoldenRunFixture(JSON.parse(readFileSync(path, 'utf8')) as unknown);
 }
 const RUN_CLOCK = new Date('2027-01-04T03:00:00.000Z');
+const GOAL = 'Siapkan belanja untuk 4 Januari 2027.';
 
 /** Most commodities one RFQ may ask about (BACKEND.md §5). */
 const RFQ_INGREDIENT_LIMIT = 20;
@@ -670,6 +671,50 @@ describe('golden run agen di atas Postgres', () => {
 
     // The supplier's own words stay out, Minyakita scenario included.
     expect(payloads.toLowerCase()).not.toContain('minyakita');
+  });
+
+  it('memutar ulang golden run dari fixture tanpa giliran di atas batas token', async () => {
+    const frames = readGoldenRunFixture().map((frame) => frame.data);
+    const plan = frames.flatMap((event) => (event.event === 'plan.created' ? [event.plan] : []));
+    const byDate = { serviceDates: [SERVICE_DATE] };
+    // The fixture records which tools ran, in order; the arguments are the ones
+    // a model sends for one day.
+    const args: Partial<Record<ToolName, unknown>> = {
+      get_menu_plan: { startDate: SERVICE_DATE, endDate: SERVICE_DATE },
+      compute_requirements: byDate,
+      request_quotes: { ingredientCodes: await shortfallCodes() },
+      allocate_suppliers: byDate,
+      check_compliance: { phase: 'SOURCE' },
+      request_approval: { gate: 'G1', reason: 'Draf PO sudah lolos aturan.' },
+    };
+    const calls = frames.flatMap((event) =>
+      event.event === 'step.started' ? [callTurn(event.toolName, args[event.toolName] ?? {})] : [],
+    );
+    expect(calls).toHaveLength(8);
+    const runId = await startRun();
+    const { orchestrator, llm } = buildRun([textTurn(JSON.stringify(plan[0])), ...calls]);
+
+    const outcome = await orchestrator.run(
+      // No dates in the request, as `agent:smoke` starts it.
+      { runId, goal: GOAL, serviceDates: [], sppgName: 'SPPG Melati', ctx },
+      () => undefined,
+    );
+
+    expect(outcome.status).toBe('WAITING_APPROVAL');
+    const drafts = await prisma.purchaseOrder.findMany({ where: { periodId, status: 'DRAFT' } });
+    expect(drafts).toHaveLength(15);
+    expect(drafts.reduce((sum, draft) => sum + draft.totalRupiah, 0n)).toBe(25_776_112n);
+
+    const tokens = reportTurnTokens('fixture', llm);
+    expect(tokens).toHaveLength(9);
+    expect(Math.max(...tokens)).toBeLessThanOrEqual(MAX_ESTIMATED_TURN_TOKENS);
+
+    // The row still holds everything the digest left out.
+    const menu = (await runs.findStepsForResume(runId)).find(
+      (step) => step.toolName === 'get_menu_plan',
+    );
+    expect(JSON.stringify(menu?.result)).toContain('gramsPerPortion');
+    expect(JSON.stringify(llm.requests.at(-1)?.contents)).not.toContain('gramsPerPortion');
   });
 
   it('menjaga ukuran giliran walau belanjanya satu periode penuh', async () => {

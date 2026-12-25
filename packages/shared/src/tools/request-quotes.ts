@@ -11,7 +11,9 @@ export const RequestQuotesArgsSchema = z.strictObject({
     .array(IngredientCodeSchema)
     .min(1)
     .max(REQUEST_QUOTES_INGREDIENT_LIMIT)
-    .describe('Kode bahan yang ditanyakan, maksimal 20 per panggilan.'),
+    .describe(
+      'Kode bahan yang kurang menurut compute_requirements, maksimal 20 per panggilan. Semua kode harus tercakup, lewat beberapa panggilan kalau perlu.',
+    ),
   supplierIds: z
     .array(z.string().trim().min(1).max(64))
     .min(1)

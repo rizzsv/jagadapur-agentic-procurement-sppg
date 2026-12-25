@@ -45,6 +45,18 @@ describe('orkestrator: rencana dulu', () => {
     expect(harness.toolCalls).toHaveLength(1);
   });
 
+  it('memberi tahu model hari dari tujuannya kalau permintaan tidak menyebut hari', async () => {
+    // The live run of 25 December: a goal about 4 January, no `serviceDates`,
+    // and a prompt that said "the whole period". It shopped for ten days.
+    const harness = buildHarness({ turns: [textTurn(VALID_PLAN), ...GIVE_UP] });
+
+    await harness.orchestrator.run({ ...harness.input, serviceDates: [] }, emitTo(harness));
+
+    const prompt = harness.llm.requests[0]?.systemInstruction ?? '';
+    expect(prompt).toContain('Hari layanan yang diminta: 2027-01-04.');
+    expect(prompt).not.toContain('seluruh periode aktif');
+  });
+
   it('mencatat rencana sebagai AgentStep pertama', async () => {
     const harness = buildHarness({
       turns: [textTurn(VALID_PLAN), ...GIVE_UP],

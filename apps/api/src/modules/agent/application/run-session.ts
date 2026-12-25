@@ -3,6 +3,7 @@ import type { AgentPlan, ToolName } from '@dapurjaga/shared';
 import type { ToolContext } from '../../tools/domain/context.js';
 import type { LastToolCall, LlmContent, RunView } from '../domain/llm-port.js';
 import type { ResumedConversation, StoredStep } from '../domain/resume.js';
+import { resolveServiceDates } from '../domain/rule-based-plan.js';
 import {
   EMPTY_RUN_FACTS,
   readAllocationFacts,
@@ -73,7 +74,10 @@ export class RunSession {
     this.ctx = input.ctx;
     this.systemPrompt = buildSystemPrompt({
       goal: input.goal,
-      serviceDates: input.serviceDates,
+      // The goal's own dates when the request names none. Told "the whole
+      // period" for a goal about one day, the live run of 25 December shopped
+      // for ten days, and a whole period cannot pass R1 (KAN-24).
+      serviceDates: resolveServiceDates(input),
       sppgName: input.sppgName,
       ruleConfigVersion: input.ctx.ruleConfigVersion,
     });

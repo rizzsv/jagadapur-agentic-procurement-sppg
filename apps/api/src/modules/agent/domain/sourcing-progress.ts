@@ -231,13 +231,13 @@ export function describeCompliance(progress: SourcingProgress): string {
 
 /** What to do about a failed check, sent to the model with the check itself. */
 export function repairGuidance(progress: SourcingProgress): string {
-  return `Aturan belum lolos. Ganti pemasok atau varian: lengkapi penawaran bila perlu, jalankan allocate_suppliers lagi, lalu check_compliance fase SOURCE tanpa poDraftIds. Putaran perbaikan terpakai ${String(progress.repairRounds)} dari ${String(MAX_REPAIR_ROUNDS)}.`;
+  return `Aturan belum lolos. Jangan panggil request_quotes lagi untuk bahan yang sudah ditanyakan: pemasok hanya menerima satu RFQ per hari. Ganti pemasok atau varian dari penawaran yang ada: jalankan allocate_suppliers lagi, lalu check_compliance dengan phase "SOURCE" tanpa poDraftIds. Putaran perbaikan terpakai ${String(progress.repairRounds)} dari ${String(MAX_REPAIR_ROUNDS)}.`;
 }
 
 /** The single next step the state calls for. */
 export function nextStep(progress: SourcingProgress): string {
   if (progress.draftsChanged) {
-    return 'Draf PO yang sekarang belum diperiksa seluruhnya. Panggil check_compliance fase SOURCE tanpa poDraftIds.';
+    return 'Draf PO yang sekarang belum diperiksa seluruhnya. Panggil check_compliance dengan phase "SOURCE" tanpa poDraftIds.';
   }
   if (rulesFailed(progress)) {
     return repairGuidance(progress);
@@ -245,7 +245,7 @@ export function nextStep(progress: SourcingProgress): string {
   if (rulesPassed(progress)) {
     return 'Panggil request_approval dengan gate G1.';
   }
-  return 'Lengkapi penawaran semua bahan, jalankan allocate_suppliers, lalu check_compliance fase SOURCE tanpa poDraftIds.';
+  return 'Lengkapi penawaran semua bahan, jalankan allocate_suppliers, lalu check_compliance dengan phase "SOURCE" tanpa poDraftIds.';
 }
 
 function isSettlePhase(args: unknown): boolean {

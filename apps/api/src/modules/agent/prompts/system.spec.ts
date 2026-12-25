@@ -80,7 +80,7 @@ describe('contoh rencana', () => {
   });
 });
 
-describe('prompt sistem v4', () => {
+describe('prompt sistem v5', () => {
   const prompt = buildSystemPrompt({
     goal: 'Siapkan belanja untuk 4 Januari 2027.',
     serviceDates: ['2027-01-04'],
@@ -89,7 +89,7 @@ describe('prompt sistem v4', () => {
   });
 
   it('diberi versi yang bisa dicatat di AgentRun', () => {
-    expect(PROMPT_VERSION).toBe('v4');
+    expect(PROMPT_VERSION).toBe('v5');
   });
 
   it('menyebut dapur, hari layanan, dan versi aturan run ini', () => {
@@ -162,7 +162,21 @@ describe('prompt sistem v4', () => {
   });
 
   it('menyuruh meminta penawaran untuk semua bahan, dibagi per 20, sebelum alokasi', () => {
-    expect(prompt).toMatch(/request_quotes — .*SEMUA bahan.*20/u);
+    expect(prompt).toMatch(/request_quotes — .*SEMUA bahan.*compute_requirements.*20 kode/u);
+  });
+
+  it('melarang RFQ ulang sesudah aturan gagal dan menyebut batas perbaikannya', () => {
+    expect(prompt).toMatch(/jangan panggil request_quotes lagi.*satu RFQ per hari/u);
+    expect(prompt).toContain('paling banyak 2 putaran');
+  });
+
+  it('menyebut hari layanan sebagai batas argumen, dan tidak mengarang yang tidak jelas', () => {
+    const forDates = (serviceDates: readonly string[] | null): string =>
+      buildSystemPrompt({ goal: 'g', serviceDates, sppgName: 's', ruleConfigVersion: 1 });
+
+    expect(prompt).toContain('2027-01-04. Isi argumen tanggal setiap tool dengan hari itu saja.');
+    expect(forDates([])).toContain('seluruh periode aktif');
+    expect(forDates(null)).toContain('hanya hari yang disebut di tujuan');
   });
 
   it('tidak memberi izin menutup run dengan ringkasan', () => {
