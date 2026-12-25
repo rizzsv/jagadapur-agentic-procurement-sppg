@@ -45,11 +45,12 @@ const commaSeparatedOrigins = z
   )
   .pipe(z.array(originSchema).min(1, 'WEB_ORIGINS harus memuat minimal satu origin'));
 
-/** Optional text where `NAME=`, as `.env.example` ships it, means unset. */
-const optionalText = z.preprocess(
-  (value) => (value === '' ? undefined : value),
-  z.string().min(1).optional(),
-);
+/** Reads `NAME=`, as `.env.example` ships it, as a variable nobody set. */
+function unsetWhenEmpty<T extends z.ZodType>(schema: T) {
+  return z.preprocess((value) => (value === '' ? undefined : value), schema);
+}
+
+const optionalText = unsetWhenEmpty(z.string().min(1).optional());
 
 /**
  * The development JWT secret, which is not a secret and says so.
@@ -150,19 +151,20 @@ export const EnvSchema = z
     JWT_SECRET: z.string().min(32, 'JWT_SECRET minimal 32 karakter').optional(),
 
     /**
-     * What the API treats as "now" when deciding which service date is next.
+     * The day the demo's world is on (`demo-clock.ts`): the dashboard, the mock
+     * suppliers, and the day a run sends its RFQs.
      *
      * The demo data cooks in January 2027, so on any real today the active
      * period is entirely in the future and the dashboard would say "no service
-     * date left" — the one screen a judge opens first. Setting this to
-     * `2027-01-03` makes 4 January read as tomorrow.
+     * date left" — the one screen a judge opens first. The mock suppliers also
+     * answer by the day they are asked, so without it the same goal costs
+     * something else every day (INFRA.md §2).
      *
      * A date, not a timestamp: it answers "which day is it", and an hour in it
      * would raise a timezone question the answer does not depend on. It is
-     * read through the clock the dashboard is given, so no date is ever
-     * hardcoded in the code itself.
+     * only read through `DemoClock`, so no date is ever hardcoded in the code.
      */
-    DEMO_AS_OF: z.iso.date().optional(),
+    DEMO_AS_OF: unsetWhenEmpty(z.iso.date().optional()),
 
     /**
      * Enables `/demo/*` fixtures replayed as SSE (BACKEND.md §4).

@@ -542,7 +542,8 @@ describe('API untuk frontend (KAN-31)', () => {
         (await call(app, '/api/v1/periods/active/dashboard', { headers: bearer(token) })).body,
       );
 
-      expect(dashboard.asOf).toBe('2027-01-03T05:00:00.000Z');
+      // 10.00 WIB plus the moments the app has been up, still the same day.
+      expect(dashboard.asOf).toMatch(/^2027-01-03T03:0\d:/u);
     });
   });
 
