@@ -27,7 +27,12 @@
 import { z } from 'zod';
 
 import { UnitSchema } from '../enums.js';
-import { ComplianceVerdictSchema, RuleCodeSchema } from '../rules/rule-result.js';
+import {
+  ComplianceVerdictSchema,
+  RuleCodeSchema,
+  RuleResultSchema,
+  RuleSubjectSchema,
+} from '../rules/rule-result.js';
 
 /** Whole rupiah as a digit string, as money crosses every wire here. */
 const RupiahStringSchema = z
@@ -103,6 +108,61 @@ export const G1ApprovalPayloadSchema = z.strictObject({
 });
 export type G1ApprovalPayload = z.infer<typeof G1ApprovalPayloadSchema>;
 
+/** One waived finding: what failed, why, and the finding itself. */
+export const G2PayloadExceptionSchema = z.strictObject({
+  rule: RuleCodeSchema,
+  code: z.string().min(1),
+  /**
+   * A rule's own subject vocabulary (`lineId` for R1, `supplierId` for R2,
+   * `serviceDate` for R10), as the finding stated it.
+   */
+  subject: RuleSubjectSchema,
+  facts: z.record(z.string(), z.string()),
+  requestedReason: z.string().trim().min(1),
+  finding: RuleResultSchema,
+});
+export type G2PayloadException = z.infer<typeof G2PayloadExceptionSchema>;
+
+/**
+ * G2 — a waiver of rule findings (T-42, PRD.md §6).
+ *
+ * What it pins is the pair the human is actually deciding: which finding, and
+ * the agent's reason for it. The whole `RuleResult` travels inside each entry
+ * rather than a summary, because the card has to show the numbers behind the
+ * finding and a second derivation is a second place to disagree.
+ *
+ * `subject` and `facts` are loose records here: their keys are a rule's own
+ * vocabulary (`lineId` for R1, `supplierId` for R2, `serviceDate` for R10), and
+ * a strict object in shared would have to be extended every time a rule gains a
+ * fact — which is a change to the approval format for a change in a rule.
+ */
+export const G2ApprovalPayloadSchema = z.strictObject({
+  gate: z.literal('G2'),
+  periodId: z.string().min(1),
+  runId: z.string().min(1),
+  ruleConfigVersion: z.int().positive(),
+  /** The verdict the run acted on when it asked; G2 only follows NEEDS_EXCEPTION. */
+  verdict: ComplianceVerdictSchema,
+  /**
+   * The audit `seq` of the rule check this waiver quotes.
+   *
+   * In the payload because the rebuild at execution time has to read **that**
+   * check and not a later one. Once a G2 is approved, the next
+   * `check_compliance` marks the same findings `excepted: true`; a rebuild that
+   * read it would hash different bytes and refuse a waiver nobody touched. It
+   * is also part of what was approved: a waiver of another check is another
+   * decision.
+   *
+   * `seq` rather than a timestamp: the audit chain is ordered by `seq` and
+   * `seq` cannot tie, while the demo clock runs on a different day from the
+   * real one (KAN-45).
+   */
+  checkedSeq: z.int().nonnegative(),
+  exceptionCount: z.int().nonnegative(),
+  exceptions: z.array(G2PayloadExceptionSchema).min(1),
+});
+export type G2ApprovalPayload = z.infer<typeof G2ApprovalPayloadSchema>;
+
 /**
  * Any gate's payload.
  *
@@ -111,5 +171,8 @@ export type G1ApprovalPayload = z.infer<typeof G1ApprovalPayloadSchema>;
  * gate" and T-42's G2 payload is a new member rather than a new type that has
  * to be threaded through four layers.
  */
-export const ApprovalPayloadSchema = z.discriminatedUnion('gate', [G1ApprovalPayloadSchema]);
+export const ApprovalPayloadSchema = z.discriminatedUnion('gate', [
+  G1ApprovalPayloadSchema,
+  G2ApprovalPayloadSchema,
+]);
 export type ApprovalPayload = z.infer<typeof ApprovalPayloadSchema>;

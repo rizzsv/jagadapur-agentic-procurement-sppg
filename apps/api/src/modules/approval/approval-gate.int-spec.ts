@@ -12,6 +12,8 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { z } from 'zod';
+import { ApprovalPayloadSchema } from '@dapurjaga/shared';
+import { hashPayload } from '../../common/hashing/payload-hash.js';
 import {
   G1ApprovalPayloadSchema,
   type AgentEvent,
@@ -58,7 +60,11 @@ import { ApprovalGateService } from './application/approval-gate.service.js';
 import { ApprovalService } from './application/approval.service.js';
 import { ApprovalSupport } from './application/approval-support.js';
 import { ApprovalToolsService } from './application/approval-tools.service.js';
-import { ApprovalPayloadRegistry, G1PayloadBuilder } from './application/payload-builder.js';
+import {
+  ApprovalPayloadRegistry,
+  G1PayloadBuilder,
+  G2PayloadBuilder,
+} from './application/payload-builder.js';
 import { ApprovalRepository } from './infrastructure/approval.repository.js';
 import { ApprovalSourceRepository } from './infrastructure/approval-source.repository.js';
 
@@ -129,6 +135,7 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
   let tools: ToolRegistryService;
   let stub: StubExternalToolsService;
   let bus: AgentEventBus;
+  let payloads: ApprovalPayloadRegistry;
 
   let periodId: string;
   let sppgId: string;
@@ -170,7 +177,10 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
     runs = new AgentRunRepository(asPrismaService, audit);
     approvals = new ApprovalRepository(asPrismaService, audit);
     const source = new ApprovalSourceRepository(asPrismaService);
-    const payloads = new ApprovalPayloadRegistry({ G1: new G1PayloadBuilder(source) });
+    payloads = new ApprovalPayloadRegistry({
+      G1: new G1PayloadBuilder(source),
+      G2: new G2PayloadBuilder(source),
+    });
     bus = new AgentEventBus(() => undefined);
     const support = new ApprovalSupport(payloads, bus, clock);
     approvalService = new ApprovalService(approvals, source, support);
@@ -943,5 +953,156 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
     const queue = await approvalService.findQueue(dimas, 'PENDING');
 
     expect(queue.data).toHaveLength(0);
+  });
+
+  // ---------------------------------------------------- G2 di atas Postgres
+  //
+  // Dua cacat yang ditemukan review (T-42), dan kenapa unit test tidak
+  // menangkapnya: unit test memanggil `buildG2Payload` langsung dengan argumen
+  // yang sudah benar. Yang salah adalah pemanggilnya — `ApprovalService.request`
+  // yang tidak mengoper alasan, dan `ApprovalGateService` yang tidak membacanya
+  // kembali dari payload. Hanya jalur HTTP-di-atas-Postgres ini yang menyentuh
+  // keduanya.
+  describe('G2', () => {
+    /** A run whose last check produced these findings, with one exception. */
+    async function requestG2(reason: string): Promise<{ approvalId: string; payload: unknown }> {
+      // `request_approval` refuses outside a run, and the approval row names the
+      // run it belongs to — so the run has to exist before the gate can open.
+      await startRun();
+      await sourceUntilDrafts({ compliance: true });
+      const result = unwrap(
+        await tools.runTool(
+          'request_approval',
+          { gate: 'G2' satisfies ApprovalGate, reason, targetIds: undefined },
+          ctx,
+        ),
+      ) as { approvalId: string };
+
+      const row = await prisma.approval.findUniqueOrThrow({
+        where: { id: result.approvalId },
+        select: { payload: true },
+      });
+      return { approvalId: result.approvalId, payload: row.payload };
+    }
+
+    it('menyimpan alasan agen di dalam payload, bukan hanya di baris', async () => {
+      const reason = 'Harga cabai naik setelah banjir; tidak ada pemasok lain.';
+
+      const { approvalId, payload } = await requestG2(reason);
+
+      const parsed = ApprovalPayloadSchema.parse(payload);
+      expect(parsed.gate).toBe('G2');
+      if (parsed.gate !== 'G2') {
+        throw new Error(`diharapkan payload G2, dapat ${parsed.gate}`);
+      }
+      expect(parsed.exceptions[0]?.requestedReason).toBe(reason);
+
+      const row = await prisma.approval.findUniqueOrThrow({ where: { id: approvalId } });
+      expect(row.agentReason).toBe(reason);
+    });
+
+    it('membangun ulang payload dengan alasan yang sama sehingga hash cocok', async () => {
+      const { approvalId, payload } = await requestG2('Cabai di atas HAP karena paceklik.');
+
+      const row = await prisma.approval.findUniqueOrThrow({
+        where: { id: approvalId },
+        select: { payloadHash: true, runId: true, gate: true },
+      });
+
+      // Rebuild melalui jalur yang sama dengan eksekusi: registry + run.
+      const rebuilt = await payloads.build(row.gate, {
+        run: await approvals.findRun(row.runId).then((run) => {
+          if (run === null) {
+            throw new Error('run hilang');
+          }
+          return run;
+        }),
+        reason: (payload as { exceptions: { requestedReason: string }[] }).exceptions[0]
+          ?.requestedReason,
+        targetIds: undefined,
+        tx: undefined,
+      });
+
+      expect(hashPayload(rebuilt.payload)).toBe(row.payloadHash);
+    });
+
+    it('tidak terpengaruh check_compliance yang lebih baru setelah G2 dibuat', async () => {
+      // Skenario yang diminta review. Risikonya: kalau rebuild membaca
+      // `check_compliance` **terbaru**, dan pemeriksaan baru itu menandai
+      // temuan `excepted: true` (karena G2 sudah disetujui), filter
+      // `!excepted` membuang semuanya — payload kosong, hash gagal, waiver
+      // yang sah tidak bisa dipakai.
+      //
+      // Yang membuat aman: rebuild membaca `AuditEvent` yang ditulis saat
+      // approval dibuat, bukan hasil pemeriksaan yang lebih baru. Test ini
+      // membuktikannya dengan menulis event `COMPLIANCE_CHECKED` baru yang
+      // temuannya `excepted: true` sesudah approval ada.
+      const { approvalId, payload } = await requestG2('Cabai di atas HAP karena paceklik.');
+
+      const parsed = ApprovalPayloadSchema.parse(payload);
+      if (parsed.gate !== 'G2') {
+        throw new Error(`diharapkan payload G2, dapat ${parsed.gate}`);
+      }
+      const stored = await prisma.approval.findUniqueOrThrow({
+        where: { id: approvalId },
+        select: { runId: true, payloadHash: true, gate: true },
+      });
+
+      // Bandingkan dua kali bangun: sebelum dan sesudah trail bertambah.
+      const run = await approvals.findRun(stored.runId);
+      if (run === null) {
+        throw new Error('run hilang');
+      }
+      const checkedSeq = parsed.checkedSeq;
+
+      const before = await payloads.build(stored.gate, {
+        run,
+        reason: parsed.exceptions[0]?.requestedReason,
+        checkedSeq,
+        targetIds: undefined,
+        tx: undefined,
+      });
+      expect(hashPayload(before.payload)).toBe(stored.payloadHash);
+
+      // Pemeriksaan baru pada run yang sama, dengan temuan yang sudah
+      // `excepted` — persis yang akan dihasilkan `applyApprovedExceptions`
+      // setelah G2 disetujui.
+      await audit.recordAlone({
+        sppgId,
+        occurredAt: new Date(),
+        actorType: 'AGENT',
+        actorId: null,
+        actorRole: null,
+        action: 'COMPLIANCE_CHECKED',
+        entityType: 'Period',
+        entityId: periodId,
+        runId: stored.runId,
+        stepId: null,
+        beforeHash: null,
+        afterHash: null,
+        data: {
+          phase: 'SOURCE',
+          verdict: 'PASS_WITH_WARNINGS',
+          resultCount: parsed.exceptions.length,
+          failedRules: [...new Set(parsed.exceptions.map((e) => e.rule))],
+          ruleConfigVersion: 1,
+          findings: JSON.parse(
+            JSON.stringify(parsed.exceptions.map((e) => ({ ...e.finding, excepted: true }))),
+          ) as never,
+        },
+      });
+
+      // Rebuild ketiga kalinya, sekarang dengan trail terbaru berisi temuan
+      // excepted. Hash harus tetap sama.
+      const after = await payloads.build(stored.gate, {
+        run,
+        reason: parsed.exceptions[0]?.requestedReason,
+        checkedSeq,
+        targetIds: undefined,
+        tx: undefined,
+      });
+
+      expect(hashPayload(after.payload)).toBe(stored.payloadHash);
+    });
   });
 });

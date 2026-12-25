@@ -213,6 +213,13 @@ export class ApprovalGateService implements ApprovalGatePort {
 
     const built = await this.support.payloads.build(approval.gate, {
       run,
+      // From the payload that was signed, not from `agentReason` on the row.
+      // The rebuild's whole job is to reproduce the bytes the approver signed;
+      // reading a second column would let the two diverge, and a G2 whose
+      // reason changed would then fail its own hash check with no explanation
+      // (T-42).
+      reason: readStoredReason(approval.payload),
+      checkedSeq: readStoredCheckedSeq(approval.payload),
       targetIds: readTargetIds(approval.payload),
       // Read through the consuming transaction, so the rows hashed here are the
       // rows the handler is about to act on rather than whatever they were one
@@ -348,6 +355,31 @@ function readTargetIds(payload: unknown): readonly string[] | undefined {
     .looseObject({ orders: z.array(z.looseObject({ poDraftId: z.string() })) })
     .safeParse(payload);
   return parsed.success ? parsed.data.orders.map((order) => order.poDraftId) : undefined;
+}
+
+/**
+ * The reason a G2 payload carried when it was signed.
+ *
+ * Read off the payload rather than the row because the payload is what the hash
+ * covers. Only G2 has one; every other gate's builder ignores it.
+ */
+function readStoredReason(payload: unknown): string | undefined {
+  const parsed = z
+    .looseObject({ exceptions: z.array(z.looseObject({ requestedReason: z.string() })).min(1) })
+    .safeParse(payload);
+  return parsed.success ? parsed.data.exceptions[0]?.requestedReason : undefined;
+}
+
+/**
+ * The audit seq of the check a G2 payload quotes.
+ *
+ * Only G2 has one. Read off the payload for the same reason as its reason: the
+ * payload is what the hash covers, so the rebuild must reproduce the check it
+ * names rather than the newest one the run happens to have.
+ */
+function readStoredCheckedSeq(payload: unknown): number | undefined {
+  const parsed = z.looseObject({ checkedSeq: z.int().nonnegative() }).safeParse(payload);
+  return parsed.success ? parsed.data.checkedSeq : undefined;
 }
 
 /** The gate's refusals, as codes the model's observation can carry. */

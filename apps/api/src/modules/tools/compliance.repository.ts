@@ -10,7 +10,10 @@ import {
 } from '@dapurjaga/shared';
 import { z } from 'zod';
 
+import type { RuleResult } from '@dapurjaga/shared';
+
 import { AuditService } from '../audit/application/audit.service.js';
+import type { AuditDataValue } from '../audit/domain/event.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 /**
@@ -40,6 +43,16 @@ export interface ComplianceAuditInput {
   /** The distinct rule codes that did not pass, sorted. */
   failedRules: readonly string[];
   ruleConfigVersion: number;
+  /**
+   * The non-PASS findings themselves, as the engine produced them.
+   *
+   * Stored so a G2 payload can be **rebuilt** at execution time from the same
+   * bytes the approver saw. `failedRules` alone names a rule but carries no
+   * subject and no numbers, and a builder that had to re-run the engine would
+   * hash today's answer against yesterday's signature — the check would fail
+   * for a reason nobody could explain, or worse, pass for a different finding.
+   */
+  findings: readonly RuleResult[];
 }
 
 export interface CompliancePurchaseOrderRow {
@@ -118,6 +131,7 @@ export class ComplianceRepository {
         resultCount: input.resultCount,
         failedRules: [...input.failedRules],
         ruleConfigVersion: input.ruleConfigVersion,
+        findings: input.findings as unknown as AuditDataValue[],
       },
     });
   }

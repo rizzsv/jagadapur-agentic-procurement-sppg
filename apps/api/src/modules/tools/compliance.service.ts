@@ -125,6 +125,7 @@ export class ComplianceService {
       resultCount: summary.resultCount,
       failedRules: [...new Set(summary.findings.map((finding) => finding.rule))].sort(),
       ruleConfigVersion: ctx.ruleConfigVersion,
+      findings: summary.findings,
     });
     return summary;
   }

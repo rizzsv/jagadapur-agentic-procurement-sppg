@@ -73,6 +73,10 @@ export class ApprovalService {
     const run = await this.requireRun(ctx.runId);
     const built = await this.support.payloads.build(args.gate, {
       run,
+      // G2 puts this inside the payload, because the reason is half of what the
+      // human signs: an approval whose reason lived only on the row could be
+      // reworded afterwards without breaking the hash (T-42).
+      reason: args.reason,
       targetIds: args.targetIds,
       // No transaction to join: the approval row is written afterwards, and
       // reading the drafts inside that write would say nothing more than
@@ -114,8 +118,15 @@ export class ApprovalService {
       auditData: {
         gate: args.gate,
         payloadHash,
-        orderCount: built.payload.orderCount,
-        totalRupiah: built.payload.grandTotalRupiah,
+        // A G1 approval is about orders and a G2 approval is about findings, so
+        // the trail counts whichever one it is rather than forcing both into a
+        // single pair of fields that would be wrong for one of them.
+        ...(built.payload.gate === 'G1'
+          ? {
+              orderCount: built.payload.orderCount,
+              totalRupiah: built.payload.grandTotalRupiah,
+            }
+          : { exceptionCount: built.payload.exceptionCount }),
         requiredRoles: [...requiredRoles],
         complianceVerdict: built.compliance.verdict,
         expiresAt: approvalExpiresAt(createdAt).toISOString(),
