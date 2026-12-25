@@ -68,6 +68,69 @@ function unique(values: readonly (string | undefined | null)[]): string[] {
   return [...new Set(values.filter((value) => value !== undefined && value !== null))];
 }
 
+// ------------------------------------------------------------- get_menu_plan
+
+const MenuPlanSchema = z.looseObject({
+  from: z.string(),
+  to: z.string(),
+  dayCount: z.number(),
+  truncated: z.boolean(),
+  days: z.array(
+    z.looseObject({
+      serviceDate: z.string(),
+      portions: z.number(),
+      portionGroups: z
+        .array(z.looseObject({ groupCode: z.string(), portions: z.number() }))
+        .nullish(),
+      items: z.array(
+        z.looseObject({
+          ingredientId: z.string(),
+          ingredientCode: z.string().nullable(),
+          dish: z.string().nullable(),
+        }),
+      ),
+    }),
+  ),
+});
+type MenuDay = z.infer<typeof MenuPlanSchema>['days'][number];
+
+/** An ingredient without a code keeps its id, so that it is still named. */
+function menuCodes(items: MenuDay['items']): string[] {
+  return unique(items.map((item) => item.ingredientCode ?? item.ingredientId));
+}
+
+function menuDishes(items: MenuDay['items']): Record<string, string[]> {
+  return Object.fromEntries(
+    groupBy(items, (item) => item.dish ?? 'tanpa nama').map(({ first, rows }) => [
+      first.dish ?? 'tanpa nama',
+      menuCodes(rows),
+    ]),
+  );
+}
+
+const digestMenuPlan = digestWith(MenuPlanSchema, (result) => {
+  const { from, to, dayCount, truncated, days } = result;
+  const base = { from, to, dayCount, truncated };
+  const portionsOf = (day: MenuDay) => ({
+    serviceDate: day.serviceDate,
+    portions: day.portions,
+    portionGroups: record(day.portionGroups ?? [], (group) => [group.groupCode, group.portions]),
+  });
+  // Grams stay out of every version: `compute_requirements` does that sum.
+  return firstThatFits(
+    { ...base, days: days.map((day) => ({ ...portionsOf(day), dishes: menuDishes(day.items) })) },
+    {
+      ...base,
+      days: days.map((day) => ({ ...portionsOf(day), ingredientCodes: menuCodes(day.items) })),
+    },
+    {
+      ...base,
+      days: days.map(portionsOf),
+      ingredientCodes: menuCodes(days.flatMap((day) => day.items)),
+    },
+  );
+});
+
 // ------------------------------------------------------ compute_requirements
 
 const RequirementsSchema = z.looseObject({
@@ -129,6 +192,37 @@ const digestInventory = digestWith(InventorySchema, (result) => {
     },
   );
 });
+
+// ------------------------------------------------------------ request_quotes
+
+const RfqSchema = z.looseObject({
+  rfqDate: z.string(),
+  ingredientCodes: z.array(z.string()),
+  skippedIngredients: z.array(z.looseObject({ ingredientCode: z.string(), reason: z.string() })),
+  unknownSupplierIds: z.array(z.string()),
+  supplierCount: z.number(),
+  contactedCount: z.number(),
+  suppliers: z.array(z.looseObject({ supplierCode: z.string(), status: z.string() })),
+});
+
+const digestRfq = digestWith(RfqSchema, (result) => ({
+  rfqDate: result.rfqDate,
+  ingredientCodes: result.ingredientCodes,
+  skippedIngredients: record(result.skippedIngredients, (skipped) => [
+    skipped.ingredientCode,
+    skipped.reason,
+  ]),
+  unknownSupplierIds: result.unknownSupplierIds,
+  supplierCount: result.supplierCount,
+  contactedCount: result.contactedCount,
+  // Without the RFQ and supplier ids: no later step takes them from here.
+  suppliersByStatus: Object.fromEntries(
+    groupBy(result.suppliers, (supplier) => supplier.status).map(({ first, rows }) => [
+      first.status,
+      rows.map((supplier) => supplier.supplierCode),
+    ]),
+  ),
+}));
 
 // ------------------------------------------------------------ collect_quotes
 
@@ -452,8 +546,10 @@ function groupBy<T>(rows: readonly T[], keyOf: (row: T) => string): Group<T>[] {
 }
 
 const DIGESTS: Readonly<Record<string, Digest | undefined>> = {
+  get_menu_plan: digestMenuPlan,
   compute_requirements: digestRequirements,
   get_inventory: digestInventory,
+  request_quotes: digestRfq,
   collect_quotes: digestQuotes,
   allocate_suppliers: digestAllocation,
   check_compliance: digestCompliance,

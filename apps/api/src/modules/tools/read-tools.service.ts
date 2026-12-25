@@ -195,6 +195,7 @@ export class ReadToolsService {
       days: limited.rows.map((day) => ({
         serviceDate: toServiceDate(day.serviceDate),
         portions: day.portions,
+        portionGroups: day.portionGroups,
         notes: day.notes,
         items: this.readItems(day).map((item) => ({
           ingredientId: item.ingredientId,

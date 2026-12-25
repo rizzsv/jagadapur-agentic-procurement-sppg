@@ -30,6 +30,135 @@ function finding(overrides: Record<string, unknown>): unknown {
   };
 }
 
+describe('ringkasan get_menu_plan', () => {
+  const menuDay = (serviceDate: string, items: unknown[]): unknown => ({
+    serviceDate,
+    portions: 3_000,
+    portionGroups: [
+      { groupCode: 'kelompokA', portions: 1_200 },
+      { groupCode: 'kelompokB', portions: 1_800 },
+    ],
+    notes: 'Catatan panjang.',
+    items,
+  });
+  const menuItem = (ingredientCode: string | null, dish: string | null): unknown => ({
+    ingredientId: `id-${ingredientCode ?? 'tanpa-kode'}`,
+    ingredientCode,
+    dish,
+    gramsPerPortion: '55',
+    unitsPerPortion: null,
+  });
+  const plan = (days: unknown[]): unknown => ({
+    periodId: 'per-1',
+    from: '2027-01-04',
+    to: '2027-01-15',
+    dayCount: days.length,
+    truncated: false,
+    days,
+  });
+
+  it('menyebut tanggal, porsi per kelompok, dan kode bahan per masakan', () => {
+    expect(
+      digestToolResult(
+        'get_menu_plan',
+        plan([
+          menuDay('2027-01-04', [
+            menuItem('BERAS', 'nasi telur'),
+            menuItem('TELUR', 'nasi telur'),
+            menuItem('AYAM', 'nasi ayam'),
+            menuItem(null, null),
+          ]),
+        ]),
+      ),
+    ).toEqual({
+      from: '2027-01-04',
+      to: '2027-01-15',
+      dayCount: 1,
+      truncated: false,
+      days: [
+        {
+          serviceDate: '2027-01-04',
+          portions: 3_000,
+          portionGroups: { kelompokA: 1_200, kelompokB: 1_800 },
+          dishes: {
+            'nasi telur': ['BERAS', 'TELUR'],
+            'nasi ayam': ['AYAM'],
+            // No code to name it by, so it is named by its id.
+            'tanpa nama': ['id-tanpa-kode'],
+          },
+        },
+      ],
+    });
+  });
+
+  it('tidak kehilangan tanggal atau kode saat menunya sepuluh hari penuh', () => {
+    const days = Array.from({ length: 10 }, (_value, index) =>
+      menuDay(
+        `2027-01-${String(index + 4).padStart(2, '0')}`,
+        CODES.map((code) => menuItem(code, `masakan ${String(index)}`)),
+      ),
+    );
+
+    const digest = digestToolResult('get_menu_plan', plan(days));
+
+    const text = JSON.stringify(digest);
+    for (const code of CODES) {
+      expect(text).toContain(`"${code}"`);
+    }
+    expect(text).toContain('"2027-01-13"');
+    expect(SIZE(digest)).toBeLessThan(SIZE(plan(days)) / 10);
+  });
+
+  it('menerima hasil lama yang disimpan tanpa kelompok porsi', () => {
+    const { portionGroups: _groups, ...old } = menuDay('2027-01-04', []) as Record<string, unknown>;
+
+    expect(digestToolResult('get_menu_plan', plan([old]))).toMatchObject({
+      days: [{ serviceDate: '2027-01-04', portionGroups: {} }],
+    });
+  });
+});
+
+describe('ringkasan request_quotes', () => {
+  it('mengelompokkan pemasok per status dan menyebut bahan yang dilewati', () => {
+    const supplier = (supplierCode: string, status: string): unknown => ({
+      supplierId: `id-${supplierCode}`,
+      supplierCode,
+      isLocal: true,
+      status,
+      rfqId: 'rfq-1',
+      quoteCount: 3,
+    });
+
+    expect(
+      digestToolResult('request_quotes', {
+        rfqDate: '2027-01-04',
+        ingredientCodes: ['AYAM', 'MINYAKITA-1L'],
+        skippedIngredients: [{ ingredientCode: 'MINYAKITA-1L', reason: 'PROHIBITED' }],
+        unknownSupplierIds: ['sup-x'],
+        supplierCount: 3,
+        contactedCount: 2,
+        rateLimitedCount: 1,
+        respondedCount: 2,
+        rejectedCount: 0,
+        awaitingCount: 0,
+        suppliers: [
+          supplier('SUP-1', 'RESPONDED'),
+          supplier('SUP-2', 'RATE_LIMITED'),
+          supplier('SUP-3', 'RESPONDED'),
+        ],
+      }),
+    ).toEqual({
+      rfqDate: '2027-01-04',
+      ingredientCodes: ['AYAM', 'MINYAKITA-1L'],
+      skippedIngredients: { 'MINYAKITA-1L': 'PROHIBITED' },
+      unknownSupplierIds: ['sup-x'],
+      supplierCount: 3,
+      contactedCount: 2,
+      suppliersByStatus: { RESPONDED: ['SUP-1', 'SUP-3'], RATE_LIMITED: ['SUP-2'] },
+    });
+  });
+});
+
 describe('ringkasan compute_requirements', () => {
   it('menyebut tiap bahan yang kurang beserta jumlahnya', () => {
     const digest = digestToolResult('compute_requirements', {
@@ -348,8 +477,10 @@ describe('ringkasan search_catalog dan list_suppliers', () => {
 
 describe('digestToolResult', () => {
   it('membiarkan tool lain dan hasil yang tidak dikenali apa adanya', () => {
-    expect(digestToolResult('get_menu_plan', { days: [1] })).toEqual({ days: [1] });
+    expect(digestToolResult('get_reference_price', { harga: [1] })).toEqual({ harga: [1] });
     // Unreadable is not the same as empty: the model gets what the tool said.
+    expect(digestToolResult('get_menu_plan', { days: [1] })).toEqual({ days: [1] });
+    expect(digestToolResult('request_quotes', { suppliers: [] })).toEqual({ suppliers: [] });
     expect(digestToolResult('check_compliance', { aneh: true })).toEqual({ aneh: true });
   });
 
