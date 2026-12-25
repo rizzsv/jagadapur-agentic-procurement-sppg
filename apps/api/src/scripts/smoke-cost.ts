@@ -2,8 +2,9 @@ import type { AgentStepDetail } from '@dapurjaga/shared';
 
 /**
  * What a smoke run cost, in the three figures that decided whether the live run
- * of 25 December survived (KAN-43 decision 9): tokens in per turn, time lost to
- * a 429, and how long the rules took to check.
+ * of 25 December survived (KAN-43 decision 9): tokens in per turn, time spent
+ * waiting for the per-minute quota (before a turn, or after a 429), and how long
+ * the rules took to check.
  */
 export function describeCost(steps: readonly AgentStepDetail[]): string[] {
   const turns = steps.flatMap(({ sequence, promptTokens }) =>
@@ -18,7 +19,7 @@ export function describeCost(steps: readonly AgentStepDetail[]): string[] {
       : `Token masuk per giliran: ${turns
           .map((turn) => `#${String(turn.sequence)} ${count(turn.promptTokens)}`)
           .join(', ')}; terbesar ${count(Math.max(...turns.map((turn) => turn.promptTokens)))}.`,
-    `Total tunggu kuota 429: ${seconds(waitedMs)}.`,
+    `Total tunggu kuota (anggaran token dan 429): ${seconds(waitedMs)}.`,
     checks.length === 0
       ? 'check_compliance: tidak pernah dijalankan.'
       : `check_compliance: ${checks

@@ -163,6 +163,16 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...validEnv, JWT_SECRET: 'short' })).toThrow(/JWT_SECRET/);
   });
 
+  it('should budget input tokens below the free tier quota when nothing is set', () => {
+    expect(parseEnv(validEnv).GEMINI_INPUT_TPM_BUDGET).toBe(200_000);
+    expect(
+      parseEnv({ ...validEnv, GEMINI_INPUT_TPM_BUDGET: '90000' }).GEMINI_INPUT_TPM_BUDGET,
+    ).toBe(90_000);
+    expect(() => parseEnv({ ...validEnv, GEMINI_INPUT_TPM_BUDGET: '0' })).toThrow(
+      /GEMINI_INPUT_TPM_BUDGET/,
+    );
+  });
+
   it('should allow JWT_SECRET and GEMINI_API_KEY to be absent outside production', () => {
     const env = parseEnv({ ...validEnv, NODE_ENV: 'development' });
     expect(env.JWT_SECRET).toBeUndefined();
