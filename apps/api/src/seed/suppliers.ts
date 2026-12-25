@@ -22,7 +22,7 @@
 
 import { createHash } from 'node:crypto';
 
-import type { PrismaClient } from '../../src/generated/prisma/client.js';
+import type { Prisma } from '../generated/prisma/client.js';
 
 /** Fictional, and fixed in code so two runs produce identical hashes. */
 const BANK_HASH_SALT = 'dapurjaga-demo-sintetis';
@@ -312,7 +312,7 @@ export const SUPPLIERS: readonly SupplierSeed[] = [
 ];
 
 export async function seedSuppliers(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   sppgId: string,
 ): Promise<Map<string, string>> {
   const byCode = new Map<string, string>();

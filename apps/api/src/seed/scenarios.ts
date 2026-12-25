@@ -24,7 +24,7 @@
 
 import { PurchaseOrderLinesSchema, GoodsReceiptLinesSchema } from '@dapurjaga/shared';
 
-import type { PrismaClient } from '../../src/generated/prisma/client.js';
+import type { Prisma } from '../generated/prisma/client.js';
 
 import { CHANGED_ACCOUNT_SUPPLIER_CODE, previousBankAccountHash } from './suppliers.js';
 
@@ -81,7 +81,10 @@ function requireId(map: ReadonlyMap<string, string>, code: string, what: string)
 }
 
 /** Scenario 1 and 2: two received quotes in the active period. */
-async function seedQuoteScenarios(prisma: PrismaClient, ids: ScenarioIds): Promise<void> {
+async function seedQuoteScenarios(
+  prisma: Prisma.TransactionClient,
+  ids: ScenarioIds,
+): Promise<void> {
   const chilliQuote = {
     supplierId: requireId(ids.supplierIdByCode, 'SUP-MAHAL-04', 'pemasok'),
     ingredientId: requireId(ids.ingredientIdByCode, 'CABAI-MERAH-KERITING', 'bahan'),
@@ -130,7 +133,10 @@ async function seedQuoteScenarios(prisma: PrismaClient, ids: ScenarioIds): Promi
 }
 
 /** Scenario 3: 100 kg of chicken ordered and billed, 92 kg delivered. */
-async function seedShortfallScenario(prisma: PrismaClient, ids: ScenarioIds): Promise<void> {
+async function seedShortfallScenario(
+  prisma: Prisma.TransactionClient,
+  ids: ScenarioIds,
+): Promise<void> {
   const supplierId = requireId(ids.supplierIdByCode, SHORTFALL_SUPPLIER_CODE, 'pemasok');
   const ingredientId = requireId(ids.ingredientIdByCode, 'AYAM-KARKAS', 'bahan');
   const unitPriceRupiah = 40_000n;
@@ -217,7 +223,10 @@ async function seedShortfallScenario(prisma: PrismaClient, ids: ScenarioIds): Pr
 }
 
 /** Scenario 4: a supplier that was paid, and has since changed its account. */
-async function seedChangedAccountScenario(prisma: PrismaClient, ids: ScenarioIds): Promise<void> {
+async function seedChangedAccountScenario(
+  prisma: Prisma.TransactionClient,
+  ids: ScenarioIds,
+): Promise<void> {
   const supplierId = requireId(ids.supplierIdByCode, CHANGED_ACCOUNT_SUPPLIER_CODE, 'pemasok');
   const ingredientId = requireId(ids.ingredientIdByCode, 'WORTEL', 'bahan');
   const unitPriceRupiah = 14_000n;
@@ -296,7 +305,10 @@ async function seedChangedAccountScenario(prisma: PrismaClient, ids: ScenarioIds
   });
 }
 
-export async function seedScenarios(prisma: PrismaClient, ids: ScenarioIds): Promise<void> {
+export async function seedScenarios(
+  prisma: Prisma.TransactionClient,
+  ids: ScenarioIds,
+): Promise<void> {
   await seedQuoteScenarios(prisma, ids);
   await seedShortfallScenario(prisma, ids);
   await seedChangedAccountScenario(prisma, ids);

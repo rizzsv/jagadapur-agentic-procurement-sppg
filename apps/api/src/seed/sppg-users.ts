@@ -9,7 +9,7 @@
  * role, so seeding the three accounts is all the login mechanism needs.
  */
 
-import type { PrismaClient, UserRole } from '../../src/generated/prisma/client.js';
+import type { Prisma, UserRole } from '../generated/prisma/client.js';
 
 /** Natural key of the one kitchen in the data set. */
 export const SPPG_CODE = 'SPPG-MELATI-01';
@@ -38,7 +38,9 @@ export interface SeededOrganisation {
   readonly userIdByEmail: ReadonlyMap<string, string>;
 }
 
-export async function seedOrganisation(prisma: PrismaClient): Promise<SeededOrganisation> {
+export async function seedOrganisation(
+  prisma: Prisma.TransactionClient,
+): Promise<SeededOrganisation> {
   const sppgData = {
     name: 'SPPG Melati',
     district: 'Kabupaten Bogor',

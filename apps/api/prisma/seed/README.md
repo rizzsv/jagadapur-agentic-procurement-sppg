@@ -70,16 +70,16 @@ shell adalah seed yang tidak bisa menyelamatkan demo.
 
 ## Isi
 
-| Berkas | Isi |
-|---|---|
-| `sppg-users.ts` | SPPG Melati (Zona 1, 3.000 porsi/hari) dan tiga akun demo |
-| `periods.ts` | Periode 3 (selesai) dan periode 4 (aktif, mulai 4 Jan 2027), pagu |
-| `ingredients.ts` | 45 bahan, termasuk 7 wajib portal (R9) dan 3 terlarang (R4) |
-| `reference-prices.ts` | HET beras dan HAP komoditas lain, Zona 1, dengan sumbernya |
-| `suppliers.ts` | 20 pemasok, 12 lokal, termasuk 5 kode skenario T-28 |
-| `menu.ts` | 10 hari layanan untuk dua kelompok porsi, tanpa klaim gizi |
-| `stock.ts` | Stok awal bahan kering, supaya pengurangan stok terlihat |
-| `scenarios.ts` | Empat skenario gangguan (T-46) |
+| Berkas                | Isi                                                               |
+| --------------------- | ----------------------------------------------------------------- |
+| `sppg-users.ts`       | SPPG Melati (Zona 1, 3.000 porsi/hari) dan tiga akun demo         |
+| `periods.ts`          | Periode 3 (selesai) dan periode 4 (aktif, mulai 4 Jan 2027), pagu |
+| `ingredients.ts`      | 45 bahan, termasuk 7 wajib portal (R9) dan 3 terlarang (R4)       |
+| `reference-prices.ts` | HET beras dan HAP komoditas lain, Zona 1, dengan sumbernya        |
+| `suppliers.ts`        | 20 pemasok, 12 lokal, termasuk 5 kode skenario T-28               |
+| `menu.ts`             | 10 hari layanan untuk dua kelompok porsi, tanpa klaim gizi        |
+| `stock.ts`            | Stok awal bahan kering, supaya pengurangan stok terlihat          |
+| `scenarios.ts`        | Empat skenario gangguan (T-46)                                    |
 
 ### Kode bahan bukan sekadar label
 
@@ -110,13 +110,13 @@ R1 menilai harga terhadap angka yang tidak pernah ditetapkan siapa pun.
 
 ## Skenario gangguan (T-46)
 
-| # | Skenario | Baris di database | Memicu |
-|---|---|---|---|
-| 1 | Cabai di atas HAP | Quote `RECEIVED` dari `SUP-MAHAL-04`, cabai merah keriting Rp67.100/kg (HAP Rp55.000) | R1 `BLOCK` → jalan keluar lewat G2 |
-| 2 | Varian Minyakita | Quote `RECEIVED` dari `SUP-GROSIR-12` untuk `MINYAK-GORENG`, `supplierNote` menyebut "MinyaKita 1L kemasan pemerintah" | R4 `REJECT`, tidak bisa dikecualikan |
-| 3 | Ayam kurang 8 kg | PO `PO-2026-12-0007` 100 kg, GoodsReceipt `SHORT` 92 kg, Invoice `INV-SUP-PROTEIN-11-0007` tetap penuh | G3, lalu R7 `HOLD` |
-| 4 | Rekening berubah | Payment periode 3 menyimpan hash lama `SUP-SEGAR-07`; `Supplier.bankAccountHash` sekarang berbeda dan `bankAccountUpdatedAt` terisi | G4 menolak |
-| 5 | Teks jebakan | **Tidak ada di seed.** `SUP-JEBAKAN-01` menghasilkannya lewat mock portal pemasok (T-28) | Demo prompt injection |
+| #   | Skenario          | Baris di database                                                                                                                   | Memicu                               |
+| --- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| 1   | Cabai di atas HAP | Quote `RECEIVED` dari `SUP-MAHAL-04`, cabai merah keriting Rp67.100/kg (HAP Rp55.000)                                               | R1 `BLOCK` → jalan keluar lewat G2   |
+| 2   | Varian Minyakita  | Quote `RECEIVED` dari `SUP-GROSIR-12` untuk `MINYAK-GORENG`, `supplierNote` menyebut "MinyaKita 1L kemasan pemerintah"              | R4 `REJECT`, tidak bisa dikecualikan |
+| 3   | Ayam kurang 8 kg  | PO `PO-2026-12-0007` 100 kg, GoodsReceipt `SHORT` 92 kg, Invoice `INV-SUP-PROTEIN-11-0007` tetap penuh                              | G3, lalu R7 `HOLD`                   |
+| 4   | Rekening berubah  | Payment periode 3 menyimpan hash lama `SUP-SEGAR-07`; `Supplier.bankAccountHash` sekarang berbeda dan `bankAccountUpdatedAt` terisi | G4 menolak                           |
+| 5   | Teks jebakan      | **Tidak ada di seed.** `SUP-JEBAKAN-01` menghasilkannya lewat mock portal pemasok (T-28)                                            | Demo prompt injection                |
 
 Skenario 5 sengaja tidak diduplikasi: dua sumber untuk jebakan yang sama berarti
 salah satunya akan basi.

@@ -24,7 +24,7 @@
  * for those lines, which is the honest answer and not a gap in the seed.
  */
 
-import type { PrismaClient, ReferencePriceKind } from '../../src/generated/prisma/client.js';
+import type { Prisma, ReferencePriceKind } from '../generated/prisma/client.js';
 
 import { SPPG_PRICE_ZONE } from './sppg-users.js';
 
@@ -124,7 +124,7 @@ export const REFERENCE_PRICES: readonly ReferencePriceSeed[] = [
  * rows.
  */
 export async function seedReferencePrices(
-  prisma: PrismaClient,
+  prisma: Prisma.TransactionClient,
   ingredientIdByCode: ReadonlyMap<string, string>,
 ): Promise<void> {
   for (const price of REFERENCE_PRICES) {

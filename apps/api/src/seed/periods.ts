@@ -12,7 +12,7 @@
  * demo prove nothing.
  */
 
-import type { PeriodStatus, PrismaClient } from '../../src/generated/prisma/client.js';
+import type { PeriodStatus, Prisma } from '../generated/prisma/client.js';
 
 /**
  * Rp8.000 for 40% of portions and Rp10.000 for the other 60% (DATA.md §4), at
@@ -93,7 +93,10 @@ export interface SeededPeriods {
   readonly activePeriodId: string;
 }
 
-export async function seedPeriods(prisma: PrismaClient, sppgId: string): Promise<SeededPeriods> {
+export async function seedPeriods(
+  prisma: Prisma.TransactionClient,
+  sppgId: string,
+): Promise<SeededPeriods> {
   const idBySequence = new Map<number, string>();
   for (const period of PERIODS) {
     const data = {
@@ -102,6 +105,10 @@ export async function seedPeriods(prisma: PrismaClient, sppgId: string): Promise
       status: period.status,
       ingredientBudgetRupiah: period.ingredientBudgetRupiah,
       carryInRupiah: period.carryInRupiah,
+      // Written out so a reset also reopens a period that G5 has locked.
+      carryOutRupiah: 0n,
+      lockedAt: null,
+      lockedById: null,
     };
     const row = await prisma.period.upsert({
       where: { sppgId_sequence: { sppgId, sequence: period.sequence } },
