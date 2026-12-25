@@ -167,7 +167,8 @@ export const EnvSchema = z
     DEMO_AS_OF: unsetWhenEmpty(z.iso.date().optional()),
 
     /**
-     * Enables `/demo/*` fixtures replayed as SSE (BACKEND.md §4).
+     * Enables `/demo/*`: the fixture replayed as SSE, and `POST /demo/reset`,
+     * which empties the transaction tables (BACKEND.md §4).
      *
      * Separate from `DEMO_MODE`, which gates the mock supplier portal. This one
      * gates a route that pretends to be a live agent run, and conflating the
