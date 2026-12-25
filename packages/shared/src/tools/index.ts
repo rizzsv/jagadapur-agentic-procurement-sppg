@@ -12,26 +12,32 @@ export * from './check-compliance.js';
 export * from './collect-quotes.js';
 export * from './common.js';
 export * from './compute-requirements.js';
+export * from './create-po-drafts.js';
 export * from './get-inventory.js';
 export * from './get-menu-plan.js';
 export * from './get-reference-price.js';
 export * from './list-suppliers.js';
 export * from './request-approval.js';
 export * from './request-quotes.js';
+export * from './schedule-payment.js';
 export * from './search-catalog.js';
+export * from './send-purchase-orders.js';
 export * from './tool-declaration.js';
 
 import { allocateSuppliersTool } from './allocate-suppliers.js';
 import { checkComplianceTool } from './check-compliance.js';
 import { collectQuotesTool } from './collect-quotes.js';
 import { computeRequirementsTool } from './compute-requirements.js';
+import { createPoDraftsTool } from './create-po-drafts.js';
 import { getInventoryTool } from './get-inventory.js';
 import { getMenuPlanTool } from './get-menu-plan.js';
 import { getReferencePriceTool } from './get-reference-price.js';
 import { listSuppliersTool } from './list-suppliers.js';
 import { requestApprovalTool } from './request-approval.js';
 import { requestQuotesTool } from './request-quotes.js';
+import { schedulePaymentTool } from './schedule-payment.js';
 import { searchCatalogTool } from './search-catalog.js';
+import { sendPurchaseOrdersTool } from './send-purchase-orders.js';
 import type { ToolSchemaDefinition } from './tool-declaration.js';
 
 /**
@@ -70,4 +76,7 @@ export const TOOL_SCHEMAS: readonly ToolSchemaDefinition[] = [
   allocateSuppliersTool,
   checkComplianceTool,
   requestApprovalTool,
+  createPoDraftsTool,
+  sendPurchaseOrdersTool,
+  schedulePaymentTool,
 ];
