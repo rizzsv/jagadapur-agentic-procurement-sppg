@@ -268,6 +268,7 @@ Semuanya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteru
 | G1 ditolak | `STOPPED`, `APPROVAL_REJECTED`: alasan penolak tidak bisa dibaca tanpa model | Sama |
 
 - **Tanggal di mode manual** diambil dari `serviceDates`, atau dari tujuan kalau ditulis lengkap ("4 Januari 2027" atau `2027-01-04`). Rentang dan singkatan ("4-6 Januari") tidak ditebak; run berhenti dan memintanya ditulis lengkap. Tujuan tanpa tanggal berarti seluruh periode, sama seperti `live`.
+- **Tanggal demo adalah 4 Januari 2027, dan 5 Januari sengaja bukan**, sampai T-42 bisa menangani bahan tanpa penawaran. Pada seed bersih dengan `DEMO_AS_OF=2027-01-04`, tujuan 5 Januari sampai G1. Tetapi kalau dijalankan sesudah tujuan 4 Januari tanpa reset, run berhenti `QUOTES_INCOMPLETE` (BUNCIS, IKAN-KEMBUNG, JERUK-SIAM, KOL, TEMPE): setiap pemasok sudah menerima RFQ hari itu, dan bahan yang belum ditanyakan tidak bisa ditanyakan lagi. Tujuan yang sama boleh diulang, karena penawarannya masih berlaku.
 - **Sumber replay** dipilih lewat `REPLAY_SOURCE_RUN_ID`; kalau kosong, run live terakhir dapur itu yang mencapai G1. Rekaman adalah baris `AgentStep` di database, jadi hilang bersama reset data. Kalau tujuannya berbeda dari run baru, log memberi WARN dan tanggalnya mengikuti rekaman.
 - **Jangan ganti mode di tengah run yang menunggu approval.** Run dilanjutkan oleh mode yang sedang aktif. Run `live` boleh ditutup oleh `manual`; sebaliknya, percakapan `manual` tidak punya thought signature dan bisa ditolak Gemini.
 

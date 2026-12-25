@@ -34,7 +34,7 @@ Seed T-23 selesai:
   Pengguna        : 3
   Bahan           : 45
   Harga acuan     : 10
-  Pemasok         : 20 (lokal: 12)
+  Pemasok         : 24 (lokal: 15)
   Periode         : 2
   Hari menu aktif : 10
   Stok awal       : 8
@@ -51,9 +51,16 @@ Seed ini idempoten, jadi reset biasanya tidak perlu: jalankan lagi dan isinya
 kembali seperti semula. Baris yang sudah diubah tangan pun ditulis ulang, karena
 setiap `upsert` mengisi `update` dengan nilai yang sama, bukan objek kosong.
 
-Yang **tidak** dipulihkan oleh seed ulang adalah baris yang Anda tambahkan
-sendiri — draf PO dari agen, misalnya. Untuk benar-benar mengosongkan database
-pengembangan:
+Yang **tidak** dipulihkan oleh seed ulang adalah baris yang ditambahkan run: draf
+PO, RFQ, langkah agen, jejak audit. Untuk itu ada `demo:reset`, yang mengosongkan
+tabel transaksi lalu memanggil seed ini (DATA.md §5):
+
+```bash
+# Host harus ditulis lengkap; tanpa itu perintahnya menolak dan menyebut hostnya.
+DEMO_RESET_CONFIRM=localhost pnpm demo:reset
+```
+
+Untuk benar-benar mengosongkan database pengembangan, termasuk tabel referensi:
 
 ```bash
 pnpm --filter @dapurjaga/api exec prisma migrate reset   # HANYA database lokal
@@ -65,10 +72,14 @@ baris versi baru, bukan baris lama yang disunting, karena
 `AgentRun.ruleConfigVersion` mengunci satu run ke versinya.
 
 Dari kode, `seedAll(prisma)` di `index.ts` melakukan hal yang sama dengan CLI.
-Itu yang akan dipakai `/demo/reset` (T-56): seed yang hanya bisa dijalankan dari
-shell adalah seed yang tidak bisa menyelamatkan demo.
+Itu yang dipakai `demo:reset` dan `POST /demo/reset` (KAN-45): seed yang hanya
+bisa dijalankan dari shell adalah seed yang tidak bisa menyelamatkan demo.
 
 ## Isi
+
+Berkasnya ada di `apps/api/src/seed/`, bukan di folder ini: `POST /demo/reset`
+memanggilnya dari API yang sudah di-build, dan hanya `src/` yang ikut ter-build.
+`prisma/seed/index.ts` tinggal meneruskan ekspornya.
 
 | Berkas                | Isi                                                               |
 | --------------------- | ----------------------------------------------------------------- |
@@ -76,7 +87,7 @@ shell adalah seed yang tidak bisa menyelamatkan demo.
 | `periods.ts`          | Periode 3 (selesai) dan periode 4 (aktif, mulai 4 Jan 2027), pagu |
 | `ingredients.ts`      | 45 bahan, termasuk 7 wajib portal (R9) dan 3 terlarang (R4)       |
 | `reference-prices.ts` | HET beras dan HAP komoditas lain, Zona 1, dengan sumbernya        |
-| `suppliers.ts`        | 20 pemasok, 12 lokal, termasuk 5 kode skenario T-28               |
+| `suppliers.ts`        | 24 pemasok, 15 lokal, termasuk 5 kode skenario T-28               |
 | `menu.ts`             | 10 hari layanan untuk dua kelompok porsi, tanpa klaim gizi        |
 | `stock.ts`            | Stok awal bahan kering, supaya pengurangan stok terlihat          |
 | `scenarios.ts`        | Empat skenario gangguan (T-46)                                    |

@@ -40,7 +40,7 @@
 
 **Isi `data` yang boleh:** id, nama tool, status, verdict, jumlah baris, total sebagai string, hash, kode aturan, versi parameter. **Yang dilarang:** nomor rekening atau digit rekening, kunci API, isi `content` Gemini, teks `supplierNote` mentah, dan prosa pengguna (goal dicatat sebagai panjangnya saja — ia sudah ada di `AgentRun.goal`, dan menyalin satu-satunya bidang yang bisa dikendalikan penyerang ke dalam hash yang lalu dirender halaman audit tidak ada untungnya).
 
-**Trigger append-only.** `dapurjaga_append_only()` menolak `UPDATE` dan `DELETE` di `AuditEvent` dan `AgentStep` dengan pesan yang jelas (`restrict_violation`). Repositori tanpa method ubah/hapus melindungi aplikasi; trigger melindungi basis data dari prompt `psql`. `TRUNCATE` sengaja tidak diblokir: tidak memicu trigger baris, butuh kepemilikan tabel, dan dipakai test integrasi untuk mereset basis data sekali pakai.
+**Trigger append-only.** `dapurjaga_append_only()` menolak `UPDATE` dan `DELETE` di `AuditEvent` dan `AgentStep` dengan pesan yang jelas (`restrict_violation`). Repositori tanpa method ubah/hapus melindungi aplikasi; trigger melindungi basis data dari prompt `psql`. `TRUNCATE` sengaja tidak diblokir: tidak memicu trigger baris, butuh kepemilikan tabel, dan dipakai `demo:reset` serta test integrasi.
 
 **`AgentStep` juga append-only.** `recordStep` hanya pernah melakukan `INSERT` — satu baris per giliran, tidak pernah direvisi — jadi `UPDATE` ditolak sekalian dengan `DELETE`. Kalau suatu saat sebuah langkah perlu pindah dari *started* ke *completed*, ia menulis baris kedua.
 
@@ -145,7 +145,7 @@ Berapa porsi hari itu yang masuk tiap kelompok anggaran. Kolom additive, nullabl
 | **Pagu per porsi tidak disimpan di sini** | Tempatnya `RuleConfig`, berversi (ADR-008). Salinan di menu adalah sumber kebenaran kedua yang langsung berselisih begitu parameternya berubah |
 | `null` → R5 melaporkan `PORTION_SPLIT_UNAVAILABLE` | Kolomnya additive, jadi baris yang ditulis sebelum KAN-19 tidak punya pembagian. Tanpa pembagian tidak ada pagu, dan aturan yang menebak pagu melaporkan vonis yang tidak ia ukur |
 
-**Cara seed mengisinya.** `prisma/seed/menu.ts` memanggil `splitPortionsByShare(3000, [kelompokA 40%, kelompokB 60%])`, yang membulatkan setiap kelompok kecuali yang terakhir ke bawah dan memberi sisanya ke yang terakhir — jadi bagian-bagiannya berjumlah total hari itu *by construction*, bukan karena dua angka literal yang kebetulan cocok hari ini. Hasilnya 1.200/1.800, dan seed menolak jalan kalau jumlahnya ternyata tidak pas.
+**Cara seed mengisinya.** `src/seed/menu.ts` memanggil `splitPortionsByShare(3000, [kelompokA 40%, kelompokB 60%])`, yang membulatkan setiap kelompok kecuali yang terakhir ke bawah dan memberi sisanya ke yang terakhir — jadi bagian-bagiannya berjumlah total hari itu *by construction*, bukan karena dua angka literal yang kebetulan cocok hari ini. Hasilnya 1.200/1.800, dan seed menolak jalan kalau jumlahnya ternyata tidak pas.
 
 `notes` tetap memuat kalimat yang sama sebagai teks, untuk orang yang membaca barisnya di psql. **Tidak ada logika yang membacanya.** Dulu sebaliknya: kalimat itu satu-satunya tempat pembagian porsi ada, sehingga `check_compliance` membagi porsi rata — hari 1.200/1.800 dinilai sebagai 1.500/1.500, pagunya Rp27.000.000 alih-alih Rp27.600.000, dan R5 gagal pada rencana yang sebenarnya di dalam pagu (KAN-19).
 
@@ -258,9 +258,9 @@ Lantai per tanggal diuji, bukan diasumsikan: `rfq-coverage.int-spec.ts` menjalan
 
 ### Isi seed final (T-23, terpasang)
 
-Seed ada di `apps/api/prisma/seed/`, satu berkas per kelompok, dan bisa dipanggil
+Seed ada di `apps/api/src/seed/`, satu berkas per kelompok, dan bisa dipanggil
 dari kode sebagai `seedAll(prisma)` — bukan hanya dari CLI — supaya `/demo/reset`
-(T-56) memakai jalan yang sama. Semuanya `upsert` pada kunci alami, jadi jalan
+(KAN-45) memakai jalan yang sama. Semuanya `upsert` pada kunci alami, jadi jalan
 dua kali menghasilkan isi yang sama persis. Panduan lengkap: `prisma/seed/README.md`.
 
 | Data | Jumlah terpasang | Kunci alami |
@@ -270,7 +270,7 @@ dua kali menghasilkan isi yang sama persis. Panduan lengkap: `prisma/seed/README
 | Periode | 2 — periode 3 selesai, periode 4 aktif mulai 4 Jan 2027 | `(sppgId, sequence)` |
 | Bahan | 45 — 7 wajib portal (R9), 3 terlarang (R4) | `code` |
 | Harga acuan | 10 — HET beras, HAP komoditas lain, Zona 1 | `(ingredientId, kind, priceZone, effectiveFrom)` |
-| Pemasok | 20, 12 lokal, termasuk 5 kode skenario | `code` |
+| Pemasok | 24, 15 lokal, termasuk 5 kode skenario | `code` |
 | Menu | 10 hari × 2 kelompok porsi | `(periodId, serviceDate)` |
 | Stok awal | 8 bahan kering | `(sppgId, ingredientId, countedAt)` |
 
@@ -346,7 +346,14 @@ SECURITY.md §1).
 - **Tidak ada data nyata** orang/dapur/penerima. Nama dan alamat fiktif, ditandai "fiktif" di UI.
 - Data publik (HET/HAP, harga nasional) wajib menyebut sumber dan tanggal di README dan proposal.
 - Seed **deterministik** (seed acak tetap) supaya demo dan uji bisa diulang.
-- `pnpm demo:reset`: truncate tabel transaksi + run + audit, lalu seed ulang, **< 30 detik** (T-56). Tidak menyentuh tabel referensi kalau tidak perlu. `TRUNCATE` adalah satu-satunya cara tabel audit boleh dikosongkan, dan hanya di basis data sekali pakai (§1a).
+- `pnpm demo:reset` dan `POST /demo/reset` memakai satu fungsi, `resetDemo()` (KAN-45), dalam **satu transaksi**. Reset yang gagal atau lewat **30 detik** dibatalkan seluruhnya.
+  1. `TRUNCATE … RESTART IDENTITY CASCADE` dalam satu pernyataan untuk `RfqDispatch`, `Quote`, `PurchaseOrder`, `GoodsReceipt`, `Invoice`, `Payment`, `Approval`, `ApprovalDecision`, `AgentRun`, `AgentStep`, `AuditEvent`, `OutboxMessage`.
+  2. `seedAll()` menulis ulang nilai seed ke tabel referensi lewat upsert (id tidak berubah, jadi token login tetap berlaku) dan memulihkan skenario §4, termasuk penawaran Minyakita yang tertimpa run. Baris referensi yang ditambahkan sendiri tidak dihapus. `RuleConfig` hanya diisi kalau versi 1 belum ada.
+  3. Endpoint juga mengosongkan `MockStateStore`. CLI tidak bisa: ingatan itu milik proses API.
+  - Sesudah reset, tabel transaksi berisi baris skenario saja: 2 `Quote`, 2 `PurchaseOrder`, 1 `GoodsReceipt`, 2 `Invoice`, 1 `Payment`. Rantai audit mulai lagi dari `seq = 1` pada run berikutnya.
+  - Rekaman untuk `AGENT_MODE=replay` ikut hilang, karena rekaman adalah baris `AgentStep`.
+  - Tabel baru harus dimasukkan ke `TRANSACTION_TABLES` atau `REFERENCE_TABLES` di `reset-demo.ts`; test gagal kalau lupa.
+- `TRUNCATE` adalah satu-satunya cara tabel audit boleh dikosongkan, dan hanya untuk database demo atau test (§1a).
 
 ## 6. Migrasi
 
