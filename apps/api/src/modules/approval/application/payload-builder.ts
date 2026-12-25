@@ -37,7 +37,7 @@ export interface PayloadBuildRequest {
    * re-inserts the stored reason before hashing. A reason that could differ
    * between the two calls would make every G2 fail its own hash check.
    */
-  reason?: string;
+  reason?: string | undefined;
   /** The ids the agent named, or undefined for "all of this period's drafts". */
   targetIds: readonly string[] | undefined;
   /**

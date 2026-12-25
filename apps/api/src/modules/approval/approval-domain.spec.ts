@@ -364,3 +364,82 @@ describe('muatan G2', () => {
     expect(hashPayload(before.payload)).not.toBe(hashPayload(after.payload));
   });
 });
+
+/**
+ * Dua cacat yang ditemukan review (T-42).
+ *
+ * Keduanya lolos test pertama karena test pertama memanggil `buildG2Payload`
+ * langsung dengan `reason` yang sudah benar dan `findings` yang sudah bersih.
+ * Yang mengoper nilai itu adalah pemanggilnya, dan pemanggilnya yang salah.
+ */
+describe('G2: dua cacat dari review', () => {
+  function finding(overrides: Partial<RuleResult> = {}): RuleResult {
+    return {
+      rule: 'R1',
+      outcome: 'BLOCK',
+      exceptionAllowed: true,
+      excepted: false,
+      subject: { lineId: 'l1', ingredientCode: 'BERAS-PREMIUM' },
+      code: 'PRICE_ABOVE_HET',
+      facts: { unitPriceRupiah: '15000' },
+      ...overrides,
+    };
+  }
+
+  const BASE = {
+    periodId: 'per-1',
+    runId: 'run-1',
+    ruleConfigVersion: 1,
+    verdict: 'NEEDS_EXCEPTION' as const,
+  };
+
+  it('menolak alasan kosong alih-alih mengirim requestedReason kosong', () => {
+    // `requestedReason` wajib min(1) di skema. Payload yang tidak memenuhi
+    // skemanya tidak boleh keluar dari builder: kartu G2 dengan alasan kosong
+    // adalah tanda tangan atas kalimat yang tidak ada, dan gerbang akan
+    // menolak hash-nya sendiri saat eksekusi.
+    expect(() =>
+      buildG2Payload({ ...BASE, findings: [finding()], reason: '   ' }),
+    ).toThrow(/alasan/i);
+  });
+
+  it('menyaring temuan yang tidak bisa dikecualikan, bukan menggagalkan semuanya', () => {
+    // Satu WARN dari aturan yang tidak bisa dikecualikan (R6) bukan alasan
+    // untuk menolak waiver atas R1. Yang tidak boleh masuk hanya temuannya.
+    const built = buildG2Payload({
+      ...BASE,
+      reason: 'Harga beras naik setelah banjir.',
+      findings: [
+        finding(),
+        finding({ rule: 'R6', outcome: 'WARN', exceptionAllowed: false, code: 'OPS_ABOVE_CAP' }),
+      ],
+    });
+
+    expect(built.payload.exceptions).toHaveLength(1);
+    expect(built.payload.exceptions[0]?.rule).toBe('R1');
+  });
+
+  it('menyaring temuan yang sudah dikecualikan approval sebelumnya', () => {
+    const built = buildG2Payload({
+      ...BASE,
+      reason: 'Harga beras naik setelah banjir.',
+      findings: [finding(), finding({ excepted: true, subject: { lineId: 'l9' } })],
+    });
+
+    expect(built.payload.exceptions).toHaveLength(1);
+    expect(built.payload.exceptions[0]?.subject).toMatchObject({ lineId: 'l1' });
+  });
+
+  it('menolak bila setelah disaring tidak ada temuan yang tersisa', () => {
+    // R4 tidak bisa dikecualikan sama sekali, jadi pesannya menyebut aturannya
+    // — itu lebih berguna bagi model daripada "tidak ada temuan", yang akan
+    // membuatnya mencari temuan lain padahal masalahnya ada di aturan itu.
+    expect(() =>
+      buildG2Payload({
+        ...BASE,
+        reason: 'Harga beras naik setelah banjir.',
+        findings: [finding({ rule: 'R4', exceptionAllowed: false, excepted: false })],
+      }),
+    ).toThrow(/R4 tidak bisa dikecualikan/);
+  });
+});

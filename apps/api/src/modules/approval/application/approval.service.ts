@@ -73,6 +73,10 @@ export class ApprovalService {
     const run = await this.requireRun(ctx.runId);
     const built = await this.support.payloads.build(args.gate, {
       run,
+      // G2 puts this inside the payload, because the reason is half of what the
+      // human signs: an approval whose reason lived only on the row could be
+      // reworded afterwards without breaking the hash (T-42).
+      reason: args.reason,
       targetIds: args.targetIds,
       // No transaction to join: the approval row is written afterwards, and
       // reading the drafts inside that write would say nothing more than

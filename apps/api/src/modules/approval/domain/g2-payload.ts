@@ -39,26 +39,45 @@ export interface G2PayloadInput {
 }
 
 export function buildG2Payload(input: G2PayloadInput): { payload: G2ApprovalPayload; summary: string } {
-  if (input.findings.length === 0) {
+  // A waiver with no stated reason is a signature on nothing, and
+  // `requestedReason` is `min(1)` in the schema. Refused here rather than
+  // stored and discovered by the hash check at execution time.
+  const reason = input.reason.trim();
+  if (reason.length === 0) {
     throw new ApprovalError(
       'APPROVAL_TARGET_EMPTY',
-      'Tidak ada temuan aturan yang bisa dikecualikan. Jalankan check_compliance dulu.',
+      'Pengecualian G2 butuh alasan tertulis. Jelaskan kenapa temuan ini perlu dikecualikan.',
       { runId: input.runId },
     );
   }
 
-  const notExceptable = input.findings.filter((finding) => !finding.exceptionAllowed);
-  if (notExceptable.length > 0) {
-    const codes = [...new Set(notExceptable.map((finding) => finding.rule))].sort();
+  // **Which findings this gate is about**, decided before anything is sorted or
+  // hashed:
+  //
+  //  - `exceptionAllowed: false` findings (R2, R3, R4, R9, R10) are not part of
+  //    a waiver. Sending them would make every G2 refuse as
+  //    `RULE_NOT_EXCEPTABLE` because a PASS_WITH_WARNINGS run carries an R3 or
+  //    R6 warning beside whatever the agent actually wants waived.
+  //  - already-`excepted` findings are already covered by an earlier approval.
+  //    Waiving one twice spends a second human decision to change nothing.
+  //
+  // What is left is what the human is being asked to sign.
+  const waivable = input.findings.filter((finding) => finding.exceptionAllowed && !finding.excepted);
+
+  if (waivable.length === 0) {
+    const blocked = [...new Set(input.findings.filter((f) => !f.exceptionAllowed).map((f) => f.rule))].sort();
     throw new ApprovalError(
       'RULE_NOT_EXCEPTABLE',
-      `Aturan ${codes.join(', ')} tidak bisa dikecualikan lewat G2. Perbaiki alokasinya, bukan minta pengecualian.`,
-      { runId: input.runId, rules: codes.join(',') },
+      blocked.length > 0
+        ? `Aturan ${blocked.join(', ')} tidak bisa dikecualikan lewat G2. Perbaiki alokasinya, bukan minta pengecualian.`
+        : 'Tidak ada temuan aturan yang bisa dikecualikan. Jalankan check_compliance dulu.',
+      { runId: input.runId, rules: blocked.join(',') },
     );
   }
 
+
   // Sorted so the hash does not depend on the order the rules happened to run.
-  const exceptions: G2PayloadException[] = [...input.findings]
+  const exceptions: G2PayloadException[] = [...waivable]
     .sort((left, right) => {
       const byRule = left.rule < right.rule ? -1 : left.rule > right.rule ? 1 : 0;
       if (byRule !== 0) {
@@ -73,7 +92,7 @@ export function buildG2Payload(input: G2PayloadInput): { payload: G2ApprovalPayl
       code: finding.code,
       subject: { ...finding.subject },
       facts: { ...finding.facts },
-      requestedReason: input.reason,
+      requestedReason: reason,
       finding,
     }));
 
