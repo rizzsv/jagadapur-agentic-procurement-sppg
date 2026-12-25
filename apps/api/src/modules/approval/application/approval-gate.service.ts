@@ -219,6 +219,7 @@ export class ApprovalGateService implements ApprovalGatePort {
       // reason changed would then fail its own hash check with no explanation
       // (T-42).
       reason: readStoredReason(approval.payload),
+      checkedSeq: readStoredCheckedSeq(approval.payload),
       targetIds: readTargetIds(approval.payload),
       // Read through the consuming transaction, so the rows hashed here are the
       // rows the handler is about to act on rather than whatever they were one
@@ -367,6 +368,18 @@ function readStoredReason(payload: unknown): string | undefined {
     .looseObject({ exceptions: z.array(z.looseObject({ requestedReason: z.string() })).min(1) })
     .safeParse(payload);
   return parsed.success ? parsed.data.exceptions[0]?.requestedReason : undefined;
+}
+
+/**
+ * The audit seq of the check a G2 payload quotes.
+ *
+ * Only G2 has one. Read off the payload for the same reason as its reason: the
+ * payload is what the hash covers, so the rebuild must reproduce the check it
+ * names rather than the newest one the run happens to have.
+ */
+function readStoredCheckedSeq(payload: unknown): number | undefined {
+  const parsed = z.looseObject({ checkedSeq: z.int().nonnegative() }).safeParse(payload);
+  return parsed.success ? parsed.data.checkedSeq : undefined;
 }
 
 /** The gate's refusals, as codes the model's observation can carry. */

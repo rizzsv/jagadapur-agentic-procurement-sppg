@@ -324,6 +324,7 @@ describe('muatan G2', () => {
     periodId: 'per-1',
     runId: 'run-1',
     ruleConfigVersion: 1,
+    checkedSeq: 7,
     verdict: 'NEEDS_EXCEPTION' as const,
     findings: [finding()],
     reason: 'Harga beras naik setelah banjir; tidak ada pemasok lain yang menjual.',
@@ -390,6 +391,7 @@ describe('G2: dua cacat dari review', () => {
     periodId: 'per-1',
     runId: 'run-1',
     ruleConfigVersion: 1,
+    checkedSeq: 7,
     verdict: 'NEEDS_EXCEPTION' as const,
   };
 
@@ -419,15 +421,19 @@ describe('G2: dua cacat dari review', () => {
     expect(built.payload.exceptions[0]?.rule).toBe('R1');
   });
 
-  it('menyaring temuan yang sudah dikecualikan approval sebelumnya', () => {
+  it('TIDAK menyaring temuan yang sudah excepted — itu yang merusak hash', () => {
+    // Versi pertama test ini mengharapkan `excepted: true` dibuang, dan
+    // harapan itulah yang membuat gate gagal terhadap dirinya sendiri. Payload
+    // dibangun ulang saat eksekusi dari pemeriksaan terakhir; begitu G2
+    // disetujui, pemeriksaan berikutnya menandai temuan itu `excepted: true`.
+    // Kalau dibuang, payload kosong dan hash tidak cocok lagi.
     const built = buildG2Payload({
       ...BASE,
       reason: 'Harga beras naik setelah banjir.',
       findings: [finding(), finding({ excepted: true, subject: { lineId: 'l9' } })],
     });
 
-    expect(built.payload.exceptions).toHaveLength(1);
-    expect(built.payload.exceptions[0]?.subject).toMatchObject({ lineId: 'l1' });
+    expect(built.payload.exceptions).toHaveLength(2);
   });
 
   it('menolak bila setelah disaring tidak ada temuan yang tersisa', () => {

@@ -32,6 +32,8 @@ export interface G2PayloadInput {
   runId: string;
   ruleConfigVersion: number;
   verdict: ComplianceVerdict;
+  /** The audit seq of the check being waived; part of the signed payload. */
+  checkedSeq: number;
   /** The findings the agent wants waived, already filtered by the caller. */
   findings: readonly RuleResult[];
   /** The agent's reason, applied to every finding in this approval. */
@@ -52,17 +54,21 @@ export function buildG2Payload(input: G2PayloadInput): { payload: G2ApprovalPayl
   }
 
   // **Which findings this gate is about**, decided before anything is sorted or
-  // hashed:
+  // hashed.
   //
-  //  - `exceptionAllowed: false` findings (R2, R3, R4, R9, R10) are not part of
-  //    a waiver. Sending them would make every G2 refuse as
-  //    `RULE_NOT_EXCEPTABLE` because a PASS_WITH_WARNINGS run carries an R3 or
-  //    R6 warning beside whatever the agent actually wants waived.
-  //  - already-`excepted` findings are already covered by an earlier approval.
-  //    Waiving one twice spends a second human decision to change nothing.
+  // Only `exceptionAllowed: false` findings (R2, R3, R4, R9, R10) are excluded.
+  // Sending them would make every G2 refuse as `RULE_NOT_EXCEPTABLE` because a
+  // `PASS_WITH_WARNINGS` run carries an R3 or R6 warning beside whatever the
+  // agent actually wants waived.
   //
-  // What is left is what the human is being asked to sign.
-  const waivable = input.findings.filter((finding) => finding.exceptionAllowed && !finding.excepted);
+  // **`excepted` is deliberately NOT filtered.** It was, and that made the gate
+  // fail against itself: the payload is rebuilt at execution time by reading
+  // the run's latest `COMPLIANCE_CHECKED`, and once a G2 is approved the *next*
+  // check marks those very findings `excepted: true`. Filtering them out left
+  // an empty set, the hash no longer matched, and a waived finding could never
+  // actually be waived. Filtering `excepted` is the caller's job, at creation,
+  // if it ever wants to skip a finding an earlier approval already covers.
+  const waivable = input.findings.filter((finding) => finding.exceptionAllowed);
 
   if (waivable.length === 0) {
     const blocked = [...new Set(input.findings.filter((f) => !f.exceptionAllowed).map((f) => f.rule))].sort();
@@ -105,6 +111,7 @@ export function buildG2Payload(input: G2PayloadInput): { payload: G2ApprovalPayl
       runId: input.runId,
       ruleConfigVersion: input.ruleConfigVersion,
       verdict: input.verdict,
+      checkedSeq: input.checkedSeq,
       exceptionCount: exceptions.length,
       exceptions,
     },

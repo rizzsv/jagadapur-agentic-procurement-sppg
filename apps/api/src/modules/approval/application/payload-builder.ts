@@ -38,6 +38,13 @@ export interface PayloadBuildRequest {
    * between the two calls would make every G2 fail its own hash check.
    */
   reason?: string | undefined;
+  /**
+   * The audit seq of the check this payload quotes, when rebuilding (G2 only).
+   *
+   * Creation leaves it out. The rebuild sets it from the stored payload so the
+   * findings hashed are the ones the approver saw.
+   */
+  checkedSeq?: number | undefined;
   /** The ids the agent named, or undefined for "all of this period's drafts". */
   targetIds: readonly string[] | undefined;
   /**
@@ -78,11 +85,9 @@ export class G1PayloadBuilder implements ApprovalPayloadBuilder {
       drafts.flatMap((draft) => draft.lines.map((line) => line.ingredientId)),
       request.tx,
     );
-    const compliance = await this.source.findLastComplianceCheck(
-      request.run.id,
-      'SOURCE',
-      request.tx,
-    );
+    const compliance = await this.source.findLastComplianceCheck(request.run.id, 'SOURCE', {
+      tx: request.tx,
+    });
 
     const built = buildG1Payload({
       periodId: request.run.periodId,
@@ -114,17 +119,25 @@ export class G2PayloadBuilder implements ApprovalPayloadBuilder {
   public constructor(private readonly source: ApprovalSourceRepository) {}
 
   public async build(request: PayloadBuildRequest): Promise<PayloadBuildResult> {
-    const compliance = await this.source.findLastComplianceCheck(
-      request.run.id,
-      'SOURCE',
-      request.tx,
-    );
+    // Bounded by the check the approval was created against, when there is
+    // one. Creation passes nothing (it is building the payload the check is
+    // quoted into); the rebuild passes the stored `checkedSeq`, so a later
+    // `check_compliance` — which marks these findings `excepted: true` — can
+    // never change what gets hashed.
+    const compliance = await this.source.findLastComplianceCheck(request.run.id, 'SOURCE', {
+      tx: request.tx,
+      maxSeq: request.checkedSeq,
+    });
 
     const built = buildG2Payload({
       periodId: request.run.periodId,
       runId: request.run.id,
       ruleConfigVersion: request.run.ruleConfigVersion,
       verdict: compliance.verdict ?? 'NEEDS_EXCEPTION',
+      // A rebuilt payload has no check to read; it takes the cutoff from the
+      // one it stored rather than the newest, so `compliance.findings` may be
+      // empty while the stored payload is not.
+      checkedSeq: request.checkedSeq ?? compliance.seq ?? 0,
       findings: compliance.findings,
       // Required rather than defaulted: a waiver with no stated reason is a
       // signature on nothing, and the card would have a blank where the

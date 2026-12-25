@@ -34,6 +34,8 @@ export interface ComplianceSnapshot {
   checkedAt: Date | null;
   /** The findings behind `failedRuleCodes`, for a gate whose payload lists them. */
   findings: RuleResult[];
+  /** The audit sequence number of the check, for a payload built against it. */
+  seq: number | null;
 }
 
 /**
@@ -186,12 +188,16 @@ export class ApprovalSourceRepository {
   public async findLastComplianceCheck(
     runId: string,
     phase: 'SOURCE' | 'SETTLE' = 'SOURCE',
-    tx?: ApprovalTx,
+    options: { tx?: ApprovalTx | undefined; maxSeq?: number | undefined } = {},
   ): Promise<ComplianceSnapshot> {
-    const rows = await this.client(tx).auditEvent.findMany({
-      where: { runId, action: 'COMPLIANCE_CHECKED' },
+    const rows = await this.client(options.tx).auditEvent.findMany({
+      where: {
+        runId,
+        action: 'COMPLIANCE_CHECKED',
+        ...(options.maxSeq === undefined ? {} : { seq: { lte: options.maxSeq } }),
+      },
       orderBy: { seq: 'desc' },
-      select: { data: true, occurredAt: true },
+      select: { data: true, occurredAt: true, seq: true },
     });
 
     for (const row of rows) {
@@ -202,10 +208,11 @@ export class ApprovalSourceRepository {
           failedRuleCodes: parsed.data.failedRules,
           checkedAt: row.occurredAt,
           findings: parsed.data.findings,
+          seq: row.seq,
         };
       }
     }
 
-    return { verdict: null, failedRuleCodes: [], checkedAt: null, findings: [] };
+    return { verdict: null, failedRuleCodes: [], checkedAt: null, findings: [], seq: null };
   }
 }

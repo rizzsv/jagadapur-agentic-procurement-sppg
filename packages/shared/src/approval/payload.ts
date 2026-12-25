@@ -143,6 +143,21 @@ export const G2ApprovalPayloadSchema = z.strictObject({
   ruleConfigVersion: z.int().positive(),
   /** The verdict the run acted on when it asked; G2 only follows NEEDS_EXCEPTION. */
   verdict: ComplianceVerdictSchema,
+  /**
+   * The audit `seq` of the rule check this waiver quotes.
+   *
+   * In the payload because the rebuild at execution time has to read **that**
+   * check and not a later one. Once a G2 is approved, the next
+   * `check_compliance` marks the same findings `excepted: true`; a rebuild that
+   * read it would hash different bytes and refuse a waiver nobody touched. It
+   * is also part of what was approved: a waiver of another check is another
+   * decision.
+   *
+   * `seq` rather than a timestamp: the audit chain is ordered by `seq` and
+   * `seq` cannot tie, while the demo clock runs on a different day from the
+   * real one (KAN-45).
+   */
+  checkedSeq: z.int().nonnegative(),
   exceptionCount: z.int().nonnegative(),
   exceptions: z.array(G2PayloadExceptionSchema).min(1),
 });

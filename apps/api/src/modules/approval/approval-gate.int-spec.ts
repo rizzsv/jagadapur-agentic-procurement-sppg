@@ -1025,6 +1025,85 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
 
       expect(hashPayload(rebuilt.payload)).toBe(row.payloadHash);
     });
+
+    it('tidak terpengaruh check_compliance yang lebih baru setelah G2 dibuat', async () => {
+      // Skenario yang diminta review. Risikonya: kalau rebuild membaca
+      // `check_compliance` **terbaru**, dan pemeriksaan baru itu menandai
+      // temuan `excepted: true` (karena G2 sudah disetujui), filter
+      // `!excepted` membuang semuanya — payload kosong, hash gagal, waiver
+      // yang sah tidak bisa dipakai.
+      //
+      // Yang membuat aman: rebuild membaca `AuditEvent` yang ditulis saat
+      // approval dibuat, bukan hasil pemeriksaan yang lebih baru. Test ini
+      // membuktikannya dengan menulis event `COMPLIANCE_CHECKED` baru yang
+      // temuannya `excepted: true` sesudah approval ada.
+      const { approvalId, payload } = await requestG2('Cabai di atas HAP karena paceklik.');
+
+      const parsed = ApprovalPayloadSchema.parse(payload);
+      if (parsed.gate !== 'G2') {
+        throw new Error(`diharapkan payload G2, dapat ${parsed.gate}`);
+      }
+      const stored = await prisma.approval.findUniqueOrThrow({
+        where: { id: approvalId },
+        select: { runId: true, payloadHash: true, gate: true },
+      });
+
+      // Bandingkan dua kali bangun: sebelum dan sesudah trail bertambah.
+      const run = await approvals.findRun(stored.runId);
+      if (run === null) {
+        throw new Error('run hilang');
+      }
+      const checkedSeq = parsed.checkedSeq;
+
+      const before = await payloads.build(stored.gate, {
+        run,
+        reason: parsed.exceptions[0]?.requestedReason,
+        checkedSeq,
+        targetIds: undefined,
+        tx: undefined,
+      });
+      expect(hashPayload(before.payload)).toBe(stored.payloadHash);
+
+      // Pemeriksaan baru pada run yang sama, dengan temuan yang sudah
+      // `excepted` — persis yang akan dihasilkan `applyApprovedExceptions`
+      // setelah G2 disetujui.
+      await audit.recordAlone({
+        sppgId,
+        occurredAt: new Date(),
+        actorType: 'AGENT',
+        actorId: null,
+        actorRole: null,
+        action: 'COMPLIANCE_CHECKED',
+        entityType: 'Period',
+        entityId: periodId,
+        runId: stored.runId,
+        stepId: null,
+        beforeHash: null,
+        afterHash: null,
+        data: {
+          phase: 'SOURCE',
+          verdict: 'PASS_WITH_WARNINGS',
+          resultCount: parsed.exceptions.length,
+          failedRules: [...new Set(parsed.exceptions.map((e) => e.rule))],
+          ruleConfigVersion: 1,
+          findings: JSON.parse(
+            JSON.stringify(parsed.exceptions.map((e) => ({ ...e.finding, excepted: true }))),
+          ) as never,
+        },
+      });
+
+      // Rebuild ketiga kalinya, sekarang dengan trail terbaru berisi temuan
+      // excepted. Hash harus tetap sama.
+      const after = await payloads.build(stored.gate, {
+        run,
+        reason: parsed.exceptions[0]?.requestedReason,
+        checkedSeq,
+        targetIds: undefined,
+        tx: undefined,
+      });
+
+      expect(hashPayload(after.payload)).toBe(stored.payloadHash);
+    });
   });
 
 });
