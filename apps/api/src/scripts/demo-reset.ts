@@ -46,7 +46,10 @@ async function main(): Promise<number> {
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`Reset gagal, data tidak berubah: ${withoutCredentials(message, databaseUrl)}`);
+    process.stderr.write(
+      `Reset gagal, data tidak berubah: ${withoutCredentials(message, databaseUrl)}\n`,
+    );
+    return 1;
   } finally {
     await prisma.$disconnect();
   }
