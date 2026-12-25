@@ -40,6 +40,16 @@ export const ApprovalErrorCodeSchema = z.enum([
   'APPROVAL_GATE_UNSUPPORTED',
   /** `request_approval` reached outside an agent run, which cannot happen. */
   'APPROVAL_RUN_REQUIRED',
+  /**
+   * G1 asked for while the last check said `BLOCKED` (T-42, AI_AGENT.md §3).
+   *
+   * A blocked draft has a finding no exception can waive, so an approval over
+   * it would be a card promising something the rules will refuse anyway. The
+   * agent reallocates or substitutes; it does not ask a human to override.
+   */
+  'APPROVAL_BLOCKED',
+  /** A G2 exception named a rule that has none (R2, R3, R4, R9, R10). */
+  'RULE_NOT_EXCEPTABLE',
 ]);
 export type ApprovalErrorCode = z.infer<typeof ApprovalErrorCodeSchema>;
 
@@ -62,4 +72,6 @@ export const APPROVAL_ERROR_STATUS: Readonly<Record<ApprovalErrorCode, number>> 
   APPROVAL_TARGET_EMPTY: 422,
   APPROVAL_GATE_UNSUPPORTED: 422,
   APPROVAL_RUN_REQUIRED: 422,
+  APPROVAL_BLOCKED: 422,
+  RULE_NOT_EXCEPTABLE: 422,
 };

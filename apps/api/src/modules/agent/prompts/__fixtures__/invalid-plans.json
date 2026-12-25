@@ -4,9 +4,9 @@
     {
       "name": "tool yang tidak ada di registry",
       "plan": {
-        "steps": [{ "id": "s1", "tujuan": "Kirim PO ke pemasok", "tool": "send_purchase_orders" }]
+        "steps": [{ "id": "s1", "tujuan": "Kirim PO ke pemasok", "tool": "kirim_po_ke_pemasok" }]
       },
-      "why": "Model mengarang nama tool yang belum ada (T-39). Rencana yang menyebutnya akan gagal di langkah itu, jadi lebih baik gagal sekarang."
+      "why": "Model mengarang nama tool yang tidak ada di registry. Rencana yang menyebutnya akan gagal di langkah itu, jadi lebih baik gagal sekarang."
     },
     {
       "name": "tanpa langkah sama sekali",

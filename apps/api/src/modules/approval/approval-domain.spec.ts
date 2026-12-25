@@ -1,4 +1,9 @@
-import { APPROVAL_TTL_HOURS, requiredRolesFor, type ApprovalStatus } from '@dapurjaga/shared';
+import {
+  APPROVAL_TTL_HOURS,
+  requiredRolesFor,
+  type ApprovalStatus,
+  type RuleResult,
+} from '@dapurjaga/shared';
 
 import { hashPayload } from '../../common/hashing/payload-hash.js';
 
@@ -11,6 +16,7 @@ import { assertCanDecide, awaitingRoles, resolveApprovalStatus } from './domain/
 import { ApprovalError, isApprovalError } from './domain/errors.js';
 import { approvalExpiresAt, hasExpired, needsExpiry } from './domain/expiry.js';
 import { buildG1Payload, type G1DraftOrder } from './domain/g1-payload.js';
+import { buildG2Payload } from './domain/g2-payload.js';
 
 /**
  * The approval gate's rules, tested where they are decided (T-38).
@@ -293,5 +299,68 @@ describe('batas 12 jam', () => {
     expect(needsExpiry({ status: 'CONSUMED', expiresAt }, past)).toBe(false);
     expect(needsExpiry({ status: 'REJECTED', expiresAt }, past)).toBe(false);
     expect(needsExpiry({ status: 'EXPIRED', expiresAt }, past)).toBe(false);
+  });
+});
+
+/**
+ * G2 (T-42): the gate that waives a finding, and therefore the one whose
+ * payload has to pin *which* finding and *why*.
+ */
+describe('muatan G2', () => {
+  function finding(overrides: Partial<RuleResult> = {}): RuleResult {
+    return {
+      rule: 'R1',
+      outcome: 'BLOCK',
+      exceptionAllowed: true,
+      excepted: false,
+      subject: { lineId: 'l1', ingredientCode: 'BERAS-PREMIUM' },
+      code: 'PRICE_ABOVE_HET',
+      facts: { unitPriceRupiah: '15000', ceilingRupiah: '13000' },
+      ...overrides,
+    };
+  }
+
+  const INPUT = {
+    periodId: 'per-1',
+    runId: 'run-1',
+    ruleConfigVersion: 1,
+    verdict: 'NEEDS_EXCEPTION' as const,
+    findings: [finding()],
+    reason: 'Harga beras naik setelah banjir; tidak ada pemasok lain yang menjual.',
+  };
+
+  it('memuat alasan agen di dalam payload', () => {
+    // The reason is what the human signs. Outside the payload it could be
+    // rewritten after approval without breaking the hash.
+    const built = buildG2Payload(INPUT);
+
+    expect(built.payload.exceptions).toHaveLength(1);
+    expect(built.payload.exceptions[0]?.requestedReason).toBe(INPUT.reason);
+    expect(built.summary).toContain('R1');
+  });
+
+  it('menolak temuan yang tidak boleh dikecualikan', () => {
+    // R4 has no exception. A G2 card naming it would promise something the
+    // rule engine refuses afterwards.
+    expect(() =>
+      buildG2Payload({
+        ...INPUT,
+        findings: [finding({ rule: 'R4', exceptionAllowed: false, code: 'FORBIDDEN_ITEM' })],
+      }),
+    ).toThrow(/tidak bisa dikecualikan/);
+  });
+
+  it('menolak himpunan kosong', () => {
+    expect(() => buildG2Payload({ ...INPUT, findings: [] })).toThrow(/Tidak ada temuan/);
+  });
+
+  it('memberi hash berbeda ketika temuannya berbeda', () => {
+    const before = buildG2Payload(INPUT);
+    const after = buildG2Payload({
+      ...INPUT,
+      findings: [finding({ subject: { lineId: 'l2', ingredientCode: 'BERAS-PREMIUM' } })],
+    });
+
+    expect(hashPayload(before.payload)).not.toBe(hashPayload(after.payload));
   });
 });

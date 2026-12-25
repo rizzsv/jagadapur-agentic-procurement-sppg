@@ -2,9 +2,11 @@ import { Injectable } from '@nestjs/common';
 import {
   PurchaseOrderLinesSchema,
   RuleCodeSchema,
+  RuleResultSchema,
   ComplianceVerdictSchema,
   type ComplianceVerdict,
   type RuleCode,
+  type RuleResult,
 } from '@dapurjaga/shared';
 import { z } from 'zod';
 
@@ -30,6 +32,8 @@ export interface ComplianceSnapshot {
   verdict: ComplianceVerdict | null;
   failedRuleCodes: RuleCode[];
   checkedAt: Date | null;
+  /** The findings behind `failedRuleCodes`, for a gate whose payload lists them. */
+  findings: RuleResult[];
 }
 
 /**
@@ -44,6 +48,15 @@ const ComplianceEventDataSchema = z.looseObject({
   phase: z.string(),
   verdict: ComplianceVerdictSchema,
   failedRules: z.array(RuleCodeSchema).default([]),
+  /**
+   * The findings as the engine produced them (T-42).
+   *
+   * Absent on events written before this field existed, and that absence is
+   * honest: a G2 payload needs the findings themselves, so a run with no stored
+   * findings is a run that cannot ask for a waiver — `APPROVAL_TARGET_EMPTY`
+   * rather than a card built from a guess.
+   */
+  findings: z.array(RuleResultSchema).default([]),
 });
 
 @Injectable()
@@ -188,10 +201,11 @@ export class ApprovalSourceRepository {
           verdict: parsed.data.verdict,
           failedRuleCodes: parsed.data.failedRules,
           checkedAt: row.occurredAt,
+          findings: parsed.data.findings,
         };
       }
     }
 
-    return { verdict: null, failedRuleCodes: [], checkedAt: null };
+    return { verdict: null, failedRuleCodes: [], checkedAt: null, findings: [] };
   }
 }

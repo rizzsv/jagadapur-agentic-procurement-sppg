@@ -349,7 +349,7 @@ describe('GeminiLlmAdapter', () => {
           candidates: [{ content: { role: 'model', parts: [] } }],
           modelVersion: 'model-utama',
           functionCalls: [
-            { name: 'send_purchase_orders', args: {} },
+            { name: 'kirim_po_ke_pemasok', args: {} },
             { name: 'get_menu_plan', args: { serviceDate: '2027-01-04' } },
           ],
         }) as unknown as GenerateContentResponse,

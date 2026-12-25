@@ -271,6 +271,11 @@ describe('endpoint /approvals (T-38)', () => {
     const parsed = ApprovalDetailSchema.parse(detail.body);
     expect(parsed.payloadHash).toBe(payloadHash);
     expect(parsed.payload.gate).toBe('G1');
+    // Narrows the union: this scenario asks for G1, so a G2 shape here would
+    // be a different failure than the one below.
+    if (parsed.payload.gate !== 'G1') {
+      throw new Error(`diharapkan payload G1, dapat ${parsed.payload.gate}`);
+    }
     expect(parsed.payload.orders.length).toBeGreaterThan(0);
     expect(parsed.agentReason).toContain('pemeriksaan aturan');
     expect(parsed.context.complianceVerdict).not.toBeNull();

@@ -26,6 +26,7 @@
 import {
   formatRupiah,
   serializeRupiah,
+  type ApprovalPayload,
   type ComplianceVerdict,
   type G1ApprovalPayload,
   type G1PayloadLine,
@@ -61,7 +62,15 @@ export interface G1PayloadInput {
 }
 
 export interface BuiltApprovalPayload {
-  payload: G1ApprovalPayload;
+  /**
+   * The payload, whichever gate built it.
+   *
+   * Widened from G1 when G2 arrived: `ApprovalPayloadRegistry` hands whatever a
+   * builder produced to the service, which hashes it without caring which gate
+   * it is. A builder that had to lie about its own payload's type to fit here
+   * would be a builder whose gate the compiler could not check.
+   */
+  payload: ApprovalPayload;
   summary: string;
 }
 
@@ -117,7 +126,9 @@ function toPayloadOrder(
  * be a card that lies, and the only way to keep them in step is to compute both
  * from the same list in the same breath (FRONTEND.md §5.1).
  */
-export function buildG1Payload(input: G1PayloadInput): BuiltApprovalPayload {
+export function buildG1Payload(
+  input: G1PayloadInput,
+): { payload: G1ApprovalPayload; summary: string } {
   if (input.drafts.length === 0) {
     throw new ApprovalError(
       'APPROVAL_TARGET_EMPTY',

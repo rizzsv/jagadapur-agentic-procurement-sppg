@@ -114,8 +114,15 @@ export class ApprovalService {
       auditData: {
         gate: args.gate,
         payloadHash,
-        orderCount: built.payload.orderCount,
-        totalRupiah: built.payload.grandTotalRupiah,
+        // A G1 approval is about orders and a G2 approval is about findings, so
+        // the trail counts whichever one it is rather than forcing both into a
+        // single pair of fields that would be wrong for one of them.
+        ...(built.payload.gate === 'G1'
+          ? {
+              orderCount: built.payload.orderCount,
+              totalRupiah: built.payload.grandTotalRupiah,
+            }
+          : { exceptionCount: built.payload.exceptionCount }),
         requiredRoles: [...requiredRoles],
         complianceVerdict: built.compliance.verdict,
         expiresAt: approvalExpiresAt(createdAt).toISOString(),
