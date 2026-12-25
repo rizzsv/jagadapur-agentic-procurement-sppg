@@ -13,7 +13,7 @@ import type { PaymentResult, PurchaseOrderAck, RfqResponse } from '@dapurjaga/sh
  * A second instance would have a second copy of this store and could acknowledge
  * the same PO twice; that is listed as an assumption on the PR.
  *
- * `reset()` is what `/demo/reset` (T-56) will call, so a demo can be run twice
+ * `reset()` is what `/demo/reset` (KAN-45) calls, so a demo can be run twice
  * in a row without a redeploy.
  */
 @Injectable()

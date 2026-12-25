@@ -14,9 +14,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PeriodDashboardSchema, type PeriodDashboard } from '@dapurjaga/shared';
 
+import { DemoClock } from '../../config/demo-clock.js';
 import { RulesService } from '../rules/rules.service.js';
 
-import { DashboardClock } from './dashboard.clock.js';
 import { DashboardRepository } from './dashboard.repository.js';
 import { buildPeriodDashboard, type DashboardPeriodRow } from './domain/period-dashboard.js';
 
@@ -25,7 +25,7 @@ export class DashboardService {
   public constructor(
     private readonly repository: DashboardRepository,
     private readonly rules: RulesService,
-    private readonly clock: DashboardClock,
+    private readonly clock: DemoClock,
   ) {}
 
   public async activePeriod(sppgId: string): Promise<PeriodDashboard> {

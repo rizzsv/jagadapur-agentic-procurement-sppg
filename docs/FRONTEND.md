@@ -62,7 +62,7 @@ DEMO_AS_OF=2027-01-03 DEMO_ENDPOINTS=true pnpm --filter @dapurjaga/api run dev
 
 Dua env itu yang penting:
 
-- **`DEMO_AS_OF=2027-01-03`** — tanpa ini dashboard benar tetapi kosong. Data demo memasak di Januari 2027, jadi pada "hari ini" yang sungguhan seluruh periode aktif ada di masa depan dan `nextServiceDate` jadi `null`. Dengan ini, 4 Januari terbaca sebagai besok.
+- **`DEMO_AS_OF=2027-01-03`** — tanpa ini dashboard benar tetapi kosong. Data demo memasak di Januari 2027, jadi pada "hari ini" yang sungguhan seluruh periode aktif ada di masa depan dan `nextServiceDate` jadi `null`. Dengan ini, 4 Januari terbaca sebagai besok. Untuk **menjalankan agen**, pakai `2027-01-04`: pada 3 Januari pemasok tiruan yang menjawab terlalu sedikit dan run berhenti `INFEASIBLE` (INFRA.md §2).
 - **`DEMO_ENDPOINTS=true`** — menyalakan `GET /api/v1/demo/agent-run-sample/stream`, yang memutar ulang stream run sungguhan tanpa kunci Gemini. Mati secara bawaan dan **404 saat mati**, jadi kalau route-nya tidak ketemu, itu env-nya.
 
 `WEB_ORIGINS` tidak perlu diisi: bawaannya `http://localhost:3000`, dan itu memang port `pnpm dev` di `apps/web`. `JWT_SECRET` juga tidak perlu — di luar production API memakai kunci pengembangan yang bukan rahasia dan memperingatkannya di log.

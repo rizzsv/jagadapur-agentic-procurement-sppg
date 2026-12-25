@@ -98,3 +98,5 @@ Ketiga langkah ini ada sebagai test integrasi (`src/test/audit-chain.int-spec.ts
 | Secret bocor ke repo | Rotasi secret di Secret Manager **dulu**, baru bersihkan riwayat; redeploy |
 | API key Gemini disalahgunakan | Cabut key, buat baru, isi ulang (boleh setelah freeze) |
 | Data demo dirusak pengunjung | `demo:reset` |
+| Pengunjung menekan `POST /demo/reset` di tengah demo | Route tidak ada kecuali `DEMO_ENDPOINTS=true`, butuh `KEPALA_SPPG`, satu kali per 30 detik. **Peran bukan pagar yang kuat**: login demo terbuka untuk siapa pun (ADR-006). Nyalakan hanya selama dibutuhkan; di luar itu pakai CLI |
+| `demo:reset` diarahkan ke database yang salah | CLI menolak kecuali `DEMO_RESET_CONFIRM` sama persis dengan host tujuan; URL dan password tidak pernah dicetak |

@@ -20,15 +20,3 @@ export const WIB_OFFSET_MS = 7 * 3_600_000;
 export function wibDateOf(instant: Date): string {
   return new Date(instant.getTime() + WIB_OFFSET_MS).toISOString().slice(0, 10);
 }
-
-/**
- * Midday WIB on the given date, as a UTC instant.
- *
- * Midday rather than midnight so the instant is unambiguously *inside* the day
- * it names, whichever direction anything downstream shifts it. `DEMO_AS_OF` is
- * a calendar day — it answers "which day is it" — and pinning it to a boundary
- * would make the answer depend on an hour the question does not have.
- */
-export function middayWibAsUtc(isoDate: string): Date {
-  return new Date(Date.parse(`${isoDate}T12:00:00.000Z`) - WIB_OFFSET_MS);
-}

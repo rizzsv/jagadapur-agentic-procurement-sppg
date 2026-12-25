@@ -19,7 +19,7 @@ export class MockRuntime {
     @Inject(MOCK_CLOCK_PORT) private readonly clock: MockClockPort,
   ) {}
 
-  /** The run's clock, never `Date.now()` directly: a replay has to match. */
+  /** The demo's clock, never `Date.now()` directly: a replay has to match. */
   public now(): Date {
     return this.clock.now();
   }

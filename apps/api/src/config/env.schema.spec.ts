@@ -151,6 +151,12 @@ describe('parseEnv', () => {
       /DEMO_AS_OF/,
     );
     expect(() => parseEnv({ ...validEnv, DEMO_AS_OF: '3 Januari 2027' })).toThrow(/DEMO_AS_OF/);
+    // The right shape, and still not a day anybody has.
+    expect(() => parseEnv({ ...validEnv, DEMO_AS_OF: '2027-02-30' })).toThrow(/DEMO_AS_OF/);
+  });
+
+  it('should read an empty DEMO_AS_OF, as .env.example ships it, as unset', () => {
+    expect(parseEnv({ ...validEnv, DEMO_AS_OF: '' }).DEMO_AS_OF).toBeUndefined();
   });
 
   it('should reject a JWT_SECRET shorter than 32 characters', () => {

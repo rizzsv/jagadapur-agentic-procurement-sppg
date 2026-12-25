@@ -47,7 +47,7 @@ function input(overrides: Partial<BuildDashboardInput> = {}): BuildDashboardInpu
     budgetPerPortionRupiah: BUDGET_PER_PORTION,
     maxPortionsPerDay: 3_000,
     lastRun: null,
-    // Midday WIB on 3 January, which is 05:00 UTC: the demo's `DEMO_AS_OF`.
+    // Midday WIB on 3 January, which is 05:00 UTC.
     asOf: new Date('2027-01-03T05:00:00.000Z'),
     ...overrides,
   };

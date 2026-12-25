@@ -7,7 +7,7 @@ import {
 } from '@dapurjaga/shared';
 
 import { SUPPLIER_PORTAL_PORT, type SupplierPortalPort } from '../mock/domain/ports.js';
-import type { ToolContext } from '../tools/domain/context.js';
+import { recordedAtOf, type ToolContext } from '../tools/domain/context.js';
 
 import { jakartaCalendarDate } from './domain/rfq-day.js';
 import {
@@ -208,7 +208,8 @@ export class QuoteService {
       // sent (T-34). Null when a script or a human called the tool.
       agentRunId: ctx.runId,
       supplierCode: supplier.code,
-      occurredAt: ctx.asOf,
+      askedAt: ctx.asOf,
+      occurredAt: recordedAtOf(ctx),
       items: items.map((ingredient) => ({ ingredientId: ingredient.id, unit: ingredient.unit })),
     };
     // A day this run already claimed may still take commodities it has not

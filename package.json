@@ -18,6 +18,7 @@
     "test": "pnpm -r --sequential run test",
     "build": "pnpm -r --sequential run build",
     "prisma:validate": "pnpm --filter @dapurjaga/api prisma:validate",
+    "demo:reset": "pnpm --filter @dapurjaga/api demo:reset",
     "dev:api": "pnpm --filter @dapurjaga/api dev",
     "dev:web": "pnpm --filter @dapurjaga/web dev"
   },

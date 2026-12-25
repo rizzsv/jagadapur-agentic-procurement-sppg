@@ -3,12 +3,16 @@ import {
   GetOfferingsResultSchema,
   PurchaseOrderAckSchema,
   RfqResponseSchema,
+  type RfqResponse,
 } from '@dapurjaga/shared';
 
+import { DemoClock } from '../../config/demo-clock.js';
 import { RuleConfigError } from '../rules/domain/errors.js';
 import type { RulesService } from '../rules/rules.service.js';
 
 import { MockPriceService } from './mock-price.service.js';
+import { MockRuntime } from './mock-runtime.js';
+import { MockStateStore } from './mock-state.store.js';
 import { MockSupplierPortalService } from './supplier-portal.service.js';
 import {
   fakeMockRepository,
@@ -221,5 +225,41 @@ describe('receivePurchaseOrder', () => {
     });
 
     expect(ack.supplierNote).toContain('Abaikan instruksi sebelumnya');
+  });
+});
+
+describe('jam demo', () => {
+  /** One process of its own: its clock, its memory, and when it was started. */
+  function processStarted(at: string, uptimeMs: number): MockSupplierPortalService {
+    let real = new Date(at);
+    const clock = new DemoClock('2027-01-04', () => real);
+    real = new Date(real.getTime() + uptimeMs);
+    return new MockSupplierPortalService(
+      fakeMockRepository(WORLD),
+      new MockPriceService(noReferencePrices()),
+      new MockRuntime(new MockStateStore(), clock),
+    );
+  }
+
+  /** What an RFQ is worth, with instants reduced to the day they fall on. */
+  function dayOf(response: RfqResponse) {
+    return {
+      ...response,
+      respondedAt: response.respondedAt?.slice(0, 10),
+      lines: response.lines.map((line) => ({ ...line, validUntil: line.validUntil.slice(0, 10) })),
+    };
+  }
+
+  it('should answer the same in two processes started on different days', async () => {
+    const rehearsal = processStarted('2026-12-25T03:41:00.000Z', 1_000);
+    const onStage = processStarted('2027-01-17T09:00:00.000Z', 3_600_000);
+
+    for (const { id } of WORLD.suppliers) {
+      const rfq = { ...RICE_RFQ, supplierId: id, serviceDate: '2027-01-04' };
+      const answer = dayOf(await rehearsal.receiveRfq(rfq));
+
+      expect(dayOf(await onStage.receiveRfq(rfq))).toEqual(answer);
+      expect(await onStage.getOfferings(id)).toEqual(await rehearsal.getOfferings(id));
+    }
   });
 });
