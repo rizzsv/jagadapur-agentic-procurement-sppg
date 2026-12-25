@@ -26,6 +26,7 @@
 | `GEMINI_FALLBACK_MODEL` | api | tidak | `gemini-3.5-flash-lite`. Harus beda dari `GEMINI_MODEL`; kalau sama, API memberi WARN saat start dan tidak ada cadangan |
 | `GEMINI_THINKING_LEVEL` | api | tidak | `minimal` / `low` / `medium` / `high` / `xhigh`, default `low`. Dikirim sebagai `thinkingConfig.thinkingLevel`. gemini-3 berpikir dinamis kalau tidak diberi tahu, dan giliran rencana pertama di run live memakan 163 detik untuk 1.776 token masuk — PRD meminta menu→G1 di bawah lima menit untuk delapan giliran (KAN-21) |
 | `GEMINI_TIMEOUT_MS` | api | tidak | `45000`. Batas satu panggilan model; yang lewat dibatalkan dan dihitung `SERVER_ERROR`, jadi tangga coba-ulang dan model cadangan mengambil alih. Sisa waktu run selalu menang kalau lebih pendek |
+| `GEMINI_INPUT_TPM_BUDGET` | api | tidak | `200000`. Token input per menit per model yang boleh dikirim; giliran yang melewatinya menunggu dulu. Sengaja di bawah kuota gratis 250.000 karena ukurannya perkiraan (KAN-24) |
 | `AGENT_MODE` | api | tidak | `live` / `replay` / `manual` (AI_AGENT.md §8). Dua yang terakhir tidak memanggil Gemini |
 | `REPLAY_SOURCE_RUN_ID` | api | tidak | Run yang diputar ulang saat `AGENT_MODE=replay`. Kosong = run live terakhir dapur itu yang mencapai G1 |
 | `AGENT_MAX_TOOL_CALLS` | api | tidak | `40` — batas panggilan tool per run |
@@ -127,7 +128,7 @@ Auth GitHub → GCP: Workload Identity Federation **[Usulan]**; jangan simpan JS
 | Gejala | Langkah |
 |---|---|
 | App lambat pertama kali dibuka | Cold start Cloud Run/Neon → panggil `/health`, tunggu, coba lagi |
-| Gemini 429 kuota per menit | Tidak perlu apa-apa: adapter menunggu (maks. 60 detik) lalu mencoba lagi, dan pindah ke model cadangan kalau masih 429. Lama tunggunya di log dan di `AgentStep.quotaWaitMs` |
+| Gemini 429 kuota per menit | Tidak perlu apa-apa: adapter menunggu (maks. 60 detik sekali tunggu, 3 kali per giliran) lalu mencoba lagi, dan pindah ke model cadangan kalau model utama masih 429. Lama tunggunya di log dan di `AgentStep.quotaWaitMs`. Kalau sering terjadi, turunkan `GEMINI_INPUT_TPM_BUDGET` |
 | Gemini 429 kuota harian, 5xx, atau masih gagal sesudah menunggu | Cek kuota & billing. Untuk demo: `AGENT_MODE=manual`, atau `replay` kalau ada run live yang mencapai G1 |
 | Replay berhenti `REPLAY_DIVERGED` | Data berubah sejak direkam. Pilih run lain lewat `REPLAY_SOURCE_RUN_ID`, atau pakai `manual` |
 | Data demo berantakan | `POST /demo/reset` atau `pnpm demo:reset` (TESTING.md §5). Jangan saat ada run yang masih jalan |
