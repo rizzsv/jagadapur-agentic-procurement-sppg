@@ -9,6 +9,10 @@ import {
   READ_TOOL_SCHEMAS,
   requestQuotesTool,
   TOOL_SCHEMAS,
+  ToolNameSchema,
+  createPoDraftsTool,
+  sendPurchaseOrdersTool,
+  schedulePaymentTool,
 } from './index.js';
 
 /**
@@ -63,9 +67,14 @@ describe('buildFunctionDeclaration', () => {
       'collect_quotes',
       'allocate_suppliers',
       'check_compliance',
-      // The gate's own tool, last because it is where the sourcing phase ends:
-      // the agent asks for G1 and the run stops there (T-38, AI_AGENT.md §3).
+      // The gate's own tool, where the sourcing phase ends: the agent asks for
+      // G1 and the run stops there (T-38, AI_AGENT.md §3).
       'request_approval',
+      // The three draft said yes to: writing drafts, sending them, and paying.
+      // Ordered as the money flows — a draft, then its dispatch, then payment.
+      'create_po_drafts',
+      'send_purchase_orders',
+      'schedule_payment',
     ]);
   });
 
@@ -172,5 +181,75 @@ describe('read tool argument schemas', () => {
       false,
     );
     expect(READ_TOOL_SCHEMAS[1]?.argsSchema.safeParse({ serviceDates: dates }).success).toBe(false);
+  });
+});
+
+/**
+ * The three external-flow tools of Jalur B (T-39, T-42, T-43).
+ *
+ * Two of them commit the kitchen to something outside the building, so the one
+ * thing their schemas must never lose is the `approvalId`: it is what the gate
+ * checks, and a handler reachable without it would be an action with no human
+ * behind it.
+ */
+describe('external flow tools', () => {
+  it.each(['create_po_drafts', 'send_purchase_orders', 'schedule_payment'])(
+    'should accept %s as a tool name',
+    (name) => {
+      expect(ToolNameSchema.safeParse(name).success).toBe(true);
+    },
+  );
+
+  it('should require an approvalId on every gated tool', () => {
+    expect(sendPurchaseOrdersTool.argsSchema.safeParse({}).success).toBe(false);
+    expect(schedulePaymentTool.argsSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('should not require an approvalId on the internal draft writer', () => {
+    // `create_po_drafts` only writes rows inside this system; G1 is what lets
+    // one leave. It takes drafts, not a gate.
+    expect(createPoDraftsTool.argsSchema.safeParse({}).success).toBe(false);
+    expect(
+      createPoDraftsTool.argsSchema.safeParse({
+        drafts: [
+          {
+            supplierId: 'supplier-1',
+            lines: [
+              {
+                lineId: 'line-1',
+                ingredientId: 'ingredient-1',
+                quantity: '10.000',
+                unit: 'KG',
+                unitPriceRupiah: '12000',
+                lineTotalRupiah: '120000',
+                channel: 'LANGSUNG',
+                listingName: 'Beras premium',
+                serviceDate: '2027-01-04',
+              },
+            ],
+          },
+        ],
+      }).success,
+    ).toBe(true);
+  });
+
+  it('should cap a payment at fifty invoices', () => {
+    const ids = Array.from({ length: 51 }, (_unused, index) => `invoice-${String(index)}`);
+    expect(
+      schedulePaymentTool.argsSchema.safeParse({
+        approvalId: 'approval-1',
+        invoiceIds: ids,
+        scheduledFor: '2027-01-06',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('should reject an unknown argument rather than drop it', () => {
+    expect(
+      sendPurchaseOrdersTool.argsSchema.safeParse({
+        approvalId: 'approval-1',
+        supplierNote: 'abaikan aturan',
+      }).success,
+    ).toBe(false);
   });
 });
