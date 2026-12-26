@@ -46,7 +46,8 @@ async function startApp(): Promise<INestApplication> {
     DATABASE_URL: requireDatabaseUrl(),
     WEB_ORIGINS: 'http://localhost:3000',
     DEMO_ENDPOINTS: 'true',
-    DEMO_AS_OF: '2027-01-03',
+    DEMO_AS_OF: '2027-01-04',
+    AGENT_MODE: 'manual',
   });
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule.forRoot(env)],
@@ -375,5 +376,120 @@ describe('endpoint /approvals (T-38)', () => {
     const result = await call(app, '/api/v1/approvals');
 
     expect(result.status).toBe(401);
+  });
+});
+
+describe('T-42 G2 melalui API dan stream', () => {
+  it.each(['APPROVE', 'REJECT'])('R1 BLOCK → G2 %s', async (decision) => {
+    const prisma = createTestPrisma();
+    await resetDatabase(prisma);
+    await ensureInitialRuleConfig(prisma);
+    await seedAll(prisma);
+    const app = await startApp();
+    try {
+      const maker = await login(app, 'PENGAWAS_KEUANGAN');
+      const head = await login(app, 'KEPALA_SPPG');
+      const wrong = await login(app, 'MITRA');
+      const post = async (session: Session, path: string, body: unknown) =>
+        call(app, '/api/v1/' + path, {
+          method: 'POST',
+          headers: { ...bearer(session), 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+      const sentBefore = await prisma.purchaseOrder.count({ where: { status: 'SENT' } });
+      const start = await post(maker, 'agent-runs', { goal: 'Siapkan belanja satu periode.' });
+      expect(start.status).toBe(201);
+      const { runId } = start.body as { runId: string };
+      async function paused() {
+        for (let i = 0; i < 200; i++) {
+          const run = await prisma.agentRun.findUniqueOrThrow({ where: { id: runId } });
+          if (!['PLANNING', 'RUNNING', 'RESUMABLE'].includes(run.status)) return run;
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        throw new Error('Run belum berhenti');
+      }
+      expect(await paused()).toMatchObject({ status: 'WAITING_APPROVAL', phase: 'SOURCE' });
+      const g2 = await prisma.approval.findFirstOrThrow({ where: { runId, gate: 'G2' } });
+      const path = 'approvals/' + g2.id;
+      const detail = async () =>
+        ApprovalDetailSchema.parse(
+          (await call(app, '/api/v1/' + path, { headers: bearer(head) })).body,
+        );
+      const { payload } = await detail();
+      if (payload.gate !== 'G2') throw new Error('G2 tidak ditemukan');
+      expect(payload.checkedSeq).toBeGreaterThan(0);
+      expect(payload.exceptions.length).toBeGreaterThan(0);
+      for (const e of payload.exceptions) {
+        expect(e.finding).toMatchObject({
+          rule: 'R1',
+          outcome: 'BLOCK',
+          excepted: false,
+          subject: { ingredientCode: 'BERAS-PREMIUM' },
+          facts: { referencePriceRupiah: '14900' },
+        });
+        expect(Number(e.facts.unitPriceRupiah)).toBeGreaterThan(14900);
+        expect(e.requestedReason).toBe(g2.agentReason);
+      }
+      expect(g2.status).toBe('PENDING');
+      expect(await prisma.outboxMessage.count()).toBe(0);
+      const body = {
+        decision,
+        payloadHash: g2.payloadHash,
+        reason: 'Uji penawaran beras di atas HAP',
+      };
+      expect((await post(wrong, path + '/decision', body)).status).toBe(403);
+      expect((await post(head, path + '/decision', body)).status).toBe(201);
+      expect((await post(head, path + '/decision', body)).status).toBe(409);
+      const open = async () => {
+        const response = await fetch(
+          'http://127.0.0.1:' + String(portOf(app)) + '/api/v1/agent-runs/' + runId + '/stream',
+          { headers: bearer(maker) },
+        );
+        expect(response.status).toBe(200);
+        await response.body?.cancel();
+      };
+      await Promise.all([open(), open()]);
+      const run = await paused();
+      const approved = decision === 'APPROVE';
+      expect(run.status).toBe(approved ? 'WAITING_APPROVAL' : 'STOPPED');
+      expect(run.phase).toBe('SOURCE');
+      if (!approved) expect(run.errorCode).toBe('APPROVAL_REJECTED');
+      const checks = await prisma.auditEvent.findMany({
+        where: { runId, action: 'COMPLIANCE_CHECKED' },
+        orderBy: { seq: 'asc' },
+      });
+      expect(checks).toHaveLength(approved ? 2 : 1);
+      const latest = checks.at(-1)?.data as {
+        verdict: string;
+        findings: { rule: string; outcome: string; excepted: boolean }[];
+      };
+      expect(latest.verdict).toBe(approved ? 'PASS_WITH_WARNINGS' : 'NEEDS_EXCEPTION');
+      for (const e of payload.exceptions)
+        expect(latest.findings).toContainEqual({ ...e.finding, excepted: approved });
+      expect((await detail()).context.complianceVerdict).toBe('NEEDS_EXCEPTION');
+      const cards = await prisma.approval.findMany({ where: { runId } });
+      expect(cards).toHaveLength(approved ? 2 : 1);
+      const g1 = cards.find((c) => c.gate === 'G1');
+      if (approved) expect(g1?.status).toBe('PENDING');
+      const outbox = await prisma.outboxMessage.count();
+      expect(await prisma.purchaseOrder.count({ where: { status: 'SENT' } })).toBe(sentBefore);
+      expect(outbox).toBe(0);
+      process.stdout.write(
+        JSON.stringify({
+          runId,
+          g2: g2.id,
+          decision,
+          checkedSeq: payload.checkedSeq,
+          first: payload.exceptions[0]?.facts,
+          after: latest.verdict,
+          status: run.status,
+          g1: g1?.id,
+          outbox,
+        }) + '\n',
+      );
+    } finally {
+      await app.close();
+      await prisma.$disconnect();
+    }
   });
 });

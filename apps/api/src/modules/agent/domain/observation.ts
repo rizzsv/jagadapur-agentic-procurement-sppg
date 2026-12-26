@@ -206,7 +206,7 @@ export function approvalDecisionObservation(decision: {
 }): LlmContent {
   if (decision.approved) {
     return toUserTextContent(
-      `${decision.gate} disetujui, approvalId ${decision.approvalId}. ${sendOrdersInstruction(decision.approvalId)}`,
+      `${decision.gate} disetujui, approvalId ${decision.approvalId}. ${decision.gate === 'G1' ? sendOrdersInstruction(decision.approvalId) : 'Tetap di SOURCE. Jalankan check_compliance lagi tanpa poDraftIds. Minta G1 hanya bila lolos.'}`,
     );
   }
   const reason = (decision.reason ?? 'tidak disebutkan')

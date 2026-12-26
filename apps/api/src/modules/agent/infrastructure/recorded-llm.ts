@@ -122,7 +122,16 @@ function toRecording(steps: readonly RecordedStep[]): RecordedTurn[] {
       );
     }
     turns.push({ ...step, content });
-    if (step.toolName === 'request_approval' && !step.isError) {
+    if (
+      step.toolName === 'request_approval' &&
+      !step.isError &&
+      !(
+        step.args &&
+        typeof step.args === 'object' &&
+        'gate' in step.args &&
+        step.args.gate === 'G2'
+      )
+    ) {
       break;
     }
   }

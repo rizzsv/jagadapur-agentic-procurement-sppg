@@ -12,7 +12,11 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { z } from 'zod';
-import { ApprovalPayloadSchema } from '@dapurjaga/shared';
+import {
+  ApprovalPayloadSchema,
+  ComplianceSummarySchema,
+  PurchaseOrderLinesSchema,
+} from '@dapurjaga/shared';
 import { hashPayload } from '../../common/hashing/payload-hash.js';
 import {
   G1ApprovalPayloadSchema,
@@ -966,12 +970,132 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
   // kembali dari payload. Hanya jalur HTTP-di-atas-Postgres ini yang menyentuh
   // keduanya.
   describe('G2', () => {
+    const ask = (gate: 'G1' | 'G2') =>
+      tools.runTool(
+        'request_approval',
+        { gate, reason: 'Pertahankan alokasi untuk memenuhi kebutuhan layanan.' },
+        ctx,
+      );
+    async function check() {
+      return ComplianceSummarySchema.parse(
+        unwrap(await tools.runTool('check_compliance', { phase: 'SOURCE' }, ctx)),
+      );
+    }
+    async function forbidLine() {
+      const draft = await prisma.purchaseOrder.findFirstOrThrow({
+        where: { periodId, status: 'DRAFT' },
+      });
+      const lines = PurchaseOrderLinesSchema.parse(draft.lines);
+      await prisma.purchaseOrder.update({
+        where: { id: draft.id },
+        data: {
+          lines: lines.map((line, i) => (i === 0 ? { ...line, listingName: 'Minyakita' } : line)),
+        },
+      });
+    }
+    async function approveException() {
+      const { approvalId, payloadHash } = unwrap(await ask('G2')) as {
+        approvalId: string;
+        payloadHash: string;
+      };
+      await approvalService.decide({
+        approvalId,
+        user: dimas,
+        body: { decision: 'APPROVE', payloadHash },
+      });
+      return approvalId;
+    }
+    it('WARN tanpa acuan dan R4 REJECT tidak dapat diajukan langsung, draf berubah membatalkan pemeriksaan', async () => {
+      await startRun();
+      await sourceUntilDrafts();
+      expect(
+        (await check()).findings.some(
+          (f) => f.code === 'NO_REFERENCE_PRICE' && f.outcome === 'WARN',
+        ),
+      ).toBe(true);
+      expect(await ask('G2')).toMatchObject({ ok: false, error: { code: 'RULE_NOT_EXCEPTABLE' } });
+      await forbidLine();
+      for (const gate of ['G1', 'G2'] as const)
+        expect(await ask(gate)).toMatchObject({
+          ok: false,
+          error: { code: 'COMPLIANCE_REQUIRED' },
+        });
+      expect((await check()).findings).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ rule: 'R4', outcome: 'REJECT', excepted: false }),
+        ]),
+      );
+      expect(await ask('G2')).toMatchObject({ ok: false, error: { code: 'RULE_NOT_EXCEPTABLE' } });
+      expect(await ask('G1')).toMatchObject({ ok: false, error: { code: 'COMPLIANCE_REQUIRED' } });
+    });
+    it.each([true, false])(
+      'G2 hanya berlaku untuk temuan R1 yang ditandatangani, dengan R4 %s',
+      async (mixed) => {
+        await startRun();
+        await sourceUntilDrafts({ compliance: false });
+        if (mixed) await forbidLine();
+        const where = { ingredient: { code: 'AYAM-KARKAS' } };
+        await prisma.referencePrice.updateMany({ where, data: { priceRupiah: 10000n } });
+        await check();
+        const id = await approveException();
+        const { payload } = await approvalService.findDetail(id, dimas);
+        if (payload.gate !== 'G2') throw new Error('G2 tidak ditemukan');
+        expect(new Set(payload.exceptions.map((e) => e.rule))).toEqual(new Set(['R1']));
+        const after = await check();
+        expect(after.findings.find((f) => f.code === 'PRICE_ABOVE_HAP')?.excepted).toBe(true);
+        if (mixed) {
+          expect(after.findings.find((f) => f.rule === 'R4')).toMatchObject({
+            outcome: 'REJECT',
+            excepted: false,
+          });
+          expect(after.verdict).toBe('BLOCKED');
+          expect(await ask('G1')).toMatchObject({
+            ok: false,
+            error: { code: 'COMPLIANCE_REQUIRED' },
+          });
+        }
+        const original = ctx;
+        await startRun();
+        expect((await check()).findings.some((f) => f.excepted)).toBe(false);
+        ctx = original;
+        await expect(
+          approvalService.findDetail(id, { ...dimas, sppgId: 'dapur-lain' }),
+        ).rejects.toMatchObject({ status: 404 });
+        await prisma.referencePrice.updateMany({ where, data: { priceRupiah: 11000n } });
+        expect((await check()).findings.find((f) => f.code === 'PRICE_ABOVE_HAP')?.excepted).toBe(
+          false,
+        );
+        await prisma.referencePrice.updateMany({ where, data: { priceRupiah: 10000n } });
+        await check();
+        const draft = await prisma.purchaseOrder.findUniqueOrThrow({
+          where: { id: payload.exceptions[0]?.subject.poDraftId ?? '' },
+        });
+        const lines = PurchaseOrderLinesSchema.parse(draft.lines);
+        await prisma.purchaseOrder.update({
+          where: { id: draft.id },
+          data: { lines: lines.map((l) => ({ ...l, unitPriceRupiah: '60000' })) },
+        });
+        expect(await ask('G1')).toMatchObject({
+          ok: false,
+          error: { code: 'COMPLIANCE_REQUIRED' },
+        });
+        expect((await check()).findings.find((f) => f.code === 'PRICE_ABOVE_HAP')?.excepted).toBe(
+          false,
+        );
+        expect((await approvalService.findDetail(id, dimas)).payload).toEqual(payload);
+      },
+    );
     /** A run whose last check produced these findings, with one exception. */
     async function requestG2(reason: string): Promise<{ approvalId: string; payload: unknown }> {
       // `request_approval` refuses outside a run, and the approval row names the
       // run it belongs to — so the run has to exist before the gate can open.
       await startRun();
-      await sourceUntilDrafts({ compliance: true });
+      await sourceUntilDrafts({ compliance: false });
+      await prisma.referencePrice.updateMany({
+        where: { ingredient: { code: 'AYAM-KARKAS' } },
+        data: { priceRupiah: 10000n },
+      });
+      unwrap(await tools.runTool('check_compliance', { phase: 'SOURCE' }, ctx));
       const result = unwrap(
         await tools.runTool(
           'request_approval',

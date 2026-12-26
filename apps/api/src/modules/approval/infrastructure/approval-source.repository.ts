@@ -36,6 +36,7 @@ export interface ComplianceSnapshot {
   findings: RuleResult[];
   /** The audit sequence number of the check, for a payload built against it. */
   seq: number | null;
+  draftHash?: string | undefined;
 }
 
 /**
@@ -48,6 +49,7 @@ export interface ComplianceSnapshot {
  */
 const ComplianceEventDataSchema = z.looseObject({
   phase: z.string(),
+  draftHash: z.string().optional(),
   verdict: ComplianceVerdictSchema,
   failedRules: z.array(RuleCodeSchema).default([]),
   /**
@@ -118,7 +120,7 @@ export class ApprovalSourceRepository {
     tx: ApprovalTx | undefined;
     periodId: string;
     targetIds: readonly string[] | undefined;
-  }): Promise<G1DraftOrder[]> {
+  }): Promise<(G1DraftOrder & { supplierId: string; supplierIsLocal: boolean })[]> {
     if (request.tx !== undefined) {
       await this.lockDrafts(request.tx, request.periodId, request.targetIds);
     }
@@ -136,13 +138,16 @@ export class ApprovalSourceRepository {
         number: true,
         totalRupiah: true,
         lines: true,
-        supplier: { select: { code: true, name: true } },
+        supplierId: true,
+        supplier: { select: { isLocal: true, code: true, name: true } },
       },
     });
 
     return rows.map((row) => ({
       id: row.id,
       number: row.number,
+      supplierId: row.supplierId,
+      supplierIsLocal: row.supplier.isLocal,
       supplierCode: row.supplier.code,
       supplierName: row.supplier.name,
       totalRupiah: row.totalRupiah,
@@ -188,13 +193,13 @@ export class ApprovalSourceRepository {
   public async findLastComplianceCheck(
     runId: string,
     phase: 'SOURCE' | 'SETTLE' = 'SOURCE',
-    options: { tx?: ApprovalTx | undefined; maxSeq?: number | undefined } = {},
+    options: { tx?: ApprovalTx | undefined; checkedSeq?: number | undefined } = {},
   ): Promise<ComplianceSnapshot> {
     const rows = await this.client(options.tx).auditEvent.findMany({
       where: {
         runId,
         action: 'COMPLIANCE_CHECKED',
-        ...(options.maxSeq === undefined ? {} : { seq: { lte: options.maxSeq } }),
+        ...(options.checkedSeq === undefined ? {} : { seq: options.checkedSeq }),
       },
       orderBy: { seq: 'desc' },
       select: { data: true, occurredAt: true, seq: true },
@@ -209,6 +214,7 @@ export class ApprovalSourceRepository {
           checkedAt: row.occurredAt,
           findings: parsed.data.findings,
           seq: row.seq,
+          draftHash: parsed.data.draftHash,
         };
       }
     }

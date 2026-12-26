@@ -225,19 +225,15 @@ describe('mode agen tanpa Gemini', () => {
       expect(await stack.audit.verifyActive()).toMatchObject({ valid: true });
     });
 
-    it('berhenti RULE_FAILED tanpa putaran perbaikan', async () => {
+    it('menunggu G2 untuk R1 di atas HET', async () => {
       // A whole period cannot pass: one rice is above its ceiling on every
       // offer, which is an exception (G2) and not something to allocate around.
       const { runId, outcome } = await runIn('manual', { goal: 'Siapkan belanja satu periode.' });
-
-      expect(outcome.status).toBe('STOPPED');
-      expect(outcome.summary).toContain('BERAS-PREMIUM');
-      const run = await prisma.agentRun.findUniqueOrThrow({
-        where: { id: runId },
-        include: { steps: { where: { toolName: 'allocate_suppliers' } } },
+      expect(outcome.status).toBe('WAITING_APPROVAL');
+      expect(await prisma.approval.findFirst({ where: { runId } })).toMatchObject({
+        gate: 'G2',
+        status: 'PENDING',
       });
-      expect(run.errorCode).toBe('RULE_FAILED');
-      expect(run.steps).toHaveLength(1);
     });
 
     it('mengirim semua PO sesudah G1 disetujui, lalu selesai', async () => {

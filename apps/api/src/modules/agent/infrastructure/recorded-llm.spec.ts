@@ -170,3 +170,14 @@ describe('RecordedLlm', () => {
     expect(asked).toEqual([]);
   });
 });
+
+it('membaca langkah pemeriksaan sesudah G2 dalam rekaman', async () => {
+  const steps = [
+    turn('TOOL_CALL', 'request_approval', { args: { gate: 'G2' } }),
+    turn('TOOL_CALL', 'check_compliance'),
+  ].map((step, sequence) => ({ ...step, sequence }));
+  const { llm } = llmWith({ steps });
+  expect(
+    (await llm.generate(request({ turnIndex: 1, model: PINNED }))).functionCalls[0]?.name,
+  ).toBe('check_compliance');
+});

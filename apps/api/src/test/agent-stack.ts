@@ -10,6 +10,7 @@ import { ApprovalService } from '../modules/approval/application/approval.servic
 import {
   ApprovalPayloadRegistry,
   G1PayloadBuilder,
+  G2PayloadBuilder,
 } from '../modules/approval/application/payload-builder.js';
 import { ApprovalSourceRepository } from '../modules/approval/infrastructure/approval-source.repository.js';
 import { ApprovalRepository } from '../modules/approval/infrastructure/approval.repository.js';
@@ -81,7 +82,10 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
   const approvalSource = new ApprovalSourceRepository(db);
   const approvalRepository = new ApprovalRepository(db, audit);
   const support = new ApprovalSupport(
-    new ApprovalPayloadRegistry({ G1: new G1PayloadBuilder(approvalSource) }),
+    new ApprovalPayloadRegistry({
+      G1: new G1PayloadBuilder(approvalSource),
+      G2: new G2PayloadBuilder(approvalSource),
+    }),
     new AgentEventBus(() => undefined),
     clock,
   );

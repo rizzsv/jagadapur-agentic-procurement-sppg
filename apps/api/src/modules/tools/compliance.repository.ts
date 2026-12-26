@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   GoodsReceiptLinesSchema,
+  G2ApprovalPayloadSchema,
   PurchaseOrderLinesSchema,
   RuleCodeSchema,
   RuleSubjectSchema,
@@ -12,6 +13,10 @@ import { z } from 'zod';
 
 import type { RuleResult } from '@dapurjaga/shared';
 
+import { hashPayload } from '../../common/hashing/payload-hash.js';
+import { ApprovalSourceRepository } from '../approval/infrastructure/approval-source.repository.js';
+import { buildG2Payload } from '../approval/domain/g2-payload.js';
+import type { ToolContext } from './domain/context.js';
 import { AuditService } from '../audit/application/audit.service.js';
 import type { AuditDataValue } from '../audit/domain/event.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
@@ -38,6 +43,7 @@ export interface ComplianceAuditInput {
   runId: string | null;
   occurredAt: Date;
   phase: string;
+  draftHash?: string;
   verdict: string;
   resultCount: number;
   /** The distinct rule codes that did not pass, sorted. */
@@ -127,6 +133,7 @@ export class ComplianceRepository {
       afterHash: null,
       data: {
         phase: input.phase,
+        ...(input.draftHash ? { draftHash: input.draftHash } : {}),
         verdict: input.verdict,
         resultCount: input.resultCount,
         failedRules: [...input.failedRules],
@@ -276,8 +283,59 @@ export class ComplianceRepository {
     return rows.map((row) => row.id);
   }
 
+  /** SOURCE uses only signed findings from this run and this exact set of drafts. */
+  public async findSourceExceptions(ctx: ToolContext, currentHash: string) {
+    const { runId, sppgId, periodId, ruleConfigVersion } = ctx;
+    if (runId === null) return [];
+    const rows = await this.prisma.approval.findMany({
+      where: {
+        runId,
+        sppgId,
+        gate: 'G2',
+        status: 'APPROVED',
+        agentRun: { periodId, ruleConfigVersion },
+      },
+      select: {
+        id: true,
+        payload: true,
+        payloadHash: true,
+        decisions: {
+          where: { role: 'KEPALA_SPPG', decision: 'APPROVE' },
+          select: { payloadHashSeen: true },
+        },
+      },
+    });
+    const source = new ApprovalSourceRepository(this.prisma);
+    const exceptions: (ApprovedException & { finding: RuleResult })[] = [];
+    for (const row of rows) {
+      const parsed = G2ApprovalPayloadSchema.safeParse(row.payload);
+      if (
+        !parsed.success ||
+        hashPayload(parsed.data) !== row.payloadHash ||
+        !row.decisions.some((d) => d.payloadHashSeen === row.payloadHash)
+      )
+        continue;
+      const { checkedSeq } = parsed.data;
+      const check = await source.findLastComplianceCheck(runId, 'SOURCE', { checkedSeq });
+      if (check.draftHash !== currentHash || check.verdict === null) continue;
+      const { payload } = buildG2Payload({
+        runId,
+        periodId,
+        ruleConfigVersion,
+        checkedSeq,
+        verdict: check.verdict,
+        reason: parsed.data.exceptions[0]?.requestedReason ?? '',
+        findings: check.findings.filter((f) => !f.excepted),
+      });
+      if (hashPayload(payload) !== row.payloadHash) continue;
+      for (const { rule, subject, finding } of payload.exceptions)
+        exceptions.push({ rule, subject, finding, approvalId: row.id });
+    }
+    return exceptions;
+  }
+
   /**
-   * G2 exceptions this period already has (decision 4).
+   * SETTLE only. G2 exceptions this period already has (decision 4).
    *
    * Only `APPROVED` approvals, and only gate G2 — a `PENDING` card waives
    * nothing and a consumed one has already been spent. The findings the

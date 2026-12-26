@@ -30,11 +30,12 @@ const EVERY_PHASE: readonly AgentPhase[] = ['PLAN', 'SOURCE', 'EXECUTE', 'SETTLE
 /**
  * The refusals this tool can produce, as codes the model can read.
  *
- * Only the four `request_approval` can reach are mapped; anything else is a bug
+ * Only the codes `request_approval` can reach are mapped; anything else is a bug
  * in this layer rather than something the model did, and `INVALID_ARGUMENTS` is
  * the honest fallback for an argument the server could not act on.
  */
 const TOOL_ERROR_BY_APPROVAL_CODE: Readonly<Record<string, ToolErrorCode>> = {
+  RULE_NOT_EXCEPTABLE: 'RULE_NOT_EXCEPTABLE',
   COMPLIANCE_REQUIRED: 'COMPLIANCE_REQUIRED',
   APPROVAL_TARGET_EMPTY: 'APPROVAL_TARGET_EMPTY',
   APPROVAL_GATE_UNSUPPORTED: 'APPROVAL_GATE_UNSUPPORTED',

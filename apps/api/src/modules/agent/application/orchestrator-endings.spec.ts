@@ -115,13 +115,13 @@ async function run(harness: Harness) {
 
 async function resume(
   harness: Harness,
-  approval: { approved: boolean; reason?: string | null; rejectionCount?: number },
+  approval: { gate?: string; approved: boolean; reason?: string | null; rejectionCount?: number },
 ) {
   return harness.orchestrator.resume(
     {
       ...harness.input,
       approval: {
-        gate: 'G1',
+        gate: approval.gate ?? 'G1',
         approvalId: 'apr-1',
         approved: approval.approved,
         reason: approval.reason ?? null,
@@ -441,4 +441,25 @@ describe('model cadangan menempel per run', () => {
       true,
     ]);
   });
+});
+
+it('G2 disetujui tetap SOURCE, periksa lagi lalu G1 baru membuka EXECUTE', async () => {
+  const ask = callTurn('request_approval', {
+    gate: 'G2',
+    reason: 'Stok di bawah HET tidak cukup.',
+  });
+  const harness = harnessWith(
+    [textTurn(VALID_PLAN), CHECK, ask, CHECK, ASK_G1, SEND, textTurn('Diantrekan.')],
+    {
+      check_compliance: inTurn(FAILED_CHECK, PASSED_CHECK),
+      request_approval: inTurn({ ...GATE, gate: 'G2' }, GATE),
+    },
+  );
+  expect((await run(harness)).status).toBe('WAITING_APPROVAL');
+  expect((await resume(harness, { gate: 'G2', approved: true })).status).toBe('WAITING_APPROVAL');
+  expect(lastUserText(harness, 3)).toContain('check_compliance');
+  expect(lastUserText(harness, 3)).not.toContain('send_purchase_orders');
+  expect((await resume(harness, { approved: true })).status).toBe('COMPLETED');
+  expect(harness.phases).toEqual(['PLAN', 'SOURCE', 'SOURCE', 'EXECUTE']);
+  expect(harness.llm.violations).toEqual([]);
 });

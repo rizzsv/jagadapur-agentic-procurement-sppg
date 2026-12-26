@@ -73,6 +73,7 @@ function fakeCompliance(): ComplianceService {
     {
       findDraftPurchaseOrders: () => Promise.resolve([]),
       findMenuDays: () => Promise.resolve([]),
+      findSourceExceptions: () => Promise.resolve([]),
       findApprovedExceptions: () => Promise.resolve([]),
       findIngredientCodes: () => Promise.resolve(new Map<string, string>()),
       findPriceZone: () => Promise.resolve(1),
