@@ -84,6 +84,34 @@ describe('buildFunctionDeclaration', () => {
     }
   });
 
+  it('should never suggest leaving a date empty', () => {
+    // "Kosongkan untuk seluruh periode" is what made the live run of 26
+    // December plan ten days for a goal about one (KAN-24).
+    const described = TOOL_SCHEMAS.flatMap((definition) =>
+      Object.entries(
+        (buildFunctionDeclaration(definition).parameters.properties ?? {}) as Record<
+          string,
+          { description?: string }
+        >,
+      )
+        .filter(([name]) => /date/i.test(name))
+        .map(([name, { description }]) => [`${definition.name}.${name}`, description ?? '']),
+    );
+
+    expect(described.map(([name]) => name)).toEqual(
+      expect.arrayContaining([
+        'get_menu_plan.startDate',
+        'get_menu_plan.endDate',
+        'compute_requirements.serviceDates',
+        'get_reference_price.date',
+        'allocate_suppliers.serviceDates',
+      ]),
+    );
+    for (const [, description] of described) {
+      expect(description).not.toMatch(/kosongkan|seluruh periode/i);
+    }
+  });
+
   it('should never ask the model for money, a price figure or the run context', () => {
     for (const definition of TOOL_SCHEMAS) {
       const properties = Object.keys(

@@ -9,7 +9,7 @@ export const ComputeRequirementsArgsSchema = z.strictObject({
     .min(1)
     .max(MENU_DAY_LIMIT)
     .optional()
-    .describe('Daftar tanggal layanan (YYYY-MM-DD). Kosongkan untuk seluruh periode.'),
+    .describe('Tanggal layanan run ini (YYYY-MM-DD); server mengisinya kalau kosong.'),
 });
 export type ComputeRequirementsArgs = z.infer<typeof ComputeRequirementsArgsSchema>;
 

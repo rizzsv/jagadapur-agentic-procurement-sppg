@@ -45,13 +45,28 @@ export function findUncoveredIngredients(
  *
  * At most as many codes as one `request_quotes` accepts, so the list can be
  * copied into the next call as it stands.
+ *
+ * The days are named because the refusal is an instruction as much as an error:
+ * without them the live run of 26 December took "26 commodities" as a reason to
+ * plan the whole period (KAN-24).
  */
-export function quotesIncompleteError(missing: readonly string[]): ToolError {
+export function quotesIncompleteError(
+  missing: readonly string[],
+  serviceDates: readonly string[] | undefined,
+): ToolError {
   const listed = missing.slice(0, REQUEST_QUOTES_INGREDIENT_LIMIT);
   const rest = missing.length - listed.length;
   const more = rest > 0 ? ` Masih ada ${String(rest)} bahan lain sesudah ini.` : '';
+  const scope =
+    serviceDates === undefined
+      ? 'seluruh periode berjalan'
+      : `tanggal layanan ${serviceDates.join(', ')}`;
+  const only =
+    serviceDates === undefined
+      ? ''
+      : ' Yang ditanyakan hanya bahan untuk tanggal itu; jangan menambah tanggal lain.';
   return new ToolError(
     'QUOTES_INCOMPLETE',
-    `${String(missing.length)} bahan belum punya penawaran: ${listed.join(', ')}.${more} Panggil request_quotes untuk kode itu (maksimal ${String(REQUEST_QUOTES_INGREDIENT_LIMIT)} per panggilan), lalu collect_quotes, baru allocate_suppliers lagi. Draf PO tidak diubah.`,
+    `${String(missing.length)} bahan untuk ${scope} belum punya penawaran: ${listed.join(', ')}.${more}${only} Panggil request_quotes untuk kode itu (maksimal ${String(REQUEST_QUOTES_INGREDIENT_LIMIT)} per panggilan), lalu collect_quotes, baru allocate_suppliers lagi. Draf PO tidak diubah.`,
   );
 }

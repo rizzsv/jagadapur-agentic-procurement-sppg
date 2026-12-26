@@ -110,7 +110,13 @@ export class AllocationService {
     const requirements = await this.loadRequirements({ args, ctx, serviceDate });
     // Before the solver and long before `persist`: a refusal here leaves the
     // drafts of an earlier, complete allocation exactly as they were.
-    const offers = await this.loadOffers({ ctx, requirements, params: config.params, serviceDate });
+    const offers = await this.loadOffers({
+      args,
+      ctx,
+      requirements,
+      params: config.params,
+      serviceDate,
+    });
 
     const result = allocate(
       { requirements: requirements.map((line) => line.requirement), offers },
@@ -261,6 +267,7 @@ export class AllocationService {
    * would list, for the commodities that still have to be bought.
    */
   private async loadOffers(request: {
+    args: AllocateSuppliersArgs;
     ctx: ToolContext;
     requirements: readonly RequirementWithLine[];
     params: RuleParams;
@@ -280,7 +287,7 @@ export class AllocationService {
       request.ctx.asOf,
     );
     if (uncovered.length > 0) {
-      throw quotesIncompleteError(uncovered);
+      throw quotesIncompleteError(uncovered, request.args.serviceDates);
     }
 
     return quotes

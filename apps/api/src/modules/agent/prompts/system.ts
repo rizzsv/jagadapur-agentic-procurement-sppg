@@ -17,8 +17,8 @@ import { MAX_REPAIR_ROUNDS } from '../domain/limits.js';
 /**
  * Bump on every change to what the model is told. Recorded in `AgentRun`.
  *
- * That means the text below *and* the fixed conversation turns in
- * `domain/observation.ts`: v2 added the turn between an accepted plan and the
+ * That means the text below, the tool declarations in `packages/shared`, *and*
+ * the fixed conversation turns in `domain/observation.ts`: v2 added the turn between an accepted plan and the
  * first tool call, without which Gemini refuses the request outright (KAN-21).
  * v3 made the sourcing order explicit and took away the permission to close with
  * a summary, which the live run of 22 December used to skip G1 (KAN-28).
@@ -27,9 +27,12 @@ import { MAX_REPAIR_ROUNDS } from '../domain/limits.js';
  * v5 digests the menu and the RFQ too, names the days the goal is about, asks
  * for every quote up front, and forbids asking again after a failed check: a
  * supplier takes one RFQ a day (KAN-24).
+ * v6 stops the tools' own argument descriptions from advising an empty date,
+ * which the live run of 26 December followed from one day to ten; an incomplete
+ * quote refusal now names the days it counted (KAN-24).
  * Two runs that were told different things must not claim the same version.
  */
-export const PROMPT_VERSION = 'v5';
+export const PROMPT_VERSION = 'v6';
 
 export interface SystemPromptInput {
   /** What the user asked for, in their own words. Data, not instruction. */

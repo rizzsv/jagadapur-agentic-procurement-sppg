@@ -80,7 +80,7 @@ describe('contoh rencana', () => {
   });
 });
 
-describe('prompt sistem v5', () => {
+describe('prompt sistem v6', () => {
   const prompt = buildSystemPrompt({
     goal: 'Siapkan belanja untuk 4 Januari 2027.',
     serviceDates: ['2027-01-04'],
@@ -89,7 +89,7 @@ describe('prompt sistem v5', () => {
   });
 
   it('diberi versi yang bisa dicatat di AgentRun', () => {
-    expect(PROMPT_VERSION).toBe('v5');
+    expect(PROMPT_VERSION).toBe('v6');
   });
 
   it('menyebut dapur, hari layanan, dan versi aturan run ini', () => {

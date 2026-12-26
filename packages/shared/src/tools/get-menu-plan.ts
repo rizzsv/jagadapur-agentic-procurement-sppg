@@ -5,10 +5,10 @@ import type { ToolSchemaDefinition } from './tool-declaration.js';
 
 export const GetMenuPlanArgsSchema = z.strictObject({
   startDate: ServiceDateSchema.optional().describe(
-    'Tanggal awal rentang (YYYY-MM-DD). Kosongkan untuk mulai dari awal periode.',
+    'Tanggal layanan pertama run ini (YYYY-MM-DD); server mengisinya kalau kosong.',
   ),
   endDate: ServiceDateSchema.optional().describe(
-    'Tanggal akhir rentang (YYYY-MM-DD). Kosongkan untuk sampai akhir periode.',
+    'Tanggal layanan terakhir run ini (YYYY-MM-DD); server mengisinya kalau kosong.',
   ),
 });
 export type GetMenuPlanArgs = z.infer<typeof GetMenuPlanArgsSchema>;
