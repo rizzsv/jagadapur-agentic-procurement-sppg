@@ -12,6 +12,7 @@ import {
 import type { AuditRecordInput } from '../../audit/domain/event.js';
 import { ToolRegistryService } from '../../tools/tool-registry.service.js';
 import { findOpenWork } from '../domain/closing.js';
+import { findGateMisuse, readPaymentTargets, UNNAMED_INVOICES } from '../domain/payment-run.js';
 import {
   findLimitBreach,
   MAX_ARGUMENT_RETRIES_PER_STEP,
@@ -44,7 +45,7 @@ import {
 } from '../domain/observation.js';
 import { rebuildConversation } from '../domain/resume.js';
 import { scopeArgsToRun, type ScopedArgs } from '../domain/run-dates.js';
-import { composeRunSummary } from '../domain/run-summary.js';
+import { composeRunSummary, type RunFacts } from '../domain/run-summary.js';
 import { transition } from '../domain/run-state.js';
 import {
   describeCompliance,
@@ -57,7 +58,12 @@ import {
 import { functionCallNames, isEmptyTurn, unrunCallNames } from '../domain/turn-sequence.js';
 import { AgentRunRepository } from '../infrastructure/agent-run.repository.js';
 import { AgentRuntime } from '../infrastructure/agent-runtime.js';
-import { buildPlanRetryPrompt, FINAL_SUMMARY_PROMPT, PROMPT_VERSION } from '../prompts/system.js';
+import {
+  buildPlanRetryPrompt,
+  FINAL_SUMMARY_PROMPT,
+  PAYMENT_SUMMARY_PROMPT,
+  PROMPT_VERSION,
+} from '../prompts/system.js';
 
 import { REMINDER_KIND, RunSession, type RunInput } from './run-session.js';
 
@@ -109,6 +115,10 @@ export interface RunOutcome {
   summary: string;
   toolCallCount: number;
 }
+
+/** How long a closing payment run waits for its payments: three seconds. */
+const PAYMENT_POLLS = 30;
+const PAYMENT_POLL_MS = 100;
 
 type Emit = (event: AgentEvent) => void;
 
@@ -164,6 +174,9 @@ export class Orchestrator {
   public async run(input: RunInput, emit: Emit): Promise<RunOutcome> {
     const session = new RunSession(input, this.runtime.clock());
     try {
+      if (readPaymentTargets(input.goal)?.length === 0) {
+        return await this.stop(session, { reason: UNNAMED_INVOICES, code: null }, emit);
+      }
       const plan = await this.plan(session, emit);
       await this.runs.setStatus(session.runId, transition('PLANNING', 'RUNNING'), session.phase);
       session.startActing(plan);
@@ -309,6 +322,17 @@ export class Orchestrator {
       await this.tell(session, 'KEPUTUSAN_APPROVAL', approvalDecisionObservation(input.approval));
 
       const { approved, gate, rejectionCount } = input.approval;
+      if (!approved && gate === 'G4') {
+        // Shopping can be planned again; the same bill cannot be asked twice.
+        return await this.stop(
+          session,
+          {
+            code: 'APPROVAL_REJECTED',
+            reason: 'G4 ditolak. Tidak ada pembayaran yang dijadwalkan.',
+          },
+          emit,
+        );
+      }
       if (!approved && rejectionCount > MAX_REPLANS_AFTER_REJECTION) {
         return await this.stop(
           session,
@@ -417,6 +441,15 @@ export class Orchestrator {
     // then die on a 400 that names none of this (KAN-21).
     for (const name of unrunCallNames(turn.content, call.name)) {
       session.push(toFunctionResponseContent(name, declinedObservation(name)));
+    }
+
+    if (!observation.ok && readCode(observation) === 'BANK_ACCOUNT_CHANGED') {
+      // Nothing the model could try next would make the account right again.
+      return this.stop(
+        session,
+        { code: 'BANK_ACCOUNT_CHANGED', reason: readMessage(observation) },
+        emit,
+      );
     }
 
     const { maxRepairRounds } = this.runtime;
@@ -544,6 +577,12 @@ export class Orchestrator {
       session.recordFailure(call.name);
       return dateOutOfScopeObservation(scoped.outside, session.serviceDates ?? []);
     }
+    const misuse =
+      call.name === 'request_approval' ? findGateMisuse(session.goal, call.args) : null;
+    if (misuse !== null) {
+      session.recordFailure(call.name);
+      return errorObservation('INVALID_ARGUMENTS', misuse);
+    }
     if (asksForG1(call) && !rulesPassed(session.sourcing)) {
       // Without this the model could answer a failed check by asking a human to
       // sign the failing plan, and the repair rounds would decide nothing.
@@ -651,7 +690,11 @@ export class Orchestrator {
     let text = turn.text;
     if (text === null && !session.summaryRequested) {
       session.summaryRequested = true;
-      session.push(toUserTextContent(FINAL_SUMMARY_PROMPT));
+      session.push(
+        toUserTextContent(
+          session.facts.payments === null ? FINAL_SUMMARY_PROMPT : PAYMENT_SUMMARY_PROMPT,
+        ),
+      );
       const closing = await this.turn(session, []);
       text = closing.text;
       await this.recordModelMessage(session, closing);
@@ -659,7 +702,7 @@ export class Orchestrator {
       await this.recordModelMessage(session, turn);
     }
 
-    const summary = composeRunSummary(text, session.facts);
+    const summary = composeRunSummary(text, await this.withPaymentOutcomes(session));
     await this.runs.finishRun({
       sppgId: session.ctx.sppgId,
       runId: session.runId,
@@ -681,6 +724,28 @@ export class Orchestrator {
       summary,
     });
     return { status: 'COMPLETED', summary, toolCallCount: session.toolCallCount };
+  }
+
+  /**
+   * The run's facts with where each payment stands now (T-43).
+   *
+   * Queued payments leave in the background within moments, so the summary
+   * waits briefly for them. One that takes longer is reported as still queued:
+   * the wait makes the summary more useful, never less true.
+   */
+  private async withPaymentOutcomes(session: RunSession): Promise<RunFacts> {
+    const { payments } = session.facts;
+    if (payments === null) {
+      return session.facts;
+    }
+    const invoiceIds = payments.queued.payments.map((payment) => payment.invoiceId);
+    for (let poll = 0; ; poll += 1) {
+      const outcomes = await this.runs.findPaymentOutcomes(invoiceIds);
+      if (poll >= PAYMENT_POLLS || outcomes.every(({ status }) => status !== 'SCHEDULED')) {
+        return { ...session.facts, payments: { ...payments, outcomes } };
+      }
+      await new Promise((resolve) => setTimeout(resolve, PAYMENT_POLL_MS));
+    }
   }
 
   private async stop(session: RunSession, cause: StopCause, emit: Emit): Promise<RunOutcome> {

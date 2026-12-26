@@ -6,6 +6,10 @@
  * deliberately **not** duplicated as a row: two sources for the same trap means
  * one of them goes stale.
  *
+ * The active period also starts with three delivered orders whose invoices
+ * already match (T-43): one that can be paid, one from scenario 4's supplier,
+ * and one the payment rail always refuses. G4 has nothing to pay without them.
+ *
  * None of these is a draft purchase order for the active period. Drafting those
  * is the agent's job (`create_po_drafts`, T-31/T-32); seeding them would mean
  * the demo proved the seed could write rows, not that the agent could plan.
@@ -36,6 +40,21 @@ export const SHORTFALL_PO_NUMBER = 'PO-2026-12-0007';
 export const SHORTFALL_INVOICE_NUMBER = 'INV-SUP-PROTEIN-11-0007';
 export const CHANGED_ACCOUNT_PO_NUMBER = 'PO-2026-12-0011';
 export const CHANGED_ACCOUNT_INVOICE_NUMBER = 'INV-SUP-SEGAR-07-0011';
+
+/** The invoices G4 may be asked to pay, in the active period (T-43). */
+export const PAYABLE_INVOICES = {
+  matching: { supplierCode: 'SUP-BUAH-10', number: 'INV-SUP-BUAH-10-0021', sequence: '0021' },
+  changedAccount: {
+    supplierCode: CHANGED_ACCOUNT_SUPPLIER_CODE,
+    number: 'INV-SUP-SEGAR-07-0022',
+    sequence: '0022',
+  },
+  refusedByRail: {
+    supplierCode: 'SUP-BAYARGAGAL-05',
+    number: 'INV-SUP-BAYARGAGAL-05-0023',
+    sequence: '0023',
+  },
+} as const;
 
 /** The supplier that delivered 8 kg less than it billed for. */
 export const SHORTFALL_SUPPLIER_CODE = 'SUP-PROTEIN-11';
@@ -305,6 +324,97 @@ async function seedChangedAccountScenario(
   });
 }
 
+const PAYABLE_GOODS = {
+  matching: { ingredient: 'PISANG-AMBON', listing: 'Pisang ambon matang', price: 18_000n, kg: 50n },
+  changedAccount: {
+    ingredient: 'WORTEL',
+    listing: 'Wortel segar grade A',
+    price: 14_000n,
+    kg: 60n,
+  },
+  refusedByRail: { ingredient: 'KENTANG', listing: 'Kentang dieng', price: 16_000n, kg: 40n },
+} as const;
+
+/** Delivered in full, billed for exactly that, and not paid yet. */
+async function seedPayableInvoices(
+  prisma: Prisma.TransactionClient,
+  ids: ScenarioIds,
+): Promise<void> {
+  for (const key of ['matching', 'changedAccount', 'refusedByRail'] as const) {
+    const { supplierCode, number, sequence } = PAYABLE_INVOICES[key];
+    const goods = PAYABLE_GOODS[key];
+    const supplierId = requireId(ids.supplierIdByCode, supplierCode, 'pemasok');
+    const ingredientId = requireId(ids.ingredientIdByCode, goods.ingredient, 'bahan');
+    const quantity = `${goods.kg.toString()}.000`;
+    const totalRupiah = goods.price * goods.kg;
+    const lines = PurchaseOrderLinesSchema.parse([
+      {
+        lineId: `line-bayar-${sequence}`,
+        ingredientId,
+        quantity,
+        unit: 'KG',
+        unitPriceRupiah: goods.price.toString(),
+        lineTotalRupiah: totalRupiah.toString(),
+        channel: 'LANGSUNG',
+        listingName: goods.listing,
+        serviceDate: '2027-01-04',
+      },
+    ]);
+    const poNumber = `PO-2026-12-${sequence}`;
+    const poData = {
+      periodId: ids.activePeriodId,
+      supplierId,
+      lines,
+      subtotalRupiah: totalRupiah,
+      totalRupiah,
+      allocationReason: 'Skenario demo: barang lengkap, tagihan cocok, menunggu G4 (DATA.md §4).',
+      sentAt: new Date('2026-12-31T02:00:00.000Z'),
+    };
+    const { id: purchaseOrderId } = await prisma.purchaseOrder.upsert({
+      where: { number: poNumber },
+      create: { number: poNumber, status: 'INVOICED', ...poData },
+      update: poData,
+      select: { id: true },
+    });
+
+    const receiptId = `seed-gr-bayar-${sequence}`;
+    const receiptData = {
+      purchaseOrderId,
+      status: 'COMPLETE' as const,
+      lines: GoodsReceiptLinesSchema.parse([
+        {
+          ingredientId,
+          orderedQuantity: quantity,
+          receivedQuantity: quantity,
+          unit: 'KG',
+          note: null,
+        },
+      ]),
+      receivedAt: new Date('2027-01-03T23:00:00.000Z'),
+      recordedById: ids.recordedById,
+    };
+    await prisma.goodsReceipt.upsert({
+      where: { id: receiptId },
+      create: { id: receiptId, ...receiptData },
+      update: receiptData,
+    });
+
+    const invoiceData = {
+      amountRupiah: totalRupiah,
+      lines,
+      issuedAt: new Date('2027-01-04T00:00:00.000Z'),
+      matchedAt: new Date('2027-01-04T01:00:00.000Z'),
+    };
+    await prisma.invoice.upsert({
+      where: { purchaseOrderId_number: { purchaseOrderId, number } },
+      create: { purchaseOrderId, number, status: 'MATCHED', ...invoiceData },
+      // The status is left alone: seeding again over a used database must not
+      // turn a paid invoice back into one that looks unpaid.
+      update: invoiceData,
+    });
+  }
+}
+
 export async function seedScenarios(
   prisma: Prisma.TransactionClient,
   ids: ScenarioIds,
@@ -312,4 +422,5 @@ export async function seedScenarios(
   await seedQuoteScenarios(prisma, ids);
   await seedShortfallScenario(prisma, ids);
   await seedChangedAccountScenario(prisma, ids);
+  await seedPayableInvoices(prisma, ids);
 }

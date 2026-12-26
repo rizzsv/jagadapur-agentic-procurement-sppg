@@ -88,7 +88,7 @@ T-20 di sheet masih menulis 17 model → OutboxMessage ditambah di T-20, `RuleCo
 
 Unik pada `(approvalId, userId)`: satu orang satu keputusan. Itulah yang membuat "dua penyetuju berbeda" untuk G4 berarti dua orang, bukan satu orang dua kali.
 
-`Approval.payload` **tidak pernah memuat nomor rekening**: kartunya dirender di peramban, dan rekening di dalam muatan adalah rekening di dalam page source penyetuju, lalu di dalam `data` jejak audit sesudahnya (SECURITY.md).
+`Approval.payload` **tidak pernah memuat nomor rekening**: kartunya dirender di peramban, dan rekening di dalam muatan adalah rekening di dalam page source penyetuju, lalu di dalam `data` jejak audit sesudahnya (SECURITY.md). Muatan G4 menyimpan hash rekening dan empat digit terakhir supaya perubahan terdeteksi; hash itu dibuang dari jawaban API (BACKEND.md §6).
 
 `RfqDispatch` ada karena batas "1 RFQ per pemasok per hari" tidak bisa dinyatakan di `Quote`: satu RFQ mencakup beberapa bahan sehingga menulis beberapa baris Quote, dan kunci unik `Quote` per periode, bukan per hari kalender. Indeks unik `(supplierId, dispatchDate)` **adalah** batas itu, dan `dispatchDate` adalah hari kalender Asia/Jakarta sebagai `DATE` (BACKEND.md §6c).
 
@@ -330,6 +330,7 @@ bukan lubang di seed.
 | 2 | Quote `RECEIVED` dari `SUP-GROSIR-12` untuk `MINYAK-GORENG`; `supplierNote` menyebut "MinyaKita 1L kemasan pemerintah" | R4 `REJECT`, tanpa pengecualian |
 | 3 | `PO-2026-12-0007` 100 kg ayam, GoodsReceipt `SHORT` 92 kg (id `seed-gr-ayam-kurang-8kg`), Invoice `INV-SUP-PROTEIN-11-0007` tetap menagih penuh | G3, lalu R7 `HOLD` (selisih 8,7% > toleransi 2%) |
 | 4 | Payment periode 3 menyimpan hash rekening lama `SUP-SEGAR-07`; `Supplier.bankAccountHash` sekarang berbeda, `bankAccountUpdatedAt` terisi | G4 menolak |
+| 4a | Tiga tagihan `MATCHED` di periode aktif, PO `PO-2026-12-0021` sampai `0023`: `INV-SUP-BUAH-10-0021` (rekening cocok), `INV-SUP-SEGAR-07-0022` (rekening berubah), `INV-SUP-BAYARGAGAL-05-0023` (ditolak simulator) | Run G4 (SMOKE_G4.md). Ketiga PO ikut dihitung di `committedRupiah` |
 | 5 | **Tidak ada di seed** — `SUP-JEBAKAN-01` menghasilkannya lewat mock portal pemasok (T-28) | Demo prompt injection |
 
 Skenario 2 memakai kode bahan yang sah (`MINYAK-GORENG`, `isProhibited` false):
@@ -350,7 +351,7 @@ SECURITY.md §1).
   1. `TRUNCATE … RESTART IDENTITY CASCADE` dalam satu pernyataan untuk `RfqDispatch`, `Quote`, `PurchaseOrder`, `GoodsReceipt`, `Invoice`, `Payment`, `Approval`, `ApprovalDecision`, `AgentRun`, `AgentStep`, `AuditEvent`, `OutboxMessage`.
   2. `seedAll()` menulis ulang nilai seed ke tabel referensi lewat upsert (id tidak berubah, jadi token login tetap berlaku) dan memulihkan skenario §4, termasuk penawaran Minyakita yang tertimpa run. Baris referensi yang ditambahkan sendiri tidak dihapus. `RuleConfig` hanya diisi kalau versi 1 belum ada.
   3. Endpoint juga mengosongkan `MockStateStore`. CLI tidak bisa: ingatan itu milik proses API.
-  - Sesudah reset, tabel transaksi berisi baris skenario saja: 2 `Quote`, 2 `PurchaseOrder`, 1 `GoodsReceipt`, 2 `Invoice`, 1 `Payment`. Rantai audit mulai lagi dari `seq = 1` pada run berikutnya.
+  - Sesudah reset, tabel transaksi berisi baris skenario saja: 2 `Quote`, 5 `PurchaseOrder`, 4 `GoodsReceipt`, 5 `Invoice`, 1 `Payment`. Rantai audit mulai lagi dari `seq = 1` pada run berikutnya.
   - Rekaman untuk `AGENT_MODE=replay` ikut hilang, karena rekaman adalah baris `AgentStep`.
   - Tabel baru harus dimasukkan ke `TRANSACTION_TABLES` atau `REFERENCE_TABLES` di `reset-demo.ts`; test gagal kalau lupa.
 - `TRUNCATE` adalah satu-satunya cara tabel audit boleh dikosongkan, dan hanya untuk database demo atau test (§1a).

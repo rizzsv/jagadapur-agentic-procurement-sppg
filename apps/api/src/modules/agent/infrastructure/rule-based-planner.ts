@@ -4,7 +4,9 @@ import {
   type LlmTurnRequest,
   type LlmTurnResult,
 } from '../domain/llm-port.js';
+import { readPaymentTargets } from '../domain/payment-run.js';
 import {
+  buildPaymentPlan,
   buildTemplatePlan,
   decideNextMove,
   resolveServiceDates,
@@ -31,6 +33,10 @@ export class RuleBasedPlanner implements LlmPort {
 }
 
 function planMove(run: LlmTurnRequest['run']): NextMove {
+  const payable = readPaymentTargets(run.goal);
+  if (payable !== null) {
+    return { kind: 'text', text: buildPaymentPlan(payable) };
+  }
   const dates = resolveServiceDates(run);
   return dates === null ? UNCLEAR_DATES : { kind: 'text', text: buildTemplatePlan(dates) };
 }

@@ -50,6 +50,8 @@ export const ApprovalErrorCodeSchema = z.enum([
   'APPROVAL_BLOCKED',
   /** A G2 exception named a rule that has none (R2, R3, R4, R9, R10). */
   'RULE_NOT_EXCEPTABLE',
+  /** The supplier's account changed, or cannot be verified (G4, BACKEND.md §6). */
+  'BANK_ACCOUNT_CHANGED',
 ]);
 export type ApprovalErrorCode = z.infer<typeof ApprovalErrorCodeSchema>;
 
@@ -74,4 +76,5 @@ export const APPROVAL_ERROR_STATUS: Readonly<Record<ApprovalErrorCode, number>> 
   APPROVAL_RUN_REQUIRED: 422,
   APPROVAL_BLOCKED: 422,
   RULE_NOT_EXCEPTABLE: 422,
+  BANK_ACCOUNT_CHANGED: 422,
 };

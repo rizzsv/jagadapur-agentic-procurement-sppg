@@ -258,6 +258,10 @@ hash = sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorTy
 | `PO_QUEUED` | `queueOrders`, satu transaksi dengan `CONSUMED` (T-39) | jumlah PO, total sebagai string, id dan nomor tiap PO; satu event per G1 |
 | `PO_SENT` | `recordSent`, satu transaksi dengan status PO dan outbox | nomor PO, nomor konfirmasi pemasok, jumlah percobaan. Catatan pemasok tidak ikut |
 | `PO_SEND_FAILED` | `recordFailure`, hanya saat batas percobaan habis | jumlah percobaan. Teks error-nya ada di `OutboxMessage.lastError` |
+| `PAYMENT_QUEUED` | `schedule_payment`, satu transaksi dengan `CONSUMED` (T-43) | jumlah tagihan, total sebagai string, id dan nomor tagihan |
+| `PAYMENT_SENT` | Dispatcher, setelah simulator menerima | nomor tagihan, jumlah uang, referensi simulator, jumlah percobaan, id approval dan outbox |
+| `PAYMENT_FAILED` | Dispatcher, setelah simulator menolak atau hasilnya tidak bisa dipastikan | nomor tagihan, `reasonCode`, jumlah percobaan, id approval dan outbox |
+| `PAYMENT_BLOCKED` | Saat rekening berubah atau tidak bisa diverifikasi (di permintaan, keputusan, atau dispatcher), atau tagihannya berubah sesudah masuk antrean | `stage`, `reasonCode`, nomor tagihan. Data rekening tidak ikut |
 | `COMPLIANCE_CHECKED` | setelah aturan dijalankan (tidak ada write untuk digabung, jadi transaksinya sendiri) | phase, verdict, jumlah hasil, kode aturan yang gagal, versi RuleConfig |
 
 `actorType`: `AGENT` untuk orkestrator dan tool, `USER` untuk aksi manusia (dipakai T-38), `SYSTEM` untuk sisanya.
@@ -352,9 +356,12 @@ Registry tunggal yang dibaca orkestrator dan executor adalah `ToolRegistryServic
 - `canonicalJson`: urutkan kunci rekursif, buang `undefined`, uang sebagai string, tanggal ISO UTC.
 - `expiresAt = createdAt + 12 jam`.
 - Maker-checker: `createdBy` (run milik Rina) ≠ penyetuju. G4: 2 penyetuju berbeda (KEPALA_SPPG + MITRA).
-- G4: bandingkan `supplier.bankAccountHash` dengan hash saat tagihan pertama/terakhir dibayar; beda → tolak `BANK_ACCOUNT_CHANGED`, buat AuditEvent, butuh verifikasi di luar sistem.
+- G4: bandingkan `supplier.bankAccountHash` dengan hash pada pembayaran `SENT` terakhir dan hash yang ditandatangani; beda → **422 `BANK_ACCOUNT_CHANGED`**, `PAYMENT_BLOCKED` di jejak, butuh verifikasi di luar sistem. Pemasok yang belum pernah dibayar tetapi rekeningnya pernah berubah juga ditahan.
+- Rekening G4 diperiksa empat kali: saat diminta, di setiap `APPROVE`, saat `schedule_payment` memakai approval, dan di dispatcher tepat sebelum simulator dipanggil. Cuplikan rekening di `Payment` tidak pernah diperbarui otomatis.
+- Muatan G4 yang ditandatangani memuat hash rekening. `GET /approvals/:id` membuang hash itu dan menggantinya dengan `accountMatches`, lalu menambahkan `payment` (status sebenarnya, `null` sebelum dijadwalkan).
+- Dua keputusan bersamaan mengunci baris Approval, jadi keduanya tercatat dan yang terakhir melihat yang pertama.
 - Keputusan dari client wajib menyertakan `payloadHash` yang dilihat user; beda → 422.
-- `requiredRoles` ada **di barisnya**, bukan di dekorator route: siapa yang boleh memutuskan adalah sifat approval, dan G4 nanti diputuskan dua peran berbeda lewat endpoint yang sama. `POST /approvals/:id/decision` karena itu tidak punya `@Roles()`; `assertCanDecide` yang memeriksa, dan ia menjawab dengan kode yang spesifik (`APPROVAL_ROLE_FORBIDDEN`, `SELF_APPROVAL_FORBIDDEN`).
+- `requiredRoles` ada **di barisnya**, bukan di dekorator route: siapa yang boleh memutuskan adalah sifat approval, dan G4 diputuskan dua peran berbeda lewat endpoint yang sama. `POST /approvals/:id/decision` karena itu tidak punya `@Roles()`; `assertCanDecide` yang memeriksa, dan ia menjawab dengan kode yang spesifik (`APPROVAL_ROLE_FORBIDDEN`, `SELF_APPROVAL_FORBIDDEN`).
 - `REJECT` tanpa `reason` ≥ 5 karakter → **400**. Penolakan tanpa alasan adalah jalan buntu bagi agen (US-2 menyuruhnya menyusun ulang rencana dari alasan itu) dan bagi orang berikutnya yang membaca jejak.
 
 ### Kedaluwarsa diperiksa malas, tanpa cron (T-38)

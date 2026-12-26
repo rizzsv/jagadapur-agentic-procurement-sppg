@@ -1,10 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { GATE_BY_EXTERNAL_TOOL, type ApprovalGate, type ToolName } from '@dapurjaga/shared';
+import {
+  G4ApprovalPayloadSchema,
+  GATE_BY_EXTERNAL_TOOL,
+  type ApprovalGate,
+  type ToolName,
+} from '@dapurjaga/shared';
 import { z } from 'zod';
 
 import { hashPayload, hashesMatch } from '../../../common/hashing/payload-hash.js';
 import type { ToolContext } from '../../tools/domain/context.js';
-import { ToolError } from '../../tools/domain/errors.js';
+import { ToolError, type ToolErrorCode } from '../../tools/domain/errors.js';
 import { toolFailure, type ApprovalGatePort, type ToolOutcome } from '../../tools/tool-registry.js';
 import { ApprovalError, isApprovalError } from '../domain/errors.js';
 import { needsExpiry } from '../domain/expiry.js';
@@ -221,6 +226,7 @@ export class ApprovalGateService implements ApprovalGatePort {
       reason: readStoredReason(approval.payload),
       checkedSeq: readStoredCheckedSeq(approval.payload),
       targetIds: readTargetIds(approval.payload),
+      signed: G4ApprovalPayloadSchema.safeParse(approval.payload).data,
       // Read through the consuming transaction, so the rows hashed here are the
       // rows the handler is about to act on rather than whatever they were one
       // round trip ago.
@@ -383,9 +389,7 @@ function readStoredCheckedSeq(payload: unknown): number | undefined {
 }
 
 /** The gate's refusals, as codes the model's observation can carry. */
-function toToolErrorCode(
-  error: ApprovalError,
-): 'APPROVAL_REQUIRED' | 'APPROVAL_EXPIRED' | 'APPROVAL_CONSUMED' | 'APPROVAL_HASH_MISMATCH' {
+function toToolErrorCode(error: ApprovalError): ToolErrorCode {
   switch (error.code) {
     case 'APPROVAL_EXPIRED':
       return 'APPROVAL_EXPIRED';
@@ -393,6 +397,8 @@ function toToolErrorCode(
       return 'APPROVAL_CONSUMED';
     case 'APPROVAL_HASH_MISMATCH':
       return 'APPROVAL_HASH_MISMATCH';
+    case 'BANK_ACCOUNT_CHANGED':
+      return 'BANK_ACCOUNT_CHANGED';
     default:
       return 'APPROVAL_REQUIRED';
   }

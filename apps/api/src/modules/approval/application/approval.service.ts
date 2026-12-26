@@ -4,13 +4,17 @@ import {
   ApprovalListSchema,
   ApprovalDecisionResponseSchema,
   ApprovalPayloadSchema,
+  G4ApprovalPayloadSchema,
   requiredRolesFor,
+  type ApprovalGate,
   type ApprovalDecisionRequest,
   type ApprovalDecisionResponse,
   type ApprovalDetail,
   type ApprovalList,
+  type ApprovalPayload,
   type ApprovalStatus,
   type ApprovalSummaryView,
+  type ApprovalViewPayload,
   type RequestApprovalArgs,
   type RequestApprovalResult,
 } from '@dapurjaga/shared';
@@ -19,8 +23,9 @@ import { hashPayload, hashesMatch } from '../../../common/hashing/payload-hash.j
 import type { AuthenticatedUser } from '../../../common/guards/authenticated-user.js';
 import type { ToolContext } from '../../tools/domain/context.js';
 import { assertCanDecide, awaitingRoles, resolveApprovalStatus } from '../domain/decision-rules.js';
-import { ApprovalError } from '../domain/errors.js';
+import { ApprovalError, isApprovalError } from '../domain/errors.js';
 import { approvalExpiresAt, needsExpiry } from '../domain/expiry.js';
+import { judgeAccount } from '../domain/supplier-account.js';
 import {
   ApprovalRepository,
   type ApprovalRow,
@@ -29,6 +34,7 @@ import {
 import { ApprovalSourceRepository } from '../infrastructure/approval-source.repository.js';
 
 import { ApprovalSupport } from './approval-support.js';
+import type { PayloadBuildRequest, PayloadBuildResult } from './payload-builder.js';
 
 /**
  * The approval gate (T-38, BACKEND.md §6).
@@ -77,18 +83,23 @@ export class ApprovalService {
       run.ruleConfigVersion !== ctx.ruleConfigVersion
     )
       throw new ApprovalError('COMPLIANCE_REQUIRED', 'Konteks pemeriksaan berbeda dari run.');
-    const built = await this.support.payloads.build(args.gate, {
-      run,
-      // G2 puts this inside the payload, because the reason is half of what the
-      // human signs: an approval whose reason lived only on the row could be
-      // reworded afterwards without breaking the hash (T-42).
-      reason: args.reason,
-      targetIds: args.targetIds,
-      // No transaction to join: the approval row is written afterwards, and
-      // reading the drafts inside that write would say nothing more than
-      // reading them here does.
-      tx: undefined,
-    });
+    const built = await this.buildOrRecordHold(
+      { sppgId: run.sppgId, runId: run.id, user: null },
+      args.gate,
+      {
+        run,
+        // G2 puts this inside the payload, because the reason is half of what the
+        // human signs: an approval whose reason lived only on the row could be
+        // reworded afterwards without breaking the hash (T-42).
+        reason: args.reason,
+        targetIds: args.targetIds,
+        asOf: ctx.asOf,
+        // No transaction to join: the approval row is written afterwards, and
+        // reading the drafts inside that write would say nothing more than
+        // reading them here does.
+        tx: undefined,
+      },
+    );
 
     // G1 may not be asked for before the rules have been run over these drafts
     // (AI_AGENT.md §3: "Wajib dipanggil sebelum request_approval"). Refused
@@ -128,15 +139,7 @@ export class ApprovalService {
       auditData: {
         gate: args.gate,
         payloadHash,
-        // A G1 approval is about orders and a G2 approval is about findings, so
-        // the trail counts whichever one it is rather than forcing both into a
-        // single pair of fields that would be wrong for one of them.
-        ...(built.payload.gate === 'G1'
-          ? {
-              orderCount: built.payload.orderCount,
-              totalRupiah: built.payload.grandTotalRupiah,
-            }
-          : { exceptionCount: built.payload.exceptionCount }),
+        ...countPayload(built.payload),
         requiredRoles: [...requiredRoles],
         complianceVerdict: built.compliance.verdict,
         expiresAt: approvalExpiresAt(createdAt).toISOString(),
@@ -187,6 +190,10 @@ export class ApprovalService {
         'Isi yang Anda lihat sudah berubah. Muat ulang kartu persetujuan dan periksa lagi.',
         { approvalId: approval.id },
       );
+    }
+
+    if (request.body.decision === 'APPROVE') {
+      await this.assertPaymentUnchanged(approval, request.user);
     }
 
     const reason = request.body.reason ?? null;
@@ -293,7 +300,7 @@ export class ApprovalService {
       // Parsed on the way out, not trusted: the column is JSON, and a payload
       // that no longer matches its schema must fail here rather than reach a
       // card that renders half of it.
-      payload,
+      payload: await this.toViewPayload(approval, payload),
       decisions: approval.decisions.map((decision) => ({
         ...decision,
         createdAt: decision.createdAt.toISOString(),
@@ -394,6 +401,102 @@ export class ApprovalService {
     };
   }
 
+  /**
+   * A second signature is only worth having on a payment that is still the one
+   * the first person signed (T-43). A rejection is always allowed.
+   */
+  private async assertPaymentUnchanged(
+    approval: ApprovalRow,
+    user: AuthenticatedUser,
+  ): Promise<void> {
+    if (approval.gate !== 'G4') {
+      return;
+    }
+    const built = await this.buildOrRecordHold(
+      { sppgId: approval.sppgId, runId: approval.runId, user },
+      'G4',
+      {
+        run: await this.requireRun(approval.runId),
+        signed: G4ApprovalPayloadSchema.parse(approval.payload),
+        targetIds: undefined,
+        tx: undefined,
+      },
+    );
+    if (!hashesMatch(hashPayload(built.payload), approval.payloadHash)) {
+      throw new ApprovalError(
+        'APPROVAL_HASH_MISMATCH',
+        'Tagihan berubah setelah diajukan. Tolak permintaan ini dan ajukan yang baru.',
+        { approvalId: approval.id },
+      );
+    }
+  }
+
+  /** Builds a payload, and puts a payment held for its account on the trail. */
+  private async buildOrRecordHold(
+    caller: { sppgId: string; runId: string; user: AuthenticatedUser | null },
+    gate: ApprovalGate,
+    request: PayloadBuildRequest,
+  ): Promise<PayloadBuildResult> {
+    try {
+      return await this.support.payloads.build(gate, request);
+    } catch (error) {
+      if (isApprovalError(error) && error.code === 'BANK_ACCOUNT_CHANGED') {
+        const { sppgId, runId, user } = caller;
+        await this.approvals.recordAuditAlone({
+          sppgId,
+          occurredAt: this.support.clock(),
+          actorType: user === null ? 'AGENT' : 'USER',
+          actorId: user?.userId ?? null,
+          actorRole: user?.role ?? null,
+          action: 'PAYMENT_BLOCKED',
+          entityType: 'AgentRun',
+          entityId: runId,
+          runId,
+          stepId: null,
+          beforeHash: null,
+          afterHash: null,
+          data: {
+            reasonCode: error.code,
+            stage: user === null ? 'REQUEST' : 'DECISION',
+            ...error.details,
+          },
+        });
+      }
+      throw error;
+    }
+  }
+
+  /** The payload a browser may have: no account hash, and what happened since. */
+  private async toViewPayload(
+    approval: ApprovalRow,
+    payload: ApprovalPayload,
+  ): Promise<ApprovalViewPayload> {
+    if (payload.gate !== 'G4') {
+      return payload;
+    }
+    const current = await this.source.findG4Invoices({
+      tx: undefined,
+      sppgId: approval.sppgId,
+      periodId: payload.periodId,
+      targets: payload.invoices.map((invoice) => invoice.invoiceId),
+      includeLocked: true,
+    });
+    return {
+      ...payload,
+      invoices: payload.invoices.map(({ bankAccountHash, ...invoice }) => {
+        const now = current.find((row) => row.id === invoice.invoiceId);
+        const payment = now?.payment ?? null;
+        return {
+          ...invoice,
+          accountMatches:
+            now !== undefined && judgeAccount(now.account, bankAccountHash) === 'MATCHES',
+          payment:
+            payment === null ? null : { ...payment, sentAt: payment.sentAt?.toISOString() ?? null },
+        };
+      }),
+    };
+  }
+
   private async requireRun(runId: string | null): Promise<ApprovalRunRow> {
     const run = runId === null ? null : await this.approvals.findRun(runId);
     if (run === null) {
@@ -420,4 +523,16 @@ function toSummary(approval: ApprovalRow): ApprovalSummaryView {
     expiresAt: approval.expiresAt.toISOString(),
     decidedAt: approval.decidedAt?.toISOString() ?? null,
   };
+}
+
+/** What the trail says an approval is about, in that gate's own terms. */
+function countPayload(payload: ApprovalPayload): Record<string, string | number> {
+  switch (payload.gate) {
+    case 'G1':
+      return { orderCount: payload.orderCount, totalRupiah: payload.grandTotalRupiah };
+    case 'G2':
+      return { exceptionCount: payload.exceptionCount };
+    case 'G4':
+      return { invoiceCount: payload.invoiceCount, totalRupiah: payload.totalRupiah };
+  }
 }

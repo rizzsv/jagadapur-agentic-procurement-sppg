@@ -5,11 +5,10 @@
  * action with money leaving: the Kepala SPPG and the Mitra both have to say
  * yes (`REQUIRED_ROLES_BY_GATE` in `approval/gate.ts`).
  *
- * What the model may say is *which* invoices and *when*. Never how much, never
- * to which account. The amount comes from the invoice rows and the account from
- * `Supplier` at the moment of payment — the payload G4 hashed carries the
- * account hash, which is what makes a changed account break the approval rather
- * than silently redirect the money (BACKEND.md §6).
+ * What the model may say is which approval. The invoices, the amounts, the day
+ * and the account all come from the payload both approvers signed; the optional
+ * arguments can only repeat it. A changed account breaks the approval rather
+ * than silently redirecting the money (BACKEND.md §6).
  *
  * Pure module: Zod only.
  */
@@ -29,38 +28,44 @@ export const SchedulePaymentArgsSchema = z.strictObject({
     .describe('Id persetujuan G4 yang sudah disetujui kedua penyetuju. Tanpa ini gerbang menolak.'),
   invoiceIds: z
     .array(z.string().trim().min(1))
-    .min(1)
     .max(SCHEDULE_PAYMENT_LIMIT)
-    .describe('Invoice yang dibayar. Harus yang dicakup persetujuan, dan belum berstatus PAID.'),
+    .optional()
+    .describe(
+      'Biasanya dikosongkan: yang dijadwalkan selalu semua invoice yang disetujui di G4. Kalau diisi, harus persis sama dengan daftar itu.',
+    ),
   scheduledFor: z.iso
     .date()
-    .describe('Tanggal pembayaran dijadwalkan, format YYYY-MM-DD. Tidak boleh di masa lalu.'),
+    .optional()
+    .describe('Biasanya dikosongkan. Kalau diisi, harus sama dengan tanggal yang disetujui di G4.'),
 });
 export type SchedulePaymentArgs = z.infer<typeof SchedulePaymentArgsSchema>;
 
 export const schedulePaymentTool: ToolSchemaDefinition<typeof SchedulePaymentArgsSchema> = {
   name: 'schedule_payment',
   description:
-    'Jadwalkan pembayaran invoice. Butuh approvalId G4 yang sudah disetujui Kepala SPPG dan Mitra. Rekening pemasok tidak dikirim sebagai argumen: gerbang membandingkannya dengan rekening yang tercatat, dan menolak kalau berubah setelah disetujui. Jangan membayar invoice yang belum cocok dengan penerimaan barang, dan jangan mengulang untuk invoice yang sudah PAID.',
+    'Masukkan pembayaran invoice yang disetujui di G4 ke antrean. Butuh approvalId G4 yang sudah disetujui Kepala SPPG dan Mitra. Hasilnya berarti pembayaran diantrekan, belum dibayar. Kalau rekening pemasok berubah, gerbang menolak dan pembayaran ditahan. Jangan mengulang setelah persetujuan terpakai.',
   argsSchema: SchedulePaymentArgsSchema,
 };
 
-/** One invoice's outcome, whether it succeeded or not. */
-export const ScheduledPaymentOutcomeSchema = z.strictObject({
+/** One approved payment, now waiting in the outbox. */
+export const QueuedPaymentSchema = z.strictObject({
   invoiceId: z.string().min(1),
   invoiceNumber: z.string().min(1),
+  supplierCode: z.string().min(1),
   amountRupiah: z.string().regex(/^\d+$/),
-  status: z.enum(['SENT', 'FAILED']),
-  reference: z.string().nullable(),
-  failureReason: z.string().nullable(),
 });
-export type ScheduledPaymentOutcome = z.infer<typeof ScheduledPaymentOutcomeSchema>;
+export type QueuedPayment = z.infer<typeof QueuedPaymentSchema>;
 
+/**
+ * What is true when the tool answers: these payments are queued.
+ *
+ * The payment rail has not been asked yet, so nothing here may read as paid.
+ * The outcome arrives later on the `Payment` row and in the audit trail.
+ */
 export const SchedulePaymentResultSchema = z.strictObject({
-  invoiceCount: z.int().nonnegative(),
-  sentCount: z.int().nonnegative(),
-  failedCount: z.int().nonnegative(),
+  queuedCount: z.int().positive(),
   totalRupiah: z.string().regex(/^\d+$/),
-  payments: z.array(ScheduledPaymentOutcomeSchema),
+  scheduledFor: z.iso.date(),
+  payments: z.array(QueuedPaymentSchema).min(1),
 });
 export type SchedulePaymentResult = z.infer<typeof SchedulePaymentResultSchema>;

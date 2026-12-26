@@ -34,6 +34,9 @@ export type ToolErrorCode =
   | 'APPROVAL_EXPIRED'
   | 'APPROVAL_CONSUMED'
   | 'APPROVAL_HASH_MISMATCH'
+  // A supplier's account changed or cannot be verified, so nothing is paid
+  // until a person has checked it outside this system (T-43).
+  | 'BANK_ACCOUNT_CHANGED'
   // The approval is valid but the action cannot be carried out as asked. The
   // gate rolls its `CONSUMED` back, so the call may be repeated (T-39).
   | 'TOOL_STATE_INVALID'

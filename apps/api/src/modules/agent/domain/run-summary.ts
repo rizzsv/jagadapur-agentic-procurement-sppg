@@ -13,7 +13,14 @@
  * Pure module.
  */
 
-import { formatRupiah, SendPurchaseOrdersResultSchema } from '@dapurjaga/shared';
+import {
+  formatRupiah,
+  SchedulePaymentResultSchema,
+  SendPurchaseOrdersResultSchema,
+  type SchedulePaymentResult,
+} from '@dapurjaga/shared';
+
+import { describePayments, type PaymentOutcome } from './payment-run.js';
 
 /** What the last `allocate_suppliers` returned, as far as the panel cares. */
 export interface AllocationFacts {
@@ -30,9 +37,16 @@ export interface RunFacts {
   verdict: string | null;
   /** What `send_purchase_orders` put in the outbox, or null before it has. */
   queued: { orderCount: number; totalRupiah: bigint } | null;
+  /** What `schedule_payment` queued, and where each payment stood at the end. */
+  payments: { queued: SchedulePaymentResult; outcomes: readonly PaymentOutcome[] } | null;
 }
 
-export const EMPTY_RUN_FACTS: RunFacts = { allocation: null, verdict: null, queued: null };
+export const EMPTY_RUN_FACTS: RunFacts = {
+  allocation: null,
+  verdict: null,
+  queued: null,
+  payments: null,
+};
 
 /** Reads the allocation summary out of a tool result, or null. */
 export function readAllocationFacts(result: unknown): AllocationFacts | null {
@@ -70,8 +84,18 @@ export function readQueuedOrders(result: unknown): RunFacts['queued'] {
     : null;
 }
 
+/** Reads what a `schedule_payment` result queued, or null. */
+export function readQueuedPayments(result: unknown): RunFacts['payments'] {
+  const parsed = SchedulePaymentResultSchema.safeParse(result);
+  return parsed.success ? { queued: parsed.data, outcomes: [] } : null;
+}
+
 /** "Terkirim" and its like, unless the sentence says it has not happened. */
 const CLAIMS_DELIVERY = /(?<!belum\s+)terkirim|(?:sudah|telah|berhasil)\s+(?:di)?kirim/iu;
+
+/** The same for money: only the `Payment` rows may say it was paid. */
+const CLAIMS_PAID =
+  /(?<!belum\s+)(?:terbayar|dibayar|lunas|diterima)|(?:sudah|telah|berhasil)\s+(?:di)?(?:bayar|proses)/iu;
 
 /**
  * The closing summary: what the model said, plus what actually happened.
@@ -87,7 +111,10 @@ const CLAIMS_DELIVERY = /(?<!belum\s+)terkirim|(?:sudah|telah|berhasil)\s+(?:di)
 export function composeRunSummary(modelText: string | null, facts: RunFacts): string {
   const lines: string[] = [];
   const prose = modelText?.trim() ?? '';
-  if (prose !== '' && !(facts.queued !== null && CLAIMS_DELIVERY.test(prose))) {
+  const overclaims =
+    (facts.queued !== null && CLAIMS_DELIVERY.test(prose)) ||
+    (facts.payments !== null && CLAIMS_PAID.test(prose));
+  if (prose !== '' && !overclaims) {
     lines.push(prose);
   }
 
@@ -107,6 +134,9 @@ export function composeRunSummary(modelText: string | null, facts: RunFacts): st
     lines.push(
       `Pengiriman: ${String(facts.queued.orderCount)} PO masuk antrean kirim ke pemasok, total ${formatRupiah(facts.queued.totalRupiah)}. Konfirmasi pemasok menyusul.`,
     );
+  }
+  if (facts.payments !== null) {
+    lines.push(...describePayments(facts.payments.queued, facts.payments.outcomes));
   }
   if (lines.length === 0) {
     lines.push('Run selesai tanpa ringkasan dari model.');

@@ -14,19 +14,18 @@
  *    name is in, because R4 is matched on it and "Minyakita" arrives as a
  *    label, not as a commodity code. The price and the quantity of every line
  *    are in, because that is what "one rupiah of difference is refused" means.
- *  - **No bank account, in any form.** G4 decides an account change against
- *    `Supplier.bankAccountHash` (BACKEND.md §6); a copy inside a payload the
- *    card renders would just be a second place for it to leak.
+ *  - **No bank account number.** G4 signs the account's *hash*, because the
+ *    account is part of what is approved (BACKEND.md §6). The hash stays on the
+ *    server: the card is served `G4ApprovalViewPayloadSchema`, which has none.
  *
- * Only G1 is built in T-38, because the golden run ends there. G2, G3, G4 and
- * G5 add a member to the union as their builders arrive (T-39, T-42, T-43).
+ * G3 and G5 add a member to the union as their builders arrive.
  *
  * Pure module: Zod only.
  */
 
 import { z } from 'zod';
 
-import { UnitSchema } from '../enums.js';
+import { PaymentStatusSchema, UnitSchema } from '../enums.js';
 import {
   ComplianceVerdictSchema,
   RuleCodeSchema,
@@ -163,16 +162,71 @@ export const G2ApprovalPayloadSchema = z.strictObject({
 });
 export type G2ApprovalPayload = z.infer<typeof G2ApprovalPayloadSchema>;
 
-/**
- * Any gate's payload.
- *
- * A union of one today. It is declared as a union anyway so that the service,
- * the repository and the card are already written against "a payload for some
- * gate" and T-42's G2 payload is a new member rather than a new type that has
- * to be threaded through four layers.
- */
+/** One invoice as both approvers sign it (T-43). */
+export const G4PayloadInvoiceSchema = z.strictObject({
+  invoiceId: z.string().min(1),
+  number: z.string().min(1),
+  poNumber: z.string().min(1),
+  supplierCode: z.string().min(1),
+  supplierName: z.string().min(1),
+  amountRupiah: RupiahStringSchema,
+  /** The supplier's account when the approval was asked for. Never served. */
+  bankAccountHash: z.string().min(1),
+  bankAccountLast4: z.string().max(4),
+});
+export type G4PayloadInvoice = z.infer<typeof G4PayloadInvoiceSchema>;
+
+/** G4 — paying suppliers, signed by two people (T-43, PRD.md §6). */
+export const G4ApprovalPayloadSchema = z.strictObject({
+  gate: z.literal('G4'),
+  periodId: z.string().min(1),
+  runId: z.string().min(1),
+  /** The run's own day in WIB. The server sets it, not the model. */
+  scheduledFor: z.iso.date(),
+  invoiceCount: z.int().positive(),
+  totalRupiah: RupiahStringSchema,
+  invoices: z.array(G4PayloadInvoiceSchema).min(1),
+});
+export type G4ApprovalPayload = z.infer<typeof G4ApprovalPayloadSchema>;
+
+/** Any gate's payload, as it is stored and hashed. */
 export const ApprovalPayloadSchema = z.discriminatedUnion('gate', [
   G1ApprovalPayloadSchema,
   G2ApprovalPayloadSchema,
+  G4ApprovalPayloadSchema,
 ]);
 export type ApprovalPayload = z.infer<typeof ApprovalPayloadSchema>;
+
+/** What became of one approved payment. Approved alone is not paid. */
+export const G4PaymentOutcomeSchema = z.strictObject({
+  /** `SENT` means the payment rail accepted it. */
+  status: PaymentStatusSchema,
+  failureReason: z.string().nullable(),
+  sentAt: z.iso.datetime().nullable(),
+});
+
+/**
+ * G4 as the card receives it: without the account hash, and with what the
+ * server knows now. The card echoes `payloadHash` and never recomputes it.
+ */
+export const G4ApprovalViewPayloadSchema = G4ApprovalPayloadSchema.extend({
+  invoices: z
+    .array(
+      G4PayloadInvoiceSchema.omit({ bankAccountHash: true }).extend({
+        /** False when the supplier's account is not the one that was signed. */
+        accountMatches: z.boolean(),
+        /** Null until `schedule_payment` has queued it. */
+        payment: G4PaymentOutcomeSchema.nullable(),
+      }),
+    )
+    .min(1),
+});
+export type G4ApprovalViewPayload = z.infer<typeof G4ApprovalViewPayloadSchema>;
+
+/** Any gate's payload, as `GET /approvals/:id` serves it. */
+export const ApprovalViewPayloadSchema = z.discriminatedUnion('gate', [
+  G1ApprovalPayloadSchema,
+  G2ApprovalPayloadSchema,
+  G4ApprovalViewPayloadSchema,
+]);
+export type ApprovalViewPayload = z.infer<typeof ApprovalViewPayloadSchema>;

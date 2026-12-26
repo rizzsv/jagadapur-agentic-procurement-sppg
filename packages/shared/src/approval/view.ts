@@ -19,7 +19,7 @@ import { ApprovalGateSchema, ApprovalStatusSchema, UserRoleSchema } from '../enu
 import { ComplianceVerdictSchema, RuleCodeSchema } from '../rules/rule-result.js';
 
 import { ApprovalDecisionTypeSchema } from './gate.js';
-import { ApprovalPayloadSchema } from './payload.js';
+import { ApprovalViewPayloadSchema } from './payload.js';
 
 /** A decision already recorded against an approval. */
 export const ApprovalDecisionViewSchema = z.strictObject({
@@ -85,7 +85,7 @@ export type ApprovalContext = z.infer<typeof ApprovalContextSchema>;
 export const ApprovalDetailSchema = ApprovalSummaryViewSchema.extend({
   /** Why the agent is asking, in its own words (FRONTEND.md §5.4). */
   agentReason: z.string().min(1),
-  payload: ApprovalPayloadSchema,
+  payload: ApprovalViewPayloadSchema,
   decisions: z.array(ApprovalDecisionViewSchema),
   context: ApprovalContextSchema,
   consumedAt: z.iso.datetime().nullable(),

@@ -61,9 +61,9 @@ describe('membaca fakta dari hasil tool', () => {
 describe('ringkasan penutup', () => {
   it('menggabungkan kalimat model dengan angka dari tool', () => {
     const summary = composeRunSummary('Belanja empat Januari sudah dialokasikan.', {
+      ...EMPTY_RUN_FACTS,
       allocation: readAllocationFacts(ALLOCATION),
       verdict: 'PASS',
-      queued: null,
     });
 
     expect(summary).toContain('Belanja empat Januari sudah dialokasikan.');
@@ -75,9 +75,9 @@ describe('ringkasan penutup', () => {
 
   it('menyebut belanja belum bisa dikirim saat verdict butuh pengecualian', () => {
     const summary = composeRunSummary('Selesai.', {
+      ...EMPTY_RUN_FACTS,
       allocation: readAllocationFacts(ALLOCATION),
       verdict: 'NEEDS_EXCEPTION',
-      queued: null,
     });
     expect(summary).toContain('belum bisa dikirim');
   });

@@ -9,6 +9,7 @@ import {
   EMPTY_RUN_FACTS,
   readAllocationFacts,
   readQueuedOrders,
+  readQueuedPayments,
   readVerdict,
   type RunFacts,
 } from '../domain/run-summary.js';
@@ -133,14 +134,18 @@ export class RunSession {
     this.useFallback = steps.some((step) => isFallbackModel(step.model ?? null, models));
   }
 
+  public get goal(): string {
+    return this.input.goal;
+  }
+
   /** The phase the run works in once its plan is accepted. */
   public get phase(): AgentPhase {
-    return workingPhase(this);
+    return workingPhase({ gate: this.gate, goal: this.goal });
   }
 
   /** Takes in what a human decided about the pending gate. */
   public decideGate(decision: { approved: boolean; approvalId: string; gate: string }): void {
-    if (decision.gate !== 'G1') {
+    if (decision.gate !== 'G1' && decision.gate !== 'G4') {
       this.gate = decision.approved ? 'NONE' : 'REJECTED';
       this.sourcing = { ...this.sourcing, compliance: null };
       return;
@@ -205,6 +210,9 @@ export class RunSession {
     }
     if (toolName === 'send_purchase_orders') {
       this.facts = { ...this.facts, queued: readQueuedOrders(data) };
+    }
+    if (toolName === 'schedule_payment') {
+      this.facts = { ...this.facts, payments: readQueuedPayments(data) };
     }
   }
 }

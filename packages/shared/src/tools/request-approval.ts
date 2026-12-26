@@ -36,7 +36,7 @@ export const RequestApprovalArgsSchema = z.strictObject({
     .max(APPROVAL_TARGET_LIMIT)
     .optional()
     .describe(
-      'Id yang diminta disetujui, misalnya id draf PO untuk G1. Kosongkan untuk semua draf PO periode ini (biasanya yang Anda mau).',
+      'Id yang diminta disetujui. Untuk G1 kosongkan: semua draf PO periode ini ikut. Untuk G4 wajib: nomor tagihan yang disebut di tujuan.',
     ),
   reason: z
     .string()
