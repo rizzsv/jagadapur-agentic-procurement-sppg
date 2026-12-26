@@ -7,6 +7,13 @@ import type { AuditRecordInput } from '../../audit/domain/event.js';
 import { hashEntity } from '../../audit/domain/hash.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PaymentOutcome } from '../domain/payment-run.js';
+import {
+  aliveSince,
+  findAdmissionRefusal,
+  RunNotAdmittedError,
+  windowStart,
+  type RunAdmissionLimits,
+} from '../domain/run-admission.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 
 import type { RecordedStep, RecordingSource } from './recorded-llm.js';
@@ -182,9 +189,19 @@ export class AgentRunRepository implements RecordingSource {
    * user's own prose, it is already on `AgentRun.goal`, and copying it into the
    * trail would put free text — the one field an attacker controls — inside a
    * hash that the audit page then renders.
+   *
+   * With `limits`, the run is counted against everybody's before its row is
+   * written, and `RunNotAdmittedError` leaves nothing behind. `POST /agent-runs`
+   * always passes them.
    */
-  public async createRun(input: CreateRunInput): Promise<{ id: string }> {
+  public async createRun(
+    input: CreateRunInput,
+    limits?: RunAdmissionLimits,
+  ): Promise<{ id: string }> {
     return this.prisma.$transaction(async (tx) => {
+      if (limits !== undefined) {
+        await assertAdmitted(tx, limits, input.startedAt);
+      }
       const run = await tx.agentRun.create({
         data: {
           periodId: input.periodId,
@@ -598,6 +615,44 @@ export class AgentRunRepository implements RecordingSource {
         },
       },
     });
+  }
+}
+
+/** `pg_advisory_xact_lock` key for starting a run. Any constant nobody else uses. */
+const RUN_ADMISSION_LOCK = 7_270_104;
+
+/**
+ * Counts and refuses under a lock held until the new row commits.
+ *
+ * Without the lock, ten requests in the same millisecond would each count the
+ * runs before any of the others had written one, and all ten would start.
+ */
+async function assertAdmitted(
+  tx: Prisma.TransactionClient,
+  limits: RunAdmissionLimits,
+  now: Date,
+): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${RUN_ADMISSION_LOCK}::bigint)`;
+  const activeRuns = await tx.agentRun.count({
+    where: {
+      status: { in: ['PLANNING', 'RUNNING'] },
+      updatedAt: { gt: aliveSince(now, limits) },
+    },
+  });
+  const recent = await tx.agentRun.findMany({
+    where: { startedAt: { gt: windowStart(now, limits) } },
+    orderBy: { startedAt: 'desc' },
+    take: limits.maxNewRuns,
+    select: { startedAt: true },
+  });
+
+  const refusal = findAdmissionRefusal(
+    { activeRuns, recentStarts: recent.map((run) => run.startedAt) },
+    limits,
+    now,
+  );
+  if (refusal !== null) {
+    throw new RunNotAdmittedError(refusal);
   }
 }
 

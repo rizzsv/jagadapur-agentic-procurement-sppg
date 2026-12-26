@@ -23,3 +23,6 @@ apps/api/src/generated
 
 docker-compose.yml
 **/*.log
+
+# With this and without dist, tsc believes shared is already built and emits nothing.
+**/*.tsbuildinfo

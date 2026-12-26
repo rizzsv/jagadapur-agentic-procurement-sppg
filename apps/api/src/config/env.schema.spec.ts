@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { parseEnv } from './env.schema.js';
+import { INSECURE_DEV_JWT_SECRET, parseEnv } from './env.schema.js';
 
 /**
  * DoD for the foundation milestone: the API must refuse to start when a
@@ -223,5 +223,50 @@ describe('parseEnv', () => {
   it('should ignore REDIS_URL, which no code reads while ADR-004 is open', () => {
     const env = parseEnv({ ...validEnv, REDIS_URL: 'redis://localhost:6379' });
     expect(env).not.toHaveProperty('REDIS_URL');
+  });
+
+  it('should limit runs and logins when nothing is set', () => {
+    expect(parseEnv(validEnv)).toMatchObject({
+      AGENT_MAX_CONCURRENT_RUNS: 2,
+      AGENT_MAX_NEW_RUNS: 10,
+      AGENT_NEW_RUNS_WINDOW_MINUTES: 360,
+      DEMO_LOGIN_MAX_PER_MINUTE: 30,
+      TRUST_PROXY_HOPS: 0,
+    });
+  });
+
+  it.each([
+    ['AGENT_MAX_CONCURRENT_RUNS', '0'],
+    ['AGENT_MAX_NEW_RUNS', '-1'],
+    ['AGENT_NEW_RUNS_WINDOW_MINUTES', '1441'],
+    ['DEMO_LOGIN_MAX_PER_MINUTE', 'banyak'],
+    ['TRUST_PROXY_HOPS', 'true'],
+  ])('should refuse %s=%s, which would switch the limit off', (name, value) => {
+    expect(() => parseEnv({ ...validEnv, [name]: value })).toThrow(new RegExp(name, 'u'));
+  });
+
+  describe('teks contoh di production', () => {
+    const production = {
+      ...validEnv,
+      NODE_ENV: 'production',
+      JWT_SECRET: 'a'.repeat(32),
+      GEMINI_API_KEY: 'kunci-uji',
+    };
+
+    it('should start with real values', () => {
+      expect(parseEnv(production).NODE_ENV).toBe('production');
+    });
+
+    it.each([
+      ['WEB_ORIGINS', '<nilai lama CORS_ORIGINS>'],
+      ['JWT_SECRET', INSECURE_DEV_JWT_SECRET],
+      ['JWT_SECRET', 'PLACEHOLDER_JWT_SECRET_YANG_CUKUP_PANJANG'],
+      ['GEMINI_API_KEY', 'GANTI_DENGAN_KUNCI_GEMINI'],
+    ])('should refuse %s left as %s, without repeating it', (name, value) => {
+      const start = (): unknown => parseEnv({ ...production, [name]: value });
+
+      expect(start).toThrow(new RegExp(name, 'u'));
+      expect(start).not.toThrow(value);
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
   AgentPlanSchema,
   AgentRunDetailSchema,
@@ -16,8 +16,10 @@ import type { AuthenticatedUser } from '../../../common/guards/authenticated-use
 import {
   AgentRunRepository,
   type AgentRunRow,
+  type CreateRunInput,
   type RunTargetRow,
 } from '../infrastructure/agent-run.repository.js';
+import { RunNotAdmittedError } from '../domain/run-admission.js';
 import { canTransition } from '../domain/run-state.js';
 import { PROMPT_VERSION } from '../prompts/system.js';
 
@@ -63,7 +65,7 @@ export class AgentRunService {
     const context = await this.support.contexts.open(target, startedAt);
     const serviceDates = request.serviceDates ?? [];
 
-    const created = await this.runs.createRun({
+    const created = await this.createAdmitted({
       sppgId: target.sppgId,
       periodId: target.periodId,
       startedAt,
@@ -89,6 +91,18 @@ export class AgentRunService {
     });
 
     return { runId: created.id, status: 'PLANNING' };
+  }
+
+  /** The run's row, or a 429 that says which limit is full and when to return. */
+  private async createAdmitted(input: CreateRunInput): Promise<{ id: string }> {
+    try {
+      return await this.runs.createRun(input, this.support.runtime.admission);
+    } catch (error) {
+      if (error instanceof RunNotAdmittedError) {
+        throw new HttpException(error.message, HttpStatus.TOO_MANY_REQUESTS);
+      }
+      throw error;
+    }
   }
 
   /**
