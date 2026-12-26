@@ -12,7 +12,7 @@ import {
 import type { AuditRecordInput } from '../../audit/domain/event.js';
 import { ToolRegistryService } from '../../tools/tool-registry.service.js';
 import { findOpenWork } from '../domain/closing.js';
-import { findGateMisuse, readPaymentTargets, UNNAMED_INVOICES } from '../domain/payment-run.js';
+import { findGateMisuse, findGoalRefusal } from '../domain/payment-run.js';
 import {
   findLimitBreach,
   MAX_ARGUMENT_RETRIES_PER_STEP,
@@ -174,8 +174,9 @@ export class Orchestrator {
   public async run(input: RunInput, emit: Emit): Promise<RunOutcome> {
     const session = new RunSession(input, this.runtime.clock());
     try {
-      if (readPaymentTargets(input.goal)?.length === 0) {
-        return await this.stop(session, { reason: UNNAMED_INVOICES, code: null }, emit);
+      const refusal = findGoalRefusal(input.goal);
+      if (refusal !== null) {
+        return await this.stop(session, { reason: refusal, code: null }, emit);
       }
       const plan = await this.plan(session, emit);
       await this.runs.setStatus(session.runId, transition('PLANNING', 'RUNNING'), session.phase);

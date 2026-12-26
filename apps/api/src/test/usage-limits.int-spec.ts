@@ -26,8 +26,14 @@ import {
 } from './integration-db.js';
 
 const HOUR_MS = 3_600_000;
-/** Refused before any tool runs, so a test of the counting need not shop. */
-const QUICK_GOAL = 'Bayar tagihan yang sudah jatuh tempo.';
+/**
+ * Admitted, then stopped by manual mode after its plan because the days are not
+ * written in full. A test of the counting need not shop.
+ */
+const QUICK_GOAL = 'Siapkan belanja akhir Januari.';
+const UNNAMED_PAYMENT = 'Bayar tagihan yang sudah jatuh tempo.';
+/** For the tests of the shared limits, whose requests all come from one address. */
+const NO_ADDRESS_LIMIT = { AGENT_MAX_NEW_RUNS_PER_IP: '500' };
 
 type RunStatus = 'PLANNING' | 'RUNNING' | 'WAITING_APPROVAL' | 'STOPPED';
 
@@ -101,8 +107,8 @@ describe('batas pemakaian demo publik', () => {
     return DemoLoginResponseSchema.parse(body).accessToken;
   }
 
-  const startRun = (goal = QUICK_GOAL) =>
-    post('/agent-runs', { goal }, { authorization: `Bearer ${token}` });
+  const startRun = (goal = QUICK_GOAL, headers: Record<string, string> = {}) =>
+    post('/agent-runs', { goal }, { authorization: `Bearer ${token}`, ...headers });
 
   /** Puts a run in the database as some earlier process left it. */
   async function givenRun(status: RunStatus, ageMs: number): Promise<string> {
@@ -198,7 +204,11 @@ describe('batas pemakaian demo publik', () => {
     });
 
     it('should let exactly as many through as there is room for, all at once', async () => {
-      await startApp({ AGENT_MAX_NEW_RUNS: '4', AGENT_MAX_CONCURRENT_RUNS: '20' });
+      await startApp({
+        ...NO_ADDRESS_LIMIT,
+        AGENT_MAX_NEW_RUNS: '4',
+        AGENT_MAX_CONCURRENT_RUNS: '20',
+      });
 
       const results = await Promise.all(Array.from({ length: 20 }, () => startRun()));
 
@@ -208,7 +218,7 @@ describe('batas pemakaian demo publik', () => {
     });
 
     it('should not break the run at work when a crowd is being refused', async () => {
-      await startApp({ AGENT_MAX_NEW_RUNS: '1' });
+      await startApp({ ...NO_ADDRESS_LIMIT, AGENT_MAX_NEW_RUNS: '1' });
       const { body } = await startRun(DEMO_GOAL);
 
       const results = await Promise.all(Array.from({ length: 100 }, () => startRun()));
@@ -218,8 +228,89 @@ describe('batas pemakaian demo publik', () => {
     });
   });
 
-  it('should carry an approved run on while both limits are full', async () => {
-    await startApp({ AGENT_MAX_NEW_RUNS: '1', AGENT_MAX_CONCURRENT_RUNS: '1' });
+  describe('run baru per alamat', () => {
+    const from = (address: string) => ({ 'x-forwarded-for': address });
+    const env = {
+      TRUST_PROXY_HOPS: '1',
+      AGENT_MAX_NEW_RUNS_PER_IP: '2',
+      AGENT_MAX_CONCURRENT_RUNS: '20',
+    };
+
+    it('should refuse one address past its limit, write nothing, and still serve another', async () => {
+      await startApp(env);
+
+      expect((await startRun(QUICK_GOAL, from('203.0.113.7'))).status).toBe(201);
+      // Another left end each time: the caller wrote that part.
+      expect((await startRun(QUICK_GOAL, from('10.0.0.1, 203.0.113.7'))).status).toBe(201);
+      expectRefusal(
+        await startRun(QUICK_GOAL, from('10.0.0.2, 203.0.113.7')),
+        'Batas 2 run baru per 6 jam untuk satu jaringan',
+      );
+      expect(await prisma.agentRun.count()).toBe(2);
+      expect((await startRun(QUICK_GOAL, from('203.0.113.8'))).status).toBe(201);
+    });
+
+    it('should let exactly its limit through when they all come at once', async () => {
+      await startApp(env);
+
+      const results = await Promise.all(
+        Array.from({ length: 20 }, () => startRun(QUICK_GOAL, from('203.0.113.7'))),
+      );
+
+      expect(results.filter(({ status }) => status === 201)).toHaveLength(2);
+      expect(await prisma.agentRun.count()).toBe(2);
+    });
+
+    it('should not charge an address for a run that never started', async () => {
+      await startApp({ ...env, AGENT_MAX_CONCURRENT_RUNS: '1' });
+      const busy = await givenRun('RUNNING', 0);
+      for (const goal of [QUICK_GOAL, QUICK_GOAL, UNNAMED_PAYMENT, 'x']) {
+        expect((await startRun(goal, from('203.0.113.7'))).status).toBeGreaterThanOrEqual(400);
+      }
+      await prisma.agentRun.update({ where: { id: busy }, data: { status: 'STOPPED' } });
+
+      expect((await startRun(QUICK_GOAL, from('203.0.113.7'))).status).toBe(201);
+    });
+
+    it('should leave reading a run alone once the address is used up', async () => {
+      await startApp({ ...env, AGENT_MAX_NEW_RUNS_PER_IP: '1' });
+      const { body } = await startRun(QUICK_GOAL, from('203.0.113.7'));
+      expect((await startRun(QUICK_GOAL, from('203.0.113.7'))).status).toBe(429);
+
+      const { runId } = body as { runId: string };
+      const paths = ['', '/steps', '/audit', '/stream'];
+      const answers = await Promise.all(
+        paths.map(async (path) => {
+          const response = await fetch(`${await baseUrl()}/agent-runs/${runId}${path}`, {
+            headers: { authorization: `Bearer ${token}`, ...from('203.0.113.7') },
+          });
+          await response.body?.cancel();
+          return response.status;
+        }),
+      );
+      expect(answers).toEqual([200, 200, 200, 200]);
+    });
+  });
+
+  it('should refuse a payment without an invoice number before it costs anybody a place', async () => {
+    await startApp({ ...NO_ADDRESS_LIMIT, AGENT_MAX_NEW_RUNS: '1' });
+
+    const results = await Promise.all(Array.from({ length: 10 }, () => startRun(UNNAMED_PAYMENT)));
+
+    expect(results.map(({ status }) => status)).toEqual(Array.from({ length: 10 }, () => 400));
+    const { error } = ErrorEnvelopeSchema.parse(results[0]?.body);
+    expect(error.code).toBe('VALIDATION_ERROR');
+    expect(error.message).toContain('tanpa menyebut nomor tagihan');
+    expect(await prisma.agentRun.count()).toBe(0);
+    expect((await startRun()).status).toBe(201);
+  });
+
+  it('should carry an approved run on while every limit is full', async () => {
+    await startApp({
+      AGENT_MAX_NEW_RUNS: '1',
+      AGENT_MAX_CONCURRENT_RUNS: '1',
+      AGENT_MAX_NEW_RUNS_PER_IP: '1',
+    });
     const { body } = await startRun(DEMO_GOAL);
     const { runId } = body as { runId: string };
     await waitForStatus(runId, 'WAITING_APPROVAL');

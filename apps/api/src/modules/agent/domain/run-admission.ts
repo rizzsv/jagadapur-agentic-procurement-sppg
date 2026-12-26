@@ -1,9 +1,10 @@
 /**
  * Whether one more run may start (SECURITY.md §1).
  *
- * Every visitor signs in as the same demo accounts, so a limit per account or
- * per address would either lock everybody out together or not hold at all. These
- * two count every run in the database, whoever asked. They count rows and not a
+ * Every visitor signs in as the same demo accounts, so a limit per account would
+ * lock everybody out together, and one per address (`RunStartRateInterceptor`)
+ * does not hold somebody with many addresses. These two count every run in the
+ * database, whoever asked, and are what caps the bill. They count rows and not a
  * number in memory, so a restarted instance does not hand out a fresh quota.
  *
  * Only starting a run is limited. Carrying one on after an approval is not: the
@@ -66,7 +67,7 @@ export function findAdmissionRefusal(
   return null;
 }
 
-function describeMinutes(ms: number): string {
+export function describeMinutes(ms: number): string {
   const total = Math.max(1, Math.ceil(ms / 60_000));
   const hours = Math.floor(total / 60);
   const minutes = total % 60;

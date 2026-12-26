@@ -228,7 +228,8 @@ describe('parseEnv', () => {
   it('should limit runs and logins when nothing is set', () => {
     expect(parseEnv(validEnv)).toMatchObject({
       AGENT_MAX_CONCURRENT_RUNS: 2,
-      AGENT_MAX_NEW_RUNS: 10,
+      AGENT_MAX_NEW_RUNS: 20,
+      AGENT_MAX_NEW_RUNS_PER_IP: 8,
       AGENT_NEW_RUNS_WINDOW_MINUTES: 360,
       DEMO_LOGIN_MAX_PER_MINUTE: 30,
       TRUST_PROXY_HOPS: 0,
@@ -238,6 +239,7 @@ describe('parseEnv', () => {
   it.each([
     ['AGENT_MAX_CONCURRENT_RUNS', '0'],
     ['AGENT_MAX_NEW_RUNS', '-1'],
+    ['AGENT_MAX_NEW_RUNS_PER_IP', '0'],
     ['AGENT_NEW_RUNS_WINDOW_MINUTES', '1441'],
     ['DEMO_LOGIN_MAX_PER_MINUTE', 'banyak'],
     ['TRUST_PROXY_HOPS', 'true'],

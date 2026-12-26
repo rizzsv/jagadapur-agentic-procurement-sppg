@@ -117,13 +117,14 @@ export const EnvSchema = z
     AGENT_MAX_RUN_SECONDS: z.coerce.number().int().min(10).max(1_800).default(300),
 
     /**
-     * How many runs all visitors together may have (`run-admission.ts`).
-     * Anybody may start one and each costs money, so ten per six hours caps what
-     * a day of abuse can spend (INFRA.md §8) and still lets a judge try several
-     * times.
+     * How many runs may start and work. Anybody may start one and each costs
+     * money, so twenty per window for all visitors together caps what a day of
+     * abuse can spend (INFRA.md §8, `run-admission.ts`), and eight per address
+     * keep one visitor from using up all twenty.
      */
     AGENT_MAX_CONCURRENT_RUNS: z.coerce.number().int().min(1).max(20).default(2),
-    AGENT_MAX_NEW_RUNS: z.coerce.number().int().min(1).max(500).default(10),
+    AGENT_MAX_NEW_RUNS: z.coerce.number().int().min(1).max(500).default(20),
+    AGENT_MAX_NEW_RUNS_PER_IP: z.coerce.number().int().min(1).max(500).default(8),
     AGENT_NEW_RUNS_WINDOW_MINUTES: z.coerce.number().int().min(1).max(1_440).default(360),
     GEMINI_MODEL: z.string().min(1).default('gemini-3.8-flash'),
     GEMINI_FALLBACK_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),

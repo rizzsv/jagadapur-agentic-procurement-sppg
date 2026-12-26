@@ -33,6 +33,18 @@ describe('FixedWindowLimiter', () => {
     expect(limiter.take('a')).toBe(60_000);
   });
 
+  it('should pass one more call for one given back, and never more than the limit', () => {
+    const { limiter } = limiterAt(1);
+
+    limiter.giveBack('a');
+    limiter.take('a');
+    limiter.giveBack('a');
+    limiter.giveBack('a');
+
+    expect(limiter.take('a')).toBeNull();
+    expect(limiter.take('a')).not.toBeNull();
+  });
+
   it('should count each key by itself', () => {
     const { limiter } = limiterAt(1);
 

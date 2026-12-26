@@ -38,6 +38,14 @@ export class FixedWindowLimiter {
     return null;
   }
 
+  /** Uncounts one call that `take` let through and that came to nothing. */
+  public giveBack(key: string): void {
+    const current = this.windows.get(key);
+    if (current !== undefined && current.count > 0) {
+      current.count -= 1;
+    }
+  }
+
   private open(key: string, now: number): void {
     this.windows.delete(key);
     const oldest = this.windows.keys().next();
