@@ -41,6 +41,7 @@ export type ToolErrorCode =
   // the one the agent acts on most: it means "run check_compliance over these
   // drafts first", which is a step it can take (AI_AGENT.md §3).
   | 'COMPLIANCE_REQUIRED'
+  | 'RULE_NOT_EXCEPTABLE'
   | 'APPROVAL_TARGET_EMPTY'
   | 'APPROVAL_GATE_UNSUPPORTED'
   | 'APPROVAL_RUN_REQUIRED';

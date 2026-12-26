@@ -26,6 +26,7 @@ import {
 import type { RuleParams } from '../rules/domain/rule-params.js';
 import { RulesService, type ReferencePriceLookup } from '../rules/rules.service.js';
 
+import { draftHash } from '../../common/hashing/draft-hash.js';
 import { ComplianceRepository, type ComplianceMenuDayRow } from './compliance.repository.js';
 import {
   defineTool,
@@ -109,12 +110,14 @@ export class ComplianceService {
   /** Evaluates the rules for one phase and summarises them for the agent. */
   public async check(args: CheckComplianceArgs, ctx: ToolContext): Promise<ComplianceSummary> {
     const config = await this.rules.getByVersion(ctx.ruleConfigVersion);
-    const input =
+    const loaded =
       args.phase === 'SETTLE'
-        ? await this.loadSettleInput(args, ctx)
+        ? { input: await this.loadSettleInput(args, ctx) }
         : await this.loadSourceInput(args, ctx, config.params);
 
-    const summary = summarizeCompliance(evaluateCompliance(input, config.params));
+    const results = evaluateCompliance(loaded.input, config.params);
+    const summary = summarizeCompliance(results);
+    const findings = results.filter((f) => f.outcome !== 'PASS');
     await this.repository.recordChecked({
       sppgId: ctx.sppgId,
       periodId: ctx.periodId,
@@ -123,9 +126,10 @@ export class ComplianceService {
       phase: args.phase,
       verdict: summary.verdict,
       resultCount: summary.resultCount,
-      failedRules: [...new Set(summary.findings.map((finding) => finding.rule))].sort(),
+      failedRules: [...new Set(findings.map((finding) => finding.rule))].sort(),
       ruleConfigVersion: ctx.ruleConfigVersion,
-      findings: summary.findings,
+      findings,
+      ...('draftHash' in loaded ? { draftHash: loaded.draftHash } : {}),
     });
     return summary;
   }
@@ -136,16 +140,15 @@ export class ComplianceService {
     args: CheckComplianceArgs,
     ctx: ToolContext,
     params: RuleParams,
-  ): Promise<ComplianceInput> {
+  ): Promise<{ input: ComplianceInput; draftHash: string }> {
     const priceZone = await this.repository.findPriceZone(ctx.sppgId);
     if (priceZone === null) {
       throw new ToolError('PERIOD_NOT_FOUND', `Dapur ${ctx.sppgId} tidak ada`);
     }
 
-    const [orders, menuDays, approvedExceptions] = await Promise.all([
+    const [orders, menuDays] = await Promise.all([
       this.repository.findDraftPurchaseOrders(ctx.periodId, args.poDraftIds),
       this.repository.findMenuDays(ctx.periodId),
-      this.repository.findApprovedExceptions(ctx.periodId),
     ]);
 
     const codeById = await this.repository.findIngredientCodes([
@@ -167,12 +170,16 @@ export class ComplianceService {
       this.toDraft({ order, codeById, ctx, referencePriceOf }),
     );
 
+    const hash = draftHash(orders);
     return {
-      phase: 'SOURCE',
-      poDrafts,
-      serviceDays: this.toServiceDays({ menuDays, poDrafts, codeById, params }),
-      localSuppliersByIngredientCode: await this.resolveLocalSuppliers(ctx, poDrafts),
-      approvedExceptions,
+      draftHash: hash,
+      input: {
+        phase: 'SOURCE',
+        poDrafts,
+        serviceDays: this.toServiceDays({ menuDays, poDrafts, codeById, params }),
+        localSuppliersByIngredientCode: await this.resolveLocalSuppliers(ctx, poDrafts),
+        approvedExceptions: await this.repository.findSourceExceptions(ctx, hash),
+      },
     };
   }
 

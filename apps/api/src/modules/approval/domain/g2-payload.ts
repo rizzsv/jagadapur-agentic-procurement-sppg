@@ -25,6 +25,7 @@ import {
   type RuleResult,
 } from '@dapurjaga/shared';
 
+import { RULE_EXCEPTION_ALLOWED } from '../../rules/domain/compliance/result-builder.js';
 import { ApprovalError } from './errors.js';
 
 export interface G2PayloadInput {
@@ -56,22 +57,13 @@ export function buildG2Payload(input: G2PayloadInput): {
     );
   }
 
-  // **Which findings this gate is about**, decided before anything is sorted or
-  // hashed.
-  //
-  // Only `exceptionAllowed: false` findings (R2, R3, R4, R9, R10) are excluded.
-  // Sending them would make every G2 refuse as `RULE_NOT_EXCEPTABLE` because a
-  // `PASS_WITH_WARNINGS` run carries an R3 or R6 warning beside whatever the
-  // agent actually wants waived.
-  //
-  // **`excepted` is deliberately NOT filtered.** It was, and that made the gate
-  // fail against itself: the payload is rebuilt at execution time by reading
-  // the run's latest `COMPLIANCE_CHECKED`, and once a G2 is approved the *next*
-  // check marks those very findings `excepted: true`. Filtering them out left
-  // an empty set, the hash no longer matched, and a waived finding could never
-  // actually be waived. Filtering `excepted` is the caller's job, at creation,
-  // if it ever wants to skip a finding an earlier approval already covers.
-  const waivable = input.findings.filter((finding) => finding.exceptionAllowed);
+  // Warnings stay visible but require no waiver. Never trust the flag alone.
+  const waivable = input.findings.filter(
+    (finding) =>
+      RULE_EXCEPTION_ALLOWED[finding.rule] &&
+      finding.exceptionAllowed &&
+      (finding.outcome === 'BLOCK' || finding.outcome === 'HOLD'),
+  );
 
   if (waivable.length === 0) {
     const blocked = [

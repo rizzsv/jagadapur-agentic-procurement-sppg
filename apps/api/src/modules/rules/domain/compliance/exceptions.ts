@@ -22,11 +22,16 @@
  * Pure function.
  */
 
-import { isSameRuleSubject, type ApprovedException, type RuleResult } from '@dapurjaga/shared';
+import {
+  canonicalJson,
+  isSameRuleSubject,
+  type ApprovedException,
+  type RuleResult,
+} from '@dapurjaga/shared';
 
 export function applyApprovedExceptions(
   results: readonly RuleResult[],
-  approvedExceptions: readonly ApprovedException[],
+  approvedExceptions: readonly (ApprovedException & { finding?: RuleResult })[],
 ): RuleResult[] {
   if (approvedExceptions.length === 0) {
     return [...results];
@@ -38,7 +43,10 @@ export function applyApprovedExceptions(
     }
     const covered = approvedExceptions.some(
       (exception) =>
-        exception.rule === result.rule && isSameRuleSubject(exception.subject, result.subject),
+        (exception.finding === undefined ||
+          canonicalJson(exception.finding) === canonicalJson(result)) &&
+        exception.rule === result.rule &&
+        isSameRuleSubject(exception.subject, result.subject),
     );
     return covered ? { ...result, excepted: true } : result;
   });

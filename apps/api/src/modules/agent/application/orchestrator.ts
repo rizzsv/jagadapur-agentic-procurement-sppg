@@ -420,7 +420,9 @@ export class Orchestrator {
     }
 
     const { maxRepairRounds } = this.runtime;
-    if (repairsExhausted(session.sourcing, maxRepairRounds)) {
+    const canRequestException =
+      maxRepairRounds === 0 && session.sourcing.compliance?.verdict === 'NEEDS_EXCEPTION';
+    if (!canRequestException && repairsExhausted(session.sourcing, maxRepairRounds)) {
       const tried =
         maxRepairRounds === 0
           ? 'Aturan gagal, dan mode ini tidak mencoba memperbaikinya.'

@@ -236,6 +236,9 @@ export function describeCompliance(progress: SourcingProgress): string {
 
 /** What to do about a failed check, sent to the model with the check itself. */
 export function repairGuidance(progress: SourcingProgress): string {
+  if (progress.compliance?.verdict === 'NEEDS_EXCEPTION') {
+    return 'Jangan panggil request_quotes lagi. Untuk mengganti alokasi gunakan allocate_suppliers. Untuk mempertahankan penawaran, panggil request_approval gate G2 dengan temuan dan alasan. Setelah disetujui ulangi check_compliance phase "SOURCE" tanpa poDraftIds.';
+  }
   return `Aturan belum lolos. Jangan panggil request_quotes lagi untuk bahan yang sudah ditanyakan: pemasok hanya menerima satu RFQ per hari. Ganti pemasok atau varian dari penawaran yang ada: jalankan allocate_suppliers lagi, lalu check_compliance dengan phase "SOURCE" tanpa poDraftIds. Putaran perbaikan terpakai ${String(progress.repairRounds)} dari ${String(MAX_REPAIR_ROUNDS)}.`;
 }
 

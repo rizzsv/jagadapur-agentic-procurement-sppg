@@ -59,7 +59,7 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis, dan sejak T-34 ia menulis langkah + `AGENT_TOOL_CALLED` dalam satu transaksi |
 | `infrastructure/agent-event.bus.ts` | satu `ReplaySubject` per run, supaya panel yang telat tetap melihat `plan.created` lebih dulu |
 | `domain/run-dates.ts` | menjaga argumen tanggal tool tetap di hari run: yang kosong diisi, yang di luar ditolak (KAN-24) |
-| `prompts/system.ts` | prompt sistem v7 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
+| `prompts/system.ts` | prompt sistem v8 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
 
 **Rencana keluar sebelum tool pertama.** Rencana disimpan di `AgentRun.plan` dan dikirim sebagai `plan.created` sebelum satu pun tool dijalankan; rencana yang tidak bisa dibaca diminta ulang maksimal dua kali, lalu run `FAILED` dengan alasannya.
 
@@ -89,7 +89,9 @@ Sejak KAN-24 `get_menu_plan` (tanggal, porsi per kelompok, kode bahan) dan `requ
 
 **Diantrekan bukan terkirim (T-39).** Saat `send_purchase_orders` menjawab, belum ada pemasok yang dihubungi. Hasilnya `queuedCount` dan daftar PO, dan ringkasan run menulis "masuk antrean kirim" dari hasil itu. Kalimat model yang mengaku PO sudah terkirim tidak ikut masuk ringkasan. Bukti terkirim ada di `PurchaseOrder.sentAt` dan event audit `PO_SENT` (BACKEND.md §7).
 
-**Yang ditunda, dan ke mana.** Pengecualian G2: T-42. BullMQ dan kirim ulang manual: PR berikutnya di T-39.
+**G2 di SOURCE (T-42).** Hanya Kepala SPPG selain pemohon yang bisa memutuskan. R1 tanpa acuan hanya WARN. Server memilih temuan yang boleh dikecualikan dari audit lengkap dan mengikat alasan serta `checkedSeq` ke hash. Setelah keputusan, buka stream run yang sama. Persetujuan G2 tetap di SOURCE untuk pemeriksaan ulang. Hash draf, run, dapur, versi aturan dan fakta temuan harus cocok. Perubahan draf sebelum permintaan G1 atau G2 memerlukan pemeriksaan baru. R4 tetap REJECT. Penolakan G2 menghentikan mode manual, sedangkan live dapat menyusun ulang dengan batas penolakan per gerbang. Hanya G1 yang membuka EXECUTE. Lihat [smoke G2](SMOKE_G2.md).
+
+**Yang ditunda.** BullMQ dan kirim ulang manual: PR berikutnya di T-39.
 
 **Event SSE** (skemanya di `packages/shared/src/agent/events.ts`, dipakai panel T-35):
 
@@ -139,7 +141,7 @@ Satu baris per giliran, ditulis sekali dan tidak pernah direvisi — `recordStep
 | 10 | `check_compliance` | baca | – | SOURCE, SETTLE |
 | 11 | `create_po_drafts` | internal | – | SOURCE |
 | 12 | `request_approval` | internal | membuka G1–G5 | semua |
-| 13 | `send_purchase_orders` | **eksternal** | G1 (+G2) | EXECUTE |
+| 13 | `send_purchase_orders` | **eksternal** | G1 | EXECUTE |
 | 14 | `propose_return` | **eksternal** | G3 | SETTLE |
 | 15 | `match_invoice` | internal | – | SETTLE |
 | 16 | `schedule_payment` | **eksternal** | G4 | SETTLE |
@@ -213,7 +215,7 @@ Argumennya `phase` (`SOURCE` atau `SETTLE`) plus `poDraftIds`/`invoiceIds` opsio
 | `NOTHING_TO_CHECK` | Tidak ada subjek yang bisa dinilai — biasanya belum ada draf PO | **Bukan** lolos. Buat draf dulu (`allocate_suppliers`, atau `create_po_drafts`), baru periksa lagi |
 | `PASS` | Semua aturan lolos | Lanjut ke `request_approval` G1 |
 | `PASS_WITH_WARNINGS` | Hanya peringatan (R3, R6), atau temuan yang pengecualian G2-nya sudah ada | Lanjut ke G1; peringatan tetap dibawa ke kartu |
-| `NEEDS_EXCEPTION` | Semua yang masih gagal **bisa** lewat G2 (R1, R5, R7) | Sampai G2 ada (T-42): alokasi ulang lalu periksa lagi, maks. 2 putaran; sesudahnya run `STOPPED` `RULE_FAILED` |
+| `NEEDS_EXCEPTION` | Semua yang masih gagal **bisa** lewat G2 (R1, R5, R7) | Untuk mempertahankan alokasi SOURCE, minta G2 dengan temuan dan alasan tertulis |
 | `BLOCKED` | Ada temuan yang **tidak bisa** dikecualikan (R2, R4, R9, R10, R8 overspend) | **Jangan minta approval.** Alokasi ulang (R2), ganti kanal (R9), atau ganti bahan (R4). Lalu periksa lagi |
 
 `BLOCKED` mengalahkan `NEEDS_EXCEPTION`: satu temuan yang tidak bisa dikecualikan membuat seluruh pemeriksaan `BLOCKED`, supaya agen tidak pernah mengirim kartu approval untuk keputusan yang tetap tidak bisa dijalankan.
@@ -276,13 +278,13 @@ Semuanya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteru
 | Yang memutuskan langkah | Aturan tetap atas keadaan nyata (`sourcing-progress`) | Jawaban model dari run yang tersimpan; tool tetap jalan sungguhan |
 | Rencana | Template sembilan langkah | Rencana dari rekaman |
 | `AgentStep.model` | `manual` | `replay:<runId sumber>` |
-| Aturan gagal | `STOPPED`, `RULE_FAILED`, tanpa putaran perbaikan | Mengikuti rekaman |
+| Aturan gagal | G2 untuk `NEEDS_EXCEPTION`. Jika diblokir, `STOPPED`, `RULE_FAILED`, tanpa putaran perbaikan | Mengikuti rekaman |
 | Tool gagal | `STOPPED` dengan langkah, kode, dan pesannya | `STOPPED`, `REPLAY_DIVERGED` dengan nomor langkahnya, kecuali di rekaman gagal dengan kode yang sama |
 | G1 disetujui | PO diantrekan, lalu `COMPLETED` | Sama, tanpa membaca rekaman |
 | G1 ditolak | `STOPPED`, `APPROVAL_REJECTED`: alasan penolak tidak bisa dibaca tanpa model | Sama |
 
 - **Tanggal di mode manual** diambil dari `serviceDates`, atau dari tujuan kalau ditulis lengkap ("4 Januari 2027" atau `2027-01-04`). Rentang dan singkatan ("4-6 Januari") tidak ditebak; run berhenti dan memintanya ditulis lengkap. Tujuan tanpa tanggal berarti seluruh periode, sama seperti `live`.
-- **Tanggal demo adalah 4 Januari 2027, dan 5 Januari sengaja bukan**, sampai T-42 bisa menangani bahan tanpa penawaran. Pada seed bersih dengan `DEMO_AS_OF=2027-01-04`, tujuan 5 Januari sampai G1. Tetapi kalau dijalankan sesudah tujuan 4 Januari tanpa reset, run berhenti `QUOTES_INCOMPLETE` (BUNCIS, IKAN-KEMBUNG, JERUK-SIAM, KOL, TEMPE): setiap pemasok sudah menerima RFQ hari itu, dan bahan yang belum ditanyakan tidak bisa ditanyakan lagi. Tujuan yang sama boleh diulang, karena penawarannya masih berlaku.
+- **Tanggal demo adalah 4 Januari 2027, dan 5 Januari sengaja bukan**. Pada seed bersih dengan `DEMO_AS_OF=2027-01-04`, tujuan 5 Januari sampai G1. Tetapi kalau dijalankan sesudah tujuan 4 Januari tanpa reset, run berhenti `QUOTES_INCOMPLETE` (BUNCIS, IKAN-KEMBUNG, JERUK-SIAM, KOL, TEMPE): setiap pemasok sudah menerima RFQ hari itu, dan bahan yang belum ditanyakan tidak bisa ditanyakan lagi. Tujuan yang sama boleh diulang, karena penawarannya masih berlaku.
 - **Sumber replay** dipilih lewat `REPLAY_SOURCE_RUN_ID`; kalau kosong, run live terakhir dapur itu yang mencapai G1. Rekaman adalah baris `AgentStep` di database, jadi hilang bersama reset data. Kalau tujuannya berbeda dari run baru, log memberi WARN; rekaman untuk hari di luar tanggal run baru berhenti `REPLAY_DIVERGED` (`SERVICE_DATE_OUT_OF_SCOPE`).
 - **Sesudah G1 disetujui**, kedua mode memanggil `send_purchase_orders` dengan `approvalId` itu, lalu menutup run. Replay tidak membaca rekaman untuk bagian ini. Pengiriman yang ditolak gerbang menghentikan run dengan `ORDERS_NOT_SENT`.
 - **Jangan ganti mode di tengah run yang menunggu approval.** Run dilanjutkan oleh mode yang sedang aktif. Run `live` boleh ditutup oleh `manual`; sebaliknya, percakapan `manual` tidak punya thought signature dan bisa ditolak Gemini.

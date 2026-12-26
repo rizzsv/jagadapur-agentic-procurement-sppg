@@ -138,8 +138,13 @@ export class RunSession {
     return workingPhase(this);
   }
 
-  /** Takes in what a human decided about G1. */
-  public decideGate(decision: { approved: boolean; approvalId: string }): void {
+  /** Takes in what a human decided about the pending gate. */
+  public decideGate(decision: { approved: boolean; approvalId: string; gate: string }): void {
+    if (decision.gate !== 'G1') {
+      this.gate = decision.approved ? 'NONE' : 'REJECTED';
+      this.sourcing = { ...this.sourcing, compliance: null };
+      return;
+    }
     this.gate = decision.approved ? 'APPROVED' : 'REJECTED';
     this.approvalId = decision.approvalId;
     if (decision.approved) {

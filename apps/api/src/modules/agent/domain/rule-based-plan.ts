@@ -18,7 +18,7 @@ import {
 
 import { findOpenWork } from './closing.js';
 import type { RunView } from './llm-port.js';
-import { rulesPassed } from './sourcing-progress.js';
+import { describeCompliance, rulesPassed } from './sourcing-progress.js';
 
 export type NextMove =
   | { kind: 'call'; name: ToolName; args: Record<string, unknown> }
@@ -78,7 +78,7 @@ export function moveAfterGate(run: RunView): NextMove | null {
       kind: 'stop',
       code: 'APPROVAL_REJECTED',
       reason:
-        'G1 ditolak. Mode tanpa model tidak bisa menyusun ulang belanja dari alasan penolakan; mulai run baru.',
+        'Persetujuan ditolak. Mode tanpa model tidak bisa menyusun ulang belanja dari alasan penolakan; mulai run baru.',
     };
   }
   return null;
@@ -141,6 +141,15 @@ export function decideNextMove(run: RunView): NextMove {
     return stop(
       'Penawaran yang masuk tidak cukup untuk dibagi menurut aturan (allocate_suppliers: INFEASIBLE).',
     );
+  }
+  if (sourcing.compliance?.verdict === 'NEEDS_EXCEPTION' && !sourcing.draftsChanged) {
+    return call('request_approval', {
+      gate: 'G2',
+      reason: (
+        'Mohon pengecualian untuk mempertahankan alokasi agar kebutuhan layanan terpenuhi. ' +
+        describeCompliance(sourcing)
+      ).slice(0, 500),
+    });
   }
   if (!rulesPassed(sourcing)) {
     return call('check_compliance', { phase: 'SOURCE' });

@@ -3,6 +3,7 @@ import type { ApprovalGate, ApprovalPayload } from '@dapurjaga/shared';
 
 import { ApprovalError } from '../domain/errors.js';
 import { buildG1Payload } from '../domain/g1-payload.js';
+import { draftHash } from '../../../common/hashing/draft-hash.js';
 import { buildG2Payload } from '../domain/g2-payload.js';
 import {
   ApprovalSourceRepository,
@@ -89,6 +90,16 @@ export class G1PayloadBuilder implements ApprovalPayloadBuilder {
       tx: request.tx,
     });
 
+    if (
+      request.tx === undefined &&
+      drafts.length > 0 &&
+      compliance.draftHash !== draftHash(drafts)
+    ) {
+      throw new ApprovalError(
+        'COMPLIANCE_REQUIRED',
+        'Draf berbeda. Jalankan check_compliance lagi.',
+      );
+    }
     const built = buildG1Payload({
       periodId: request.run.periodId,
       runId: request.run.id,
@@ -125,9 +136,21 @@ export class G2PayloadBuilder implements ApprovalPayloadBuilder {
     // never change what gets hashed.
     const compliance = await this.source.findLastComplianceCheck(request.run.id, 'SOURCE', {
       tx: request.tx,
-      maxSeq: request.checkedSeq,
+      checkedSeq: request.checkedSeq,
     });
 
+    if (request.checkedSeq === undefined && compliance.seq !== null) {
+      const drafts = await this.source.findG1Drafts({
+        periodId: request.run.periodId,
+        targetIds: undefined,
+        tx: request.tx,
+      });
+      if (compliance.draftHash !== draftHash(drafts))
+        throw new ApprovalError(
+          'COMPLIANCE_REQUIRED',
+          'Draf berbeda. Jalankan check_compliance lagi.',
+        );
+    }
     const built = buildG2Payload({
       periodId: request.run.periodId,
       runId: request.run.id,
@@ -137,7 +160,7 @@ export class G2PayloadBuilder implements ApprovalPayloadBuilder {
       // one it stored rather than the newest, so `compliance.findings` may be
       // empty while the stored payload is not.
       checkedSeq: request.checkedSeq ?? compliance.seq ?? 0,
-      findings: compliance.findings,
+      findings: compliance.findings.filter((f) => !f.excepted),
       // Required rather than defaulted: a waiver with no stated reason is a
       // signature on nothing, and the card would have a blank where the
       // argument belongs.

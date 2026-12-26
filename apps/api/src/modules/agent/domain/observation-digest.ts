@@ -386,8 +386,8 @@ type Finding = z.infer<typeof ComplianceSchema>['findings'][number];
 function digestFindings(findings: readonly Finding[]) {
   return groupBy(
     findings,
-    ({ rule, code, outcome, exceptionAllowed }) =>
-      `${rule} ${code} ${outcome} ${String(exceptionAllowed)}`,
+    ({ rule, code, outcome, exceptionAllowed, excepted }) =>
+      `${rule} ${code} ${outcome} ${String(exceptionAllowed)} ${String(excepted)}`,
   ).map(({ first, rows }) => {
     const dates = unique(rows.map((row) => row.subject.serviceDate));
     const invoices = unique(rows.map((row) => row.subject.invoiceId));
@@ -396,6 +396,7 @@ function digestFindings(findings: readonly Finding[]) {
       code: first.code,
       outcome: first.outcome,
       exceptionAllowed: first.exceptionAllowed,
+      excepted: first.excepted,
       count: rows.length,
       ingredientCodes: unique(rows.map((row) => row.subject.ingredientCode)),
       ...(dates.length === 0 ? {} : { serviceDates: dates }),
@@ -423,7 +424,8 @@ const digestCompliance = digestWith(ComplianceSchema, (result) => {
     {
       ...base,
       failures,
-      warnings: warnings.map(({ rule, code, count, ingredientCodes }) => ({
+      warnings: warnings.map(({ rule, code, count, ingredientCodes, excepted }) => ({
+        ...(excepted ? { excepted } : {}),
         rule,
         code,
         count,
@@ -433,7 +435,12 @@ const digestCompliance = digestWith(ComplianceSchema, (result) => {
     {
       ...base,
       failures: failures.map(({ facts: _facts, ...failure }) => failure),
-      warnings: warnings.map(({ rule, code, count }) => ({ rule, code, count })),
+      warnings: warnings.map(({ rule, code, count, excepted }) => ({
+        rule,
+        code,
+        count,
+        ...(excepted ? { excepted } : {}),
+      })),
     },
   );
 });

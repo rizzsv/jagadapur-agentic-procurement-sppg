@@ -71,6 +71,12 @@ export class ApprovalService {
     ctx: ToolContext,
   ): Promise<RequestApprovalResult> {
     const run = await this.requireRun(ctx.runId);
+    if (
+      run.sppgId !== ctx.sppgId ||
+      run.periodId !== ctx.periodId ||
+      run.ruleConfigVersion !== ctx.ruleConfigVersion
+    )
+      throw new ApprovalError('COMPLIANCE_REQUIRED', 'Konteks pemeriksaan berbeda dari run.');
     const built = await this.support.payloads.build(args.gate, {
       run,
       // G2 puts this inside the payload, because the reason is half of what the
@@ -88,7 +94,11 @@ export class ApprovalService {
     // (AI_AGENT.md §3: "Wajib dipanggil sebelum request_approval"). Refused
     // rather than approved-with-an-unknown-verdict, because the card's whole
     // job is to tell a human what they are signing.
-    if (args.gate === 'G1' && built.compliance.verdict === null) {
+    if (
+      args.gate === 'G1' &&
+      built.compliance.verdict !== 'PASS' &&
+      built.compliance.verdict !== 'PASS_WITH_WARNINGS'
+    ) {
       throw new ApprovalError(
         'COMPLIANCE_REQUIRED',
         'Jalankan check_compliance fase SOURCE atas draf ini dulu, baru minta persetujuan G1.',
@@ -164,7 +174,14 @@ export class ApprovalService {
 
     assertCanDecide({ approval, decider, existing: approval.decisions });
 
-    if (!hashesMatch(request.body.payloadHash, approval.payloadHash)) {
+    if (
+      !hashesMatch(request.body.payloadHash, approval.payloadHash) ||
+      (approval.gate === 'G2' &&
+        !hashesMatch(
+          hashPayload(ApprovalPayloadSchema.parse(approval.payload)),
+          approval.payloadHash,
+        ))
+    ) {
       throw new ApprovalError(
         'APPROVAL_HASH_MISMATCH',
         'Isi yang Anda lihat sudah berubah. Muat ulang kartu persetujuan dan periksa lagi.',
@@ -265,7 +282,10 @@ export class ApprovalService {
   /** One approval in full, for the card (decision 9). */
   public async findDetail(approvalId: string, user: AuthenticatedUser): Promise<ApprovalDetail> {
     const approval = await this.readFresh(approvalId, user.sppgId);
-    const compliance = await this.source.findLastComplianceCheck(approval.runId);
+    const payload = ApprovalPayloadSchema.parse(approval.payload);
+    const compliance = await this.source.findLastComplianceCheck(approval.runId, 'SOURCE', {
+      checkedSeq: payload.gate === 'G2' ? payload.checkedSeq : undefined,
+    });
 
     return ApprovalDetailSchema.parse({
       ...toSummary(approval),
@@ -273,7 +293,7 @@ export class ApprovalService {
       // Parsed on the way out, not trusted: the column is JSON, and a payload
       // that no longer matches its schema must fail here rather than reach a
       // card that renders half of it.
-      payload: ApprovalPayloadSchema.parse(approval.payload),
+      payload,
       decisions: approval.decisions.map((decision) => ({
         ...decision,
         createdAt: decision.createdAt.toISOString(),

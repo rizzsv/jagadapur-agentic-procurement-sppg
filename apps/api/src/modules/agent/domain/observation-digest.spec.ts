@@ -367,6 +367,7 @@ describe('ringkasan check_compliance', () => {
           code: 'PRICE_ABOVE_HAP',
           outcome: 'BLOCK',
           exceptionAllowed: true,
+          excepted: false,
           count: 2,
           ingredientCodes: ['CABAI', 'TELUR'],
           facts: { excessRupiah: '3000' },
