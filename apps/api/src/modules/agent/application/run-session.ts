@@ -43,6 +43,8 @@ export class RunSession {
   public readonly runId: string;
   public readonly ctx: ToolContext;
   public readonly systemPrompt: string;
+  /** The days this run is about: empty for the whole period, null when unclear. */
+  public readonly serviceDates: readonly string[] | null;
   public readonly history: LlmContent[] = [];
   public facts: RunFacts = EMPTY_RUN_FACTS;
   public sourcing: SourcingProgress = INITIAL_SOURCING_PROGRESS;
@@ -72,12 +74,13 @@ export class RunSession {
   ) {
     this.runId = input.runId;
     this.ctx = input.ctx;
+    // The goal's own dates when the request names none. Told "the whole
+    // period" for a goal about one day, the live run of 25 December shopped
+    // for ten days, and a whole period cannot pass R1 (KAN-24).
+    this.serviceDates = resolveServiceDates(input);
     this.systemPrompt = buildSystemPrompt({
       goal: input.goal,
-      // The goal's own dates when the request names none. Told "the whole
-      // period" for a goal about one day, the live run of 25 December shopped
-      // for ten days, and a whole period cannot pass R1 (KAN-24).
-      serviceDates: resolveServiceDates(input),
+      serviceDates: this.serviceDates,
       sppgName: input.sppgName,
       ruleConfigVersion: input.ctx.ruleConfigVersion,
     });

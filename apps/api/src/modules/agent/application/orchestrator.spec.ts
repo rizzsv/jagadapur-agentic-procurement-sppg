@@ -106,6 +106,75 @@ describe('orkestrator: rencana dulu', () => {
   });
 });
 
+describe('orkestrator: tanggal run', () => {
+  const DATED = ['get_menu_plan', 'compute_requirements', 'allocate_suppliers'] as const;
+  const TOOLS = {
+    get_menu_plan: MENU,
+    compute_requirements: ok({ truncated: false, lines: [] }),
+    allocate_suppliers: ok({ status: 'OK' }),
+  };
+
+  it('mengisi tanggal kosong, dan menyimpan argumen yang sama dengan yang dijalankan', async () => {
+    // The live run of 26 December: `allocate_suppliers {}` planned ten days.
+    const harness = buildHarness({
+      turns: [textTurn(VALID_PLAN), ...DATED.map((name) => callTurn(name)), ...GIVE_UP],
+      declared: DATED,
+      tools: TOOLS,
+    });
+
+    // Dates only in the goal, as `agent:smoke` starts a run.
+    await harness.orchestrator.run({ ...harness.input, serviceDates: [] }, emitTo(harness));
+
+    const expected = [
+      { startDate: '2027-01-04', endDate: '2027-01-04' },
+      { serviceDates: ['2027-01-04'] },
+      { serviceDates: ['2027-01-04'] },
+    ];
+    expect(harness.toolCalls.map((call) => call.args)).toEqual(expected);
+    const calls = harness.steps.filter((step) => step.type === 'TOOL_CALL');
+    expect(calls.map((step) => step.args)).toEqual(expected);
+    // The model's own turn stays as it came, thought signature and all.
+    expect(JSON.stringify(calls[2]?.modelContent)).toContain('"args":{}');
+  });
+
+  it('menolak tanggal di luar run tanpa menjalankan tool, dan menyebut tanggal run', async () => {
+    const outside = { serviceDates: ['2027-01-05'] };
+    const harness = buildHarness({
+      turns: [textTurn(VALID_PLAN), callTurn('allocate_suppliers', outside), ...GIVE_UP],
+      declared: DATED,
+      tools: TOOLS,
+    });
+
+    await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    expect(harness.toolCalls).toHaveLength(0);
+    const step = harness.steps.find((entry) => entry.type === 'TOOL_CALL');
+    expect(step).toMatchObject({
+      args: outside,
+      isError: true,
+      errorCode: 'SERVICE_DATE_OUT_OF_SCOPE',
+    });
+    const answer = JSON.stringify(historyOf(harness, 2).at(-1));
+    expect(answer).toContain('2027-01-05');
+    expect(answer).toContain('hanya untuk tanggal layanan 2027-01-04');
+  });
+
+  it('meneruskan argumen kosong kalau run tidak punya tanggal', async () => {
+    const harness = buildHarness({
+      turns: [textTurn(VALID_PLAN), ...DATED.map((name) => callTurn(name)), ...GIVE_UP],
+      declared: DATED,
+      tools: TOOLS,
+    });
+
+    await harness.orchestrator.run(
+      { ...harness.input, goal: 'Siapkan belanja satu periode.', serviceDates: [] },
+      emitTo(harness),
+    );
+
+    expect(harness.toolCalls.map((call) => call.args)).toEqual([{}, {}, {}]);
+  });
+});
+
 describe('orkestrator: tool', () => {
   it('mengembalikan error argumen sebagai observation, lalu menerima panggilan yang benar', async () => {
     const harness = buildHarness({

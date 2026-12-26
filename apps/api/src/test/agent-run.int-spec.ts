@@ -717,6 +717,60 @@ describe('golden run agen di atas Postgres', () => {
     expect(JSON.stringify(llm.requests.at(-1)?.contents)).not.toContain('gramsPerPortion');
   });
 
+  it('tetap satu hari sampai G1 walau model mengosongkan tanggal, seperti run live 26 Desember', async () => {
+    // Run cmy3ygm5s00006qt20l9c7j60, call for call: the day is right until
+    // `allocate_suppliers {}`, and then the menu and the requirements are read
+    // again without a date. It bought ten days for Rp531.969.126 and stopped at
+    // R1 on BERAS-PREMIUM.
+    const codes = await shortfallCodes();
+    const runId = await startRun();
+    const { orchestrator, llm } = buildRun([
+      textTurn(PLAN),
+      callTurn('get_menu_plan', { startDate: SERVICE_DATE, endDate: SERVICE_DATE }),
+      callTurn('compute_requirements', { serviceDates: [SERVICE_DATE] }),
+      callTurn('get_inventory', {}),
+      callTurn('request_quotes', { ingredientCodes: codes }),
+      callTurn('collect_quotes', {}),
+      callTurn('allocate_suppliers', {}),
+      callTurn('get_menu_plan', {}),
+      callTurn('compute_requirements', {}),
+      callTurn('allocate_suppliers', {}),
+      callTurn('check_compliance', { phase: 'SOURCE' }),
+      callTurn('request_approval', { gate: 'G1', reason: 'Draf PO sudah lolos aturan.' }),
+    ]);
+
+    const outcome = await orchestrator.run(
+      // No dates in the request, as `agent:smoke` starts it.
+      { runId, goal: GOAL, serviceDates: [], sppgName: 'SPPG Melati', ctx },
+      () => undefined,
+    );
+
+    expect(outcome.status).toBe('WAITING_APPROVAL');
+    const drafts = await prisma.purchaseOrder.findMany({ where: { periodId, status: 'DRAFT' } });
+    expect(drafts).toHaveLength(15);
+    expect(drafts.reduce((sum, draft) => sum + draft.totalRupiah, 0n)).toBe(25_776_112n);
+    const lines = drafts.flatMap((draft) => PurchaseOrderLinesSchema.parse(draft.lines));
+    expect(new Set(lines.map((line) => line.serviceDate))).toEqual(new Set([SERVICE_DATE]));
+    expect(llm.violations).toEqual([]);
+
+    const steps = await prisma.agentStep.findMany({
+      where: { agentRunId: runId, type: 'TOOL_CALL' },
+      orderBy: { sequence: 'asc' },
+      select: { toolName: true, args: true, isError: true, result: true },
+    });
+    expect(steps.every((step) => !step.isError)).toBe(true);
+    const argsOf = (tool: ToolName): unknown[] =>
+      steps.filter((step) => step.toolName === tool).map((step) => step.args);
+    const byDate = { serviceDates: [SERVICE_DATE] };
+    const range = { startDate: SERVICE_DATE, endDate: SERVICE_DATE };
+    expect(argsOf('get_menu_plan')).toEqual([range, range]);
+    expect(argsOf('compute_requirements')).toEqual([byDate, byDate]);
+    expect(argsOf('allocate_suppliers')).toEqual([byDate, byDate]);
+    // The second look at the requirements answers for the same day.
+    const [first, second] = steps.filter((step) => step.toolName === 'compute_requirements');
+    expect(second?.result).toEqual(first?.result);
+  });
+
   it('menjaga ukuran giliran walau belanjanya satu periode penuh', async () => {
     // The live run of 25 December: no service date given, so every tool answers
     // for ten days, and the rules fail so the model goes round once more. It
