@@ -65,6 +65,8 @@ Tool eksternal yang diuji adalah **stub yang hanya terdaftar di test**, bukan di
 | Pemasok tidak menjawab | Lewat tenggat dihitung satu percobaan (`attempts`, `lastError`), PO lain terkirim, akhirnya `FAILED` |
 | `targetIds` berbeda | `TOOL_STATE_INVALID`, approval masih bisa dipakai |
 
+Alur penuh run → G1 → disetujui → semua PO `SENT` → `COMPLETED` ada di `test/agent-modes.int-spec.ts` (manual dan replay) dan `test/demo-run.int-spec.ts` (lewat wiring aplikasi, termasuk restart).
+
 Masih milik tiket lain: G2 (R4 tidak bisa dikecualikan, T-42), G4 dengan satu penyetuju dan rekening pemasok berubah (T-43).
 
 **Agen:**

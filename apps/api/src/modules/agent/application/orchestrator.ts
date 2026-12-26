@@ -4,7 +4,6 @@ import {
   parseAgentPlan,
   RequestApprovalResultSchema,
   type AgentEvent,
-  type AgentPhase,
   type AgentPlan,
   type RunStopCode,
   type ToolName,
@@ -12,6 +11,7 @@ import {
 
 import type { AuditRecordInput } from '../../audit/domain/event.js';
 import { ToolRegistryService } from '../../tools/tool-registry.service.js';
+import { findOpenWork } from '../domain/closing.js';
 import {
   findLimitBreach,
   MAX_ARGUMENT_RETRIES_PER_STEP,
@@ -82,10 +82,11 @@ import { REMINDER_KIND, RunSession, type RunInput } from './run-session.js';
  * Sourcing ends `WAITING_APPROVAL`, when `request_approval` opens G1, or
  * `STOPPED`, when the loop has a reason to give up: the rules still fail after
  * two repairs, the gate was refused three times, or the model keeps closing the
- * run with a text instead of asking (KAN-28). A text ends the run `COMPLETED`
- * only once G1 has been approved. A paused run
- * is not finished: no closing event is written, the stream stays open, and
- * `resume()` picks the same conversation up once a human has decided.
+ * run with a text instead of asking (KAN-28). A paused run is not finished: no
+ * closing event is written, the stream stays open, and `resume()` picks the
+ * same conversation up once a human has decided. An approval moves it to
+ * `EXECUTE`, where a text ends the run `COMPLETED` only once
+ * `send_purchase_orders` has queued what was approved (T-39).
  */
 
 export type { RunInput } from './run-session.js';
@@ -142,9 +143,6 @@ function turnCost(turn: LlmTurnResult, session: RunSession) {
   };
 }
 
-/** The phase a run works in for this checkpoint. EXECUTE arrives with T-39. */
-const WORKING_PHASE: AgentPhase = 'SOURCE';
-
 @Injectable()
 export class Orchestrator {
   private readonly logger = new Logger(Orchestrator.name);
@@ -167,7 +165,7 @@ export class Orchestrator {
     const session = new RunSession(input, this.runtime.clock());
     try {
       const plan = await this.plan(session, emit);
-      await this.runs.setStatus(session.runId, transition('PLANNING', 'RUNNING'), WORKING_PHASE);
+      await this.runs.setStatus(session.runId, transition('PLANNING', 'RUNNING'), session.phase);
       session.startActing(plan);
       // The turn that made the first live run possible at all.
       //
@@ -252,7 +250,7 @@ export class Orchestrator {
   // ------------------------------------------------------- act / observe
 
   private async act(session: RunSession, emit: Emit): Promise<RunOutcome> {
-    const tools = this.registry.getDeclarations(WORKING_PHASE);
+    const tools = this.registry.getDeclarations(session.phase);
     const allowed = new Set(tools.map((tool) => tool.name));
 
     for (;;) {
@@ -305,9 +303,9 @@ export class Orchestrator {
       const stored = await this.runs.findStepsForResume(input.runId);
       const replayed = rebuildConversation(stored);
       session.restore(replayed, stored, this.runtime);
-      session.gate = input.approval.approved ? 'APPROVED' : 'REJECTED';
+      session.decideGate(input.approval);
 
-      await this.runs.setStatus(session.runId, transition('RESUMABLE', 'RUNNING'), WORKING_PHASE);
+      await this.runs.setStatus(session.runId, transition('RESUMABLE', 'RUNNING'), session.phase);
       await this.tell(session, 'KEPUTUSAN_APPROVAL', approvalDecisionObservation(input.approval));
 
       const { approved, gate, rejectionCount } = input.approval;
@@ -531,7 +529,7 @@ export class Orchestrator {
   }): Promise<ToolObservation> {
     const { session, call, scoped, allowed } = request;
     if (!allowed.has(call.name)) {
-      return notAllowedObservation(call.name, WORKING_PHASE);
+      return notAllowedObservation(call.name, session.phase);
     }
     const attempts = session.failuresOf(call.name);
     if (attempts > MAX_ARGUMENT_RETRIES_PER_STEP) {
@@ -574,26 +572,27 @@ export class Orchestrator {
   /**
    * What a turn without a tool call amounts to (KAN-28 decision 3).
    *
-   * The end of the run once G1 is approved. Before that, a reminder of what is
-   * still in the way, twice at most, and then a stop that says so.
+   * The end of the run once the approved orders are queued. Before that, a
+   * reminder of what is still open, twice at most in each phase, and then a
+   * stop that says so.
    */
   private async closeOrRemind(
     session: RunSession,
     turn: LlmTurnResult,
     emit: Emit,
   ): Promise<RunOutcome | null> {
-    if (session.gate === 'APPROVED') {
+    const open = findOpenWork(session.view());
+    if (open === null) {
       return this.complete(session, turn, emit);
     }
 
     await this.recordModelMessage(session, turn);
-    const state = describeCompliance(session.sourcing);
     if (session.reminderCount >= MAX_CLOSING_REMINDERS) {
       return this.stop(
         session,
         {
-          code: 'APPROVAL_NOT_REQUESTED',
-          reason: `Model menutup run tanpa meminta G1, walau sudah diingatkan ${String(MAX_CLOSING_REMINDERS)} kali. ${state}`,
+          code: open.code,
+          reason: `Model menutup run ${open.undone}, walau sudah diingatkan ${String(MAX_CLOSING_REMINDERS)} kali. ${open.state}`,
         },
         emit,
       );
@@ -604,8 +603,7 @@ export class Orchestrator {
       session,
       REMINDER_KIND,
       closingReminder({
-        state,
-        next: nextStep(session.sourcing),
+        ...open,
         unanswered: functionCallNames(turn.content),
       }),
     );
@@ -664,7 +662,7 @@ export class Orchestrator {
       sppgId: session.ctx.sppgId,
       runId: session.runId,
       status: transition('RUNNING', 'COMPLETED'),
-      phase: WORKING_PHASE,
+      phase: session.phase,
       toolCallCount: session.toolCallCount,
       stoppedReason: null,
       errorCode: null,
@@ -676,7 +674,7 @@ export class Orchestrator {
       runId: session.runId,
       at: this.now(),
       status: 'COMPLETED',
-      phase: WORKING_PHASE,
+      phase: session.phase,
       toolCallCount: session.toolCallCount,
       summary,
     });
@@ -688,7 +686,7 @@ export class Orchestrator {
       sppgId: session.ctx.sppgId,
       runId: session.runId,
       status: session.acting ? transition('RUNNING', 'STOPPED') : transition('PLANNING', 'STOPPED'),
-      phase: session.acting ? WORKING_PHASE : 'PLAN',
+      phase: session.acting ? session.phase : 'PLAN',
       toolCallCount: session.toolCallCount,
       stoppedReason: cause.reason,
       errorCode: cause.code,
@@ -750,7 +748,7 @@ export class Orchestrator {
       sppgId: session.ctx.sppgId,
       runId: session.runId,
       status: session.acting ? transition('RUNNING', 'FAILED') : transition('PLANNING', 'FAILED'),
-      phase: session.acting ? WORKING_PHASE : 'PLAN',
+      phase: session.acting ? session.phase : 'PLAN',
       toolCallCount: session.toolCallCount,
       stoppedReason: null,
       errorCode: code,

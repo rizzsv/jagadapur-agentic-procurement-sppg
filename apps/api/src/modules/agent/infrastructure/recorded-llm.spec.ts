@@ -61,6 +61,7 @@ function request(run: Partial<RunView>): LlmTurnRequest {
       turnIndex: 0,
       acting: false,
       gate: 'NONE',
+      approvalId: null,
       lastCall: null,
       sourcing: INITIAL_SOURCING_PROGRESS,
       model: '',
@@ -155,14 +156,17 @@ describe('RecordedLlm', () => {
     });
   });
 
-  it('menutup run sesudah G1 disetujui tanpa membaca rekaman', async () => {
+  it('mengirim PO sesudah G1 disetujui tanpa membaca rekaman', async () => {
     const { llm, asked } = llmWith();
 
-    const closing = await llm.generate(request({ turnIndex: 5, model: PINNED, gate: 'APPROVED' }));
+    const sending = await llm.generate(
+      request({ turnIndex: 5, model: PINNED, gate: 'APPROVED', approvalId: 'apr-1' }),
+    );
 
-    expect(closing.functionCalls).toEqual([]);
-    expect(closing.text).not.toBeNull();
-    expect(closing.model).toBe(PINNED);
+    expect(sending.functionCalls).toEqual([
+      { name: 'send_purchase_orders', args: { approvalId: 'apr-1' }, planStepId: null },
+    ]);
+    expect(sending.model).toBe(PINNED);
     expect(asked).toEqual([]);
   });
 });

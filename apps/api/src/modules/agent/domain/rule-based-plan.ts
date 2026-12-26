@@ -16,6 +16,7 @@ import {
   type ToolName,
 } from '@dapurjaga/shared';
 
+import { findOpenWork } from './closing.js';
 import type { RunView } from './llm-port.js';
 import { rulesPassed } from './sourcing-progress.js';
 
@@ -50,6 +51,7 @@ export function buildTemplatePlan(serviceDates: readonly string[]): string {
     ['allocate_suppliers', 'Bagi kebutuhan ke pemasok'],
     ['check_compliance', 'Periksa aturan atas draf PO'],
     ['request_approval', 'Minta persetujuan G1 sebelum PO dikirim'],
+    ['send_purchase_orders', 'Kirim PO yang disetujui ke pemasok'],
   ];
   return JSON.stringify({
     steps: steps.map(([tool, tujuan], index) => ({ id: `s${String(index + 1)}`, tujuan, tool })),
@@ -60,11 +62,18 @@ export function buildTemplatePlan(serviceDates: readonly string[]): string {
  * What a run without a model does once a human has decided on G1, or null when
  * nobody has. Shared with `replay`: a recording ends where the gate opened.
  */
-export function moveAfterGate(gate: RunView['gate']): NextMove | null {
-  if (gate === 'APPROVED') {
-    return { kind: 'text', text: 'G1 disetujui. Draf PO siap untuk langkah berikutnya.' };
+export function moveAfterGate(run: RunView): NextMove | null {
+  if (run.gate === 'APPROVED') {
+    const open = findOpenWork(run);
+    if (open === null) {
+      return { kind: 'text', text: 'PO yang disetujui sudah masuk antrean kirim ke pemasok.' };
+    }
+    // `lastCall` starts empty on a resume, so an error here is this phase's.
+    return run.lastCall === null
+      ? call('send_purchase_orders', { approvalId: run.approvalId })
+      : { kind: 'stop', code: open.code, reason: `${open.problem} ${open.state}` };
   }
-  if (gate === 'REJECTED') {
+  if (run.gate === 'REJECTED') {
     return {
       kind: 'stop',
       code: 'APPROVAL_REJECTED',
@@ -77,7 +86,7 @@ export function moveAfterGate(gate: RunView['gate']): NextMove | null {
 
 /** The next move of the acting phase. */
 export function decideNextMove(run: RunView): NextMove {
-  const afterGate = moveAfterGate(run.gate);
+  const afterGate = moveAfterGate(run);
   if (afterGate !== null) {
     return afterGate;
   }

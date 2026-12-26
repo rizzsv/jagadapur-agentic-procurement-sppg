@@ -61,7 +61,7 @@ export class RecordedLlm implements LlmPort {
   ) {}
 
   public async generate({ run }: LlmTurnRequest): Promise<LlmTurnResult> {
-    const afterGate = moveAfterGate(run.gate);
+    const afterGate = moveAfterGate(run);
     if (afterGate !== null) {
       return toTurnResult(afterGate, run.model === '' ? 'replay' : run.model);
     }

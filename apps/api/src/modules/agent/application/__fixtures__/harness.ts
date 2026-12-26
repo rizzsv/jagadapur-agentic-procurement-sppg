@@ -109,8 +109,11 @@ export interface Harness {
   events: AgentEvent[];
   steps: RecordedStep[];
   toolCalls: { name: string; args: unknown }[];
+  /** The phase the tools were declared for, once per stretch of the loop. */
+  phases: string[];
   finished: {
     status: string;
+    phase: string;
     stoppedReason: string | null;
     errorCode: string | null;
     errorMessage: string | null;
@@ -146,6 +149,7 @@ export function buildHarness(options: HarnessOptions): Harness {
   const events: AgentEvent[] = [];
   const steps: RecordedStep[] = [];
   const toolCalls: { name: string; args: unknown }[] = [];
+  const phases: string[] = [];
   const declared = options.declared ?? (['get_menu_plan', 'check_compliance'] as const);
 
   const harness: Harness = {
@@ -154,6 +158,7 @@ export function buildHarness(options: HarnessOptions): Harness {
     events,
     steps,
     toolCalls,
+    phases,
     finished: null,
     savedPlan: null,
     tickMs: options.tickMs ?? 0,
@@ -185,6 +190,7 @@ export function buildHarness(options: HarnessOptions): Harness {
     finishRun: jest.fn(async (input: Record<string, unknown>) => {
       harness.finished = {
         status: String(input.status),
+        phase: String(input.phase),
         stoppedReason: (input.stoppedReason as string | null) ?? null,
         errorCode: (input.errorCode as string | null) ?? null,
         errorMessage: (input.errorMessage as string | null) ?? null,
@@ -212,12 +218,14 @@ export function buildHarness(options: HarnessOptions): Harness {
   } as unknown as AgentRunRepository;
 
   const registry = {
-    getDeclarations: () =>
-      declared.map((name) => ({
+    getDeclarations: (phase: string) => {
+      phases.push(phase);
+      return declared.map((name) => ({
         name,
         description: `tool ${name}`,
         parameters: { type: 'object', properties: {} },
-      })),
+      }));
+    },
     runTool: async (name: string, rawArgs: unknown): Promise<ToolOutcome> => {
       toolCalls.push({ name, args: rawArgs });
       const answer = options.tools?.[name as ToolName];

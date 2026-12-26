@@ -2,7 +2,12 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from '@jest/globals';
 import { AgentPlanSchema, parseAgentPlan, TOOL_SCHEMAS } from '@dapurjaga/shared';
 
-import { buildPlanRetryPrompt, buildSystemPrompt, PROMPT_VERSION } from './system.js';
+import {
+  buildPlanRetryPrompt,
+  buildSystemPrompt,
+  FINAL_SUMMARY_PROMPT,
+  PROMPT_VERSION,
+} from './system.js';
 
 /**
  * The prompt and its examples (T-33).
@@ -80,7 +85,7 @@ describe('contoh rencana', () => {
   });
 });
 
-describe('prompt sistem v6', () => {
+describe('prompt sistem v7', () => {
   const prompt = buildSystemPrompt({
     goal: 'Siapkan belanja untuk 4 Januari 2027.',
     serviceDates: ['2027-01-04'],
@@ -89,7 +94,7 @@ describe('prompt sistem v6', () => {
   });
 
   it('diberi versi yang bisa dicatat di AgentRun', () => {
-    expect(PROMPT_VERSION).toBe('v6');
+    expect(PROMPT_VERSION).toBe('v7');
   });
 
   it('menyebut dapur, hari layanan, dan versi aturan run ini', () => {
@@ -138,7 +143,7 @@ describe('prompt sistem v6', () => {
     expect(bare).not.toMatch(/rupiah|Rp/iu);
   });
 
-  it('menyebut urutan kerja yang diharapkan, dari menu sampai permintaan G1', () => {
+  it('menyebut urutan kerja yang diharapkan, dari menu sampai pengiriman PO', () => {
     const order = [
       'get_menu_plan',
       'compute_requirements',
@@ -148,6 +153,7 @@ describe('prompt sistem v6', () => {
       'allocate_suppliers',
       'check_compliance',
       'request_approval',
+      'send_purchase_orders',
     ];
     // Scoped to the work-order block: `check_compliance` is also named among
     // the absolute limits, and matching the first mention anywhere would
@@ -183,6 +189,12 @@ describe('prompt sistem v6', () => {
     // The sentence the live run of 22 December used as its way out.
     expect(prompt).not.toContain('tulis ringkasan akhir');
     expect(prompt).toContain('selesai hanya lewat request_approval');
+  });
+
+  it('menyuruh mengirim sesudah G1 disetujui, dan menyebutnya diantrekan', () => {
+    expect(prompt).toMatch(/G1 disetujui, panggil send_purchase_orders/u);
+    expect(prompt).toMatch(/"diantrekan", jangan "terkirim"/u);
+    expect(FINAL_SUMMARY_PROMPT).toContain('diantrekan');
   });
 
   it('memuat bentuk rencana yang sama dengan yang diterima skema', () => {
