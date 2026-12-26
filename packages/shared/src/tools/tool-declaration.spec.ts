@@ -12,6 +12,7 @@ import {
   ToolNameSchema,
   createPoDraftsTool,
   sendPurchaseOrdersTool,
+  SendPurchaseOrdersResultSchema,
   schedulePaymentTool,
 } from './index.js';
 
@@ -259,6 +260,19 @@ describe('external flow tools', () => {
         ],
       }).success,
     ).toBe(true);
+  });
+
+  it('should report purchase orders as queued, never as sent', () => {
+    // The tool answers before any supplier has been asked (T-39 decision 4).
+    const queued = {
+      queuedCount: 1,
+      totalRupiah: '120000',
+      orders: [{ poId: 'po-1', number: 'PO-1', supplierCode: 'SUP-001', totalRupiah: '120000' }],
+    };
+    expect(SendPurchaseOrdersResultSchema.safeParse(queued).success).toBe(true);
+    expect(SendPurchaseOrdersResultSchema.safeParse({ ...queued, sentCount: 1 }).success).toBe(
+      false,
+    );
   });
 
   it('should cap a payment at fifty invoices', () => {

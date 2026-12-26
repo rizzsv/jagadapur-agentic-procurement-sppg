@@ -255,6 +255,9 @@ hash = sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorTy
 | `AGENT_RUN_COMPLETED` / `_FAILED` / `_STOPPED` | `finishRun` | status, phase, toolCallCount, alasan berhenti, kode dan pesan error |
 | `RFQ_DISPATCHED` | `claimRfq`, satu transaksi dengan klaim hari | pemasok, kode pemasok, tanggal kirim, jumlah Quote, jumlah komoditas |
 | `PO_DRAFTS_CREATED` | `replaceDraftPurchaseOrders`, satu transaksi dengan draf | status alokasi, jumlah draf, total sebagai string, satu `afterHash` per draf |
+| `PO_QUEUED` | `queueOrders`, satu transaksi dengan `CONSUMED` (T-39) | jumlah PO, total sebagai string, id dan nomor tiap PO; satu event per G1 |
+| `PO_SENT` | `recordSent`, satu transaksi dengan status PO dan outbox | nomor PO, nomor konfirmasi pemasok, jumlah percobaan. Catatan pemasok tidak ikut |
+| `PO_SEND_FAILED` | `recordFailure`, hanya saat batas percobaan habis | jumlah percobaan. Teks error-nya ada di `OutboxMessage.lastError` |
 | `COMPLIANCE_CHECKED` | setelah aturan dijalankan (tidak ada write untuk digabung, jadi transaksinya sendiri) | phase, verdict, jumlah hasil, kode aturan yang gagal, versi RuleConfig |
 
 `actorType`: `AGENT` untuk orkestrator dan tool, `USER` untuk aksi manusia (dipakai T-38), `SYSTEM` untuk sisanya.
@@ -279,7 +282,7 @@ Urutan wajib setiap tool call:
    - Belum lewat 12 jam → **410 `APPROVAL_EXPIRED`**; belum dipakai → **409 `APPROVAL_CONSUMED`**; sudah `APPROVED` → kalau belum: **403 `APPROVAL_REQUIRED`**.
    - `sha256(canonicalJson(payload yang dibangun ulang dari basis data sekarang)) === approval.payloadHash` → kalau tidak: **422 `APPROVAL_HASH_MISMATCH`**. Ini yang menangkap satu harga yang diubah sesudah disetujui. Tidak ada perbandingan per field: hash itulah perbandingannya, dan itulah yang membuat tidak ada field yang bisa lupa diperiksa.
    - Setiap penolakan kembali ke LLM sebagai observation terstruktur (bukan crash) **dan** menulis `AuditEvent` `APPROVAL_GATE_REJECTED` dengan kodenya. Agen yang mencoba bertindak tanpa izin harus meninggalkan jejak.
-4. Jalankan handler dalam transaksi; aksi luar lewat outbox + `idempotencyKey = ${approvalId}:${tool}` (outbox menyusul T-39).
+4. Jalankan handler dalam transaksi; aksi luar hanya ditulis ke outbox, tidak dipanggil dari sini (§7). Setelah transaksinya commit, `runFromRegistry()` memanggil `afterCommit` milik tool untuk memicu pengiriman.
 5. Tandai approval `CONSUMED` **di transaksi yang sama**, lewat `UPDATE … WHERE status = 'APPROVED' AND consumedAt IS NULL` yang jumlah barisnya adalah jawabannya. Dua eksekusi paralel dengan `approvalId` sama: satu mengubah baris, satu tidak, dan yang tidak berhenti sebelum handler-nya jalan. Lalu tulis `AgentStep` + `AuditEvent`. Handler menerima transaksi itu lewat `ToolContext.tx`, dinarasikan oleh `requireToolTransaction()`.
 6. Kembalikan hasil ringkas (bukan dump DB) ke orkestrator.
 
@@ -418,6 +421,18 @@ Batas itu tidak bisa dititipkan ke `Quote`: satu RFQ mencakup beberapa bahan seh
 
 Model `OutboxMessage { id, type, payload Json, idempotencyKey @unique, status PENDING|SENT|FAILED, attempts, lastError, createdAt, sentAt }`.
 Jalur dispatcher masih **terbuka** (ADR-004). Kode handler dan tabel sama untuk kedua jalur; hanya pemicu dispatch yang beda.
+
+**Alur `send_purchase_orders` (T-39, `modules/outbox/`):**
+
+1. Di transaksi gerbang: PO di payload G1 pindah `DRAFT → APPROVED`, dan satu `OutboxMessage` ditulis per PO. Isinya dari payload yang ditandatangani, bukan dari draf periode. Key-nya `${approvalId}:send_purchase_orders:${poId}`, karena satu G1 mencakup banyak PO.
+2. `targetIds` yang himpunannya berbeda, PO yang bukan draf lagi, atau periode yang dikunci dijawab `TOOL_STATE_INVALID`. Transaksinya batal, jadi approval masih bisa dipakai.
+3. Sesudah commit, `OutboxWorker` menjalankan satu putaran di proses yang sama. Putaran yang sama jalan saat aplikasi mulai dan tiap 30 detik, jadi pesan dari proses yang mati tetap terkirim.
+4. `OutboxDispatcher` mengunci satu pesan dengan `FOR UPDATE SKIP LOCKED`, memanggil portal (tenggat 10 detik; batas transaksinya tenggat itu + 10 detik), lalu menulis PO `SENT` + `sentAt`, outbox `SENT`, dan `PO_SENT` dalam transaksi itu juga.
+5. Portal gagal: `attempts` naik dan `lastError` diisi. Percobaan berikutnya di putaran berikutnya; percobaan kelima yang gagal membuat pesan `FAILED`, sedangkan PO-nya tetap `APPROVED`. PO lain tidak ikut tertahan.
+
+Kalau proses mati sesudah ACK tapi sebelum commit, pesan dikirim lagi dengan key yang sama dan pemasok mengenalinya. Pesan yang sudah `SENT` tidak pernah dikirim lagi.
+
+PO dihubungkan ke persetujuannya lewat `OutboxMessage.approvalId`. `PurchaseOrder.approvalId` unik, jadi tidak bisa menampung banyak PO dari satu G1. Draf baru untuk pemasok yang PO-nya sudah disetujui di periode itu diberi nomor berakhiran `-2`, `-3`, dan seterusnya.
 
 ## 8. Logging dan observability
 

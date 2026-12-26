@@ -3,6 +3,7 @@ import { type PurchaseOrderLine } from '@dapurjaga/shared';
 
 import { AuditService } from '../audit/application/audit.service.js';
 import { hashEntity } from '../audit/domain/hash.js';
+import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 /**
@@ -90,8 +91,9 @@ export class AllocationRepository {
         where: { periodId: request.periodId, status: 'DRAFT' },
       });
 
+      const orders = await withFreeNumbers(tx, request.orders);
       const ids: string[] = [];
-      for (const order of request.orders) {
+      for (const order of orders) {
         const created = await tx.purchaseOrder.create({
           data: {
             periodId: request.periodId,
@@ -130,7 +132,7 @@ export class AllocationRepository {
           // supplier's own words in `listingName` (R4 needs them), and raw
           // supplier text may not enter the trail — but its hash proves the
           // order has not been edited since (DATA.md §1).
-          drafts: request.orders.map((order, index) => ({
+          drafts: orders.map((order, index) => ({
             id: ids[index] ?? '',
             number: order.number,
             afterHash: hashEntity({
@@ -146,4 +148,32 @@ export class AllocationRepository {
       return ids;
     });
   }
+}
+
+/**
+ * The same orders, numbered around those that already left `DRAFT`.
+ *
+ * A draft's number is made of its period and supplier, and `number` is unique.
+ * Once a supplier's first order is approved, buying from it again in the same
+ * period needs another number: `…-2`, `…-3`. The approved order keeps its own,
+ * because that number is inside the payload a human signed (T-39).
+ */
+async function withFreeNumbers(
+  tx: Prisma.TransactionClient,
+  orders: readonly DraftOrderInput[],
+): Promise<DraftOrderInput[]> {
+  const rows = await tx.purchaseOrder.findMany({
+    where: { OR: orders.map((order) => ({ number: { startsWith: order.number } })) },
+    select: { number: true },
+  });
+  const taken = new Set(rows.map((row) => row.number));
+
+  return orders.map((order) => {
+    let { number } = order;
+    for (let next = 2; taken.has(number); next += 1) {
+      number = `${order.number}-${String(next)}`;
+    }
+    taken.add(number);
+    return { ...order, number };
+  });
 }

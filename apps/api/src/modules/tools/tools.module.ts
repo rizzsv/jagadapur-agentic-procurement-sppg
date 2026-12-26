@@ -4,6 +4,8 @@ import { ApprovalModule } from '../approval/approval.module.js';
 import { ApprovalToolsService } from '../approval/application/approval-tools.service.js';
 import { AuditModule } from '../audit/audit.module.js';
 import { MockModule } from '../mock/mock.module.js';
+import { OutboxModule } from '../outbox/outbox.module.js';
+import { PurchaseOrderToolsService } from '../outbox/purchase-order-tools.service.js';
 import { QuoteModule } from '../quote/quote.module.js';
 import { RulesModule } from '../rules/rules.module.js';
 
@@ -29,7 +31,8 @@ import { ToolsRepository } from './tools.repository.js';
  * behind it are split by what their handlers are allowed to do, not by
  * convenience: `ReadToolsService` writes nothing at all, `SourcingToolsService`
  * sends RFQs, and `AllocationService` is the only one that writes purchase
- * order drafts.
+ * order drafts. `PurchaseOrderToolsService` comes from `OutboxModule` and only
+ * queues what G1 approved (T-39).
  *
  * `ApprovalModule` is imported for two things at once (T-38): `request_approval`
  * joins the registry like any other source, and `ApprovalGateService` is bound
@@ -39,7 +42,7 @@ import { ToolsRepository } from './tools.repository.js';
  * each other without a cycle.
  */
 @Module({
-  imports: [ApprovalModule, AuditModule, RulesModule, MockModule, QuoteModule],
+  imports: [ApprovalModule, AuditModule, RulesModule, MockModule, QuoteModule, OutboxModule],
   providers: [
     ToolsRepository,
     AllocationRepository,
@@ -60,6 +63,7 @@ import { ToolsRepository } from './tools.repository.js';
         AllocationService,
         ComplianceService,
         ApprovalToolsService,
+        PurchaseOrderToolsService,
       ],
     },
     ToolRegistryService,

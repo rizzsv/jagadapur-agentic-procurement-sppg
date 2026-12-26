@@ -523,6 +523,26 @@ describe('allocate_suppliers against Postgres', () => {
     ).toStrictEqual({ status: 'APPROVED' });
   });
 
+  it('should number new drafts around the orders G1 already approved', async () => {
+    await requestQuotesForPeriod();
+    await allocate();
+    const [approved] = await readDrafts();
+    const base = approved?.number ?? '';
+    const approve = async (number: string): Promise<void> => {
+      await prisma.purchaseOrder.update({ where: { number }, data: { status: 'APPROVED' } });
+    };
+
+    // `number` is unique, and an approved order keeps the one that was signed.
+    await approve(base);
+    await allocate();
+    expect((await readDrafts()).map((draft) => draft.number)).toContain(`${base}-2`);
+
+    await approve(`${base}-2`);
+    await allocate();
+    expect((await readDrafts()).map((draft) => draft.number)).toContain(`${base}-3`);
+    expect(await prisma.purchaseOrder.count({ where: { status: 'APPROVED' } })).toBe(2);
+  });
+
   it('should refuse a service date the period has no menu day for', async () => {
     const outcome = await tools.runTool(
       'allocate_suppliers',
