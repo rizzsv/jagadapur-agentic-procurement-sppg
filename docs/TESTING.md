@@ -51,9 +51,21 @@
 | `/approvals` dapur lain | **404**, bukan 403 |
 | Nomor rekening di muatan | Tidak ada |
 
-Tool eksternal yang diuji adalah **stub yang hanya terdaftar di test**, bukan di registry produksi: `send_purchase_orders` baru dibuat T-39, dan gerbangnya harus terbukti lebih dulu — kalau tidak, hal pertama yang dijaga gerbang ini juga akan menjadi pertama kali gerbangnya diuji.
+Tool eksternal yang diuji adalah **stub yang hanya terdaftar di test**, bukan di registry produksi: gerbangnya diuji terpisah dari tool yang dijaganya. Tool yang asli diuji di `modules/outbox/outbox.int-spec.ts` (T-39):
 
-Masih milik tiket lain: G2 (R4 tidak bisa dikecualikan, T-42), G4 dengan satu penyetuju dan rekening pemasok berubah (T-43), outbox dan PO ganda (T-39).
+| Kasus | Hasil |
+|---|---|
+| Approval tidak ada, pending, ditolak, kedaluwarsa, run lain, gerbang lain, atau harga draf berubah | 0 outbox, 0 PO berubah |
+| Satu G1 dengan 15 PO | 15 pesan `PENDING`, lalu 15 PO `SENT`; isinya sama dengan payload yang ditandatangani |
+| Dua eksekusi paralel | Satu lolos, tidak ada pesan ganda |
+| Dua dispatcher berebut | Portal dipanggil sekali per PO |
+| Proses mati sesudah commit | Penyapu proses berikutnya mengirim |
+| Portal gagal lalu pulih | Terkirim dengan key yang sama |
+| Portal gagal terus | `FAILED` di percobaan kelima; 14 PO lain terkirim |
+| Pemasok tidak menjawab | Lewat tenggat dihitung satu percobaan (`attempts`, `lastError`), PO lain terkirim, akhirnya `FAILED` |
+| `targetIds` berbeda | `TOOL_STATE_INVALID`, approval masih bisa dipakai |
+
+Masih milik tiket lain: G2 (R4 tidak bisa dikecualikan, T-42), G4 dengan satu penyetuju dan rekening pemasok berubah (T-43).
 
 **Agen:**
 - Melebihi 40 tool call → berhenti dengan status jelas.

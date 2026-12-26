@@ -62,6 +62,13 @@ export interface ToolRegistryEntry {
    * model's guesses straight to a query.
    */
   handler: (rawArgs: unknown, ctx: ToolContext) => Promise<ToolOutcome>;
+  /**
+   * Called once an `external` tool's transaction has committed.
+   *
+   * The handler cannot do this itself: it runs before the commit, and whatever
+   * it woke up could look for rows nobody else can see yet. Must not throw.
+   */
+  afterCommit?: () => void;
 }
 
 /**
@@ -117,8 +124,10 @@ export function defineTool<TSchema extends z.ZodType>(definition: {
   toolClass: ToolClass;
   phases: readonly AgentPhase[];
   handler: (args: z.output<TSchema>, ctx: ToolContext) => Promise<unknown>;
+  afterCommit?: () => void;
 }): ToolRegistryEntry {
   return {
+    ...(definition.afterCommit === undefined ? {} : { afterCommit: definition.afterCommit }),
     name: definition.tool.name,
     description: definition.tool.description,
     toolClass: definition.toolClass,
@@ -201,10 +210,14 @@ export async function runFromRegistry(
     );
   }
 
-  return gate.runGated({
+  const outcome = await gate.runGated({
     toolName: entry.name,
     rawArgs: call.rawArgs,
     ctx: call.ctx,
     handler: async (gatedCtx) => entry.handler(call.rawArgs, gatedCtx),
   });
+  if (outcome.ok) {
+    entry.afterCommit?.();
+  }
+  return outcome;
 }

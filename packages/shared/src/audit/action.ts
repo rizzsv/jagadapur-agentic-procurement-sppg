@@ -21,6 +21,11 @@ export const AuditActionSchema = z.enum([
   'RFQ_DISPATCHED',
   'PO_DRAFTS_CREATED',
   'COMPLIANCE_CHECKED',
+  // A purchase order leaving the building (T-39): queued inside the gate's
+  // transaction, then acknowledged by the supplier or given up on.
+  'PO_QUEUED',
+  'PO_SENT',
+  'PO_SEND_FAILED',
   // The approval gate (T-38). `APPROVAL_DECIDED` is the only one a person
   // causes; the rest are the agent or the system acting on a gate.
   'APPROVAL_REQUESTED',

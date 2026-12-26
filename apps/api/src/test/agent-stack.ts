@@ -3,6 +3,7 @@ import type { PrismaService } from '../prisma/prisma.service.js';
 import { AgentHistoryReader } from '../modules/agent/application/agent-history.reader.js';
 import { AgentEventBus } from '../modules/agent/infrastructure/agent-event.bus.js';
 import { AgentRunRepository } from '../modules/agent/infrastructure/agent-run.repository.js';
+import { ApprovalGateService } from '../modules/approval/application/approval-gate.service.js';
 import { ApprovalSupport } from '../modules/approval/application/approval-support.js';
 import { ApprovalToolsService } from '../modules/approval/application/approval-tools.service.js';
 import { ApprovalService } from '../modules/approval/application/approval.service.js';
@@ -20,6 +21,10 @@ import { MockRuntime } from '../modules/mock/mock-runtime.js';
 import { MockStateStore } from '../modules/mock/mock-state.store.js';
 import { MockRepository } from '../modules/mock/mock.repository.js';
 import { MockSupplierPortalService } from '../modules/mock/supplier-portal.service.js';
+import { OutboxDispatcher } from '../modules/outbox/outbox.dispatcher.js';
+import { OutboxRepository } from '../modules/outbox/outbox.repository.js';
+import { OutboxWorker } from '../modules/outbox/outbox.worker.js';
+import { PurchaseOrderToolsService } from '../modules/outbox/purchase-order-tools.service.js';
 import { QuoteRepository } from '../modules/quote/quote.repository.js';
 import { QuoteService } from '../modules/quote/quote.service.js';
 import { RulesRepository } from '../modules/rules/rules.repository.js';
@@ -40,6 +45,12 @@ export interface AgentStack {
   tools: ToolRegistryService;
   runs: AgentRunRepository;
   history: AgentHistoryReader;
+  approvals: ApprovalService;
+  /** The supplier's side, so a test can watch it or make it fail. */
+  portal: MockSupplierPortalService;
+  dispatcher: OutboxDispatcher;
+  /** Sends after a commit, as in the app. Stop it before emptying the tables. */
+  worker: OutboxWorker;
 }
 
 /**
@@ -68,23 +79,30 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
   );
 
   const approvalSource = new ApprovalSourceRepository(db);
-  const approvals = new ApprovalService(
-    new ApprovalRepository(db, audit),
-    approvalSource,
-    new ApprovalSupport(
-      new ApprovalPayloadRegistry({ G1: new G1PayloadBuilder(approvalSource) }),
-      new AgentEventBus(() => undefined),
-      clock,
-    ),
+  const approvalRepository = new ApprovalRepository(db, audit);
+  const support = new ApprovalSupport(
+    new ApprovalPayloadRegistry({ G1: new G1PayloadBuilder(approvalSource) }),
+    new AgentEventBus(() => undefined),
+    clock,
   );
+  const approvals = new ApprovalService(approvalRepository, approvalSource, support);
 
-  const tools = new ToolRegistryService([
-    new ReadToolsService(new ToolsRepository(db), rules, market),
-    new SourcingToolsService(new QuoteService(new QuoteRepository(db, audit), portal)),
-    new AllocationService(new ToolsRepository(db), new AllocationRepository(db, audit), rules),
-    new ComplianceService(new ComplianceRepository(db, audit), rules, market),
-    new ApprovalToolsService(approvals),
-  ]);
+  const outbox = new OutboxRepository(db, audit);
+  const dispatcher = new OutboxDispatcher(outbox, portal);
+  const worker = new OutboxWorker(dispatcher);
+
+  const tools = new ToolRegistryService(
+    [
+      new ReadToolsService(new ToolsRepository(db), rules, market),
+      new SourcingToolsService(new QuoteService(new QuoteRepository(db, audit), portal)),
+      new AllocationService(new ToolsRepository(db), new AllocationRepository(db, audit), rules),
+      new ComplianceService(new ComplianceRepository(db, audit), rules, market),
+      new ApprovalToolsService(approvals),
+      new PurchaseOrderToolsService(outbox, worker),
+    ],
+    new ApprovalGateService(approvalRepository, approvals, support),
+  );
   const runs = new AgentRunRepository(db, audit);
-  return { audit, rules, tools, runs, history: new AgentHistoryReader(runs, audit) };
+  const history = new AgentHistoryReader(runs, audit);
+  return { audit, rules, tools, runs, history, approvals, portal, dispatcher, worker };
 }

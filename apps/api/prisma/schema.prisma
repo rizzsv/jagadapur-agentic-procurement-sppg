@@ -849,7 +849,7 @@ model OutboxMessage {
   payload Json
   status  OutboxStatus @default(PENDING)
 
-  /// `${approvalId}:${tool}` — makes a repeated external action a no-op
+  /// `${approvalId}:${tool}:${entityId}` — makes a repeated external action a no-op
   /// (NFR-4, SECURITY.md §1).
   idempotencyKey String @unique
 

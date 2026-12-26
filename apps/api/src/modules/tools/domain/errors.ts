@@ -34,6 +34,9 @@ export type ToolErrorCode =
   | 'APPROVAL_EXPIRED'
   | 'APPROVAL_CONSUMED'
   | 'APPROVAL_HASH_MISMATCH'
+  // The approval is valid but the action cannot be carried out as asked. The
+  // gate rolls its `CONSUMED` back, so the call may be repeated (T-39).
+  | 'TOOL_STATE_INVALID'
   // Refusals `request_approval` itself can return. `COMPLIANCE_REQUIRED` is
   // the one the agent acts on most: it means "run check_compliance over these
   // drafts first", which is a step it can take (AI_AGENT.md §3).

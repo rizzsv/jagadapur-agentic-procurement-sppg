@@ -107,8 +107,8 @@ sequenceDiagram
   API->>LLM: observation: G1 disetujui
   LLM-->>API: functionCall(send_purchase_orders, approvalId)
   API->>Ex: execute → cek hash = payload saat ini
-  Ex->>Ex: insert Outbox (idempotencyKey) → dispatch ke mock pemasok
-  API-->>Web: SSE step.completed "PO terkirim ke 15 pemasok"
+  Ex->>Ex: insert Outbox (idempotencyKey), commit, lalu dispatch ke mock pemasok
+  API-->>Web: SSE step.completed, 15 PO diantrekan
 ```
 
 Bila ditolak: alasan penolakan masuk konteks sebagai batasan baru, agen susun ulang maks. 2 kali, lalu berhenti dan minta arahan manusia.
