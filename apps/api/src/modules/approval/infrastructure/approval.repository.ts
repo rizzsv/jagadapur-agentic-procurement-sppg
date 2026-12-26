@@ -278,6 +278,28 @@ export class ApprovalRepository {
    */
   public async recordDecision(input: RecordDecisionInput): Promise<ApprovalRow> {
     return this.prisma.$transaction(async (tx) => {
+      // One decision at a time. Without the lock, two approvers of a G4 who
+      // sign together each see only their own signature, both leave it
+      // `PENDING`, and an approval signed by both can never be used (T-43).
+      await tx.$queryRaw`SELECT id FROM "Approval" WHERE id = ${input.approvalId} FOR UPDATE`;
+      const before = await tx.approval.findUniqueOrThrow({
+        where: { id: input.approvalId },
+        select: { status: true, decisions: { select: { userId: true } } },
+      });
+      if (before.status === 'EXPIRED') {
+        throw new ApprovalError('APPROVAL_EXPIRED', 'Approval ini sudah lewat 12 jam.', {
+          approvalId: input.approvalId,
+        });
+      }
+      if (
+        before.status !== 'PENDING' ||
+        before.decisions.some((decision) => decision.userId === input.userId)
+      ) {
+        throw new ApprovalError('APPROVAL_ALREADY_DECIDED', 'Approval ini baru saja diputuskan.', {
+          approvalId: input.approvalId,
+        });
+      }
+
       await tx.approvalDecision.create({
         data: {
           approvalId: input.approvalId,
@@ -291,16 +313,8 @@ export class ApprovalRepository {
         select: { id: true },
       });
 
-      // Resolved again from the decisions as they stand *inside* this
-      // transaction, and written under a guard.
-      //
-      // The status the caller computed was computed from a list read before
-      // the row was inserted, and two approvers of a G4 can decide in the same
-      // instant: one reading an empty list and writing `PENDING`, the other
-      // reading an empty list and writing `REJECTED`. Whoever wrote last would
-      // win, and a rejection overwritten by `PENDING` is a rejection that did
-      // not happen. The unique key on `(approvalId, userId)` stops one person
-      // deciding twice; it does not stop two people racing.
+      // Resolved from the decisions as they stand under the lock, not from the
+      // list the caller read before it.
       const recorded = await tx.approvalDecision.findMany({
         where: { approvalId: input.approvalId },
         select: { userId: true, role: true, decision: true },
@@ -311,22 +325,11 @@ export class ApprovalRepository {
       });
 
       const settled = resolvedStatus !== 'PENDING';
-      // `updateMany` with the status in the `where`: whoever settles the
-      // approval does so from `PENDING` and nobody else can settle it again.
-      const moved = await tx.approval.updateMany({
-        where: { id: input.approvalId, status: 'PENDING' },
-        data: {
-          status: resolvedStatus,
-          decidedAt: settled ? input.decidedAt : null,
-        },
+      await tx.approval.update({
+        where: { id: input.approvalId },
+        data: { status: resolvedStatus, decidedAt: settled ? input.decidedAt : null },
+        select: { id: true },
       });
-      if (moved.count === 0 && settled) {
-        throw new ApprovalError(
-          'APPROVAL_ALREADY_DECIDED',
-          'Approval ini baru saja diputuskan orang lain.',
-          { approvalId: input.approvalId },
-        );
-      }
       const updated = await tx.approval.findUniqueOrThrow({
         where: { id: input.approvalId },
         select: APPROVAL_SELECT,

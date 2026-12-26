@@ -6,6 +6,7 @@ import { AuditService } from '../../audit/application/audit.service.js';
 import type { AuditRecordInput } from '../../audit/domain/event.js';
 import { hashEntity } from '../../audit/domain/hash.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import type { PaymentOutcome } from '../domain/payment-run.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 
 import type { RecordedStep, RecordingSource } from './recorded-llm.js';
@@ -505,6 +506,16 @@ export class AgentRunRepository implements RecordingSource {
         modelContent: true,
       },
     });
+  }
+
+  /** Where these invoices' payments stand, for a payment run's summary (T-43). */
+  public async findPaymentOutcomes(invoiceIds: readonly string[]): Promise<PaymentOutcome[]> {
+    const rows = await this.prisma.payment.findMany({
+      where: { invoiceId: { in: [...invoiceIds] } },
+      orderBy: { invoiceId: 'asc' },
+      select: { status: true, failureReason: true, invoice: { select: { number: true } } },
+    });
+    return rows.map(({ invoice, ...row }) => ({ ...row, invoiceNumber: invoice.number }));
   }
 
   /** Whether a run exists at all, for the endpoints that only list its rows. */

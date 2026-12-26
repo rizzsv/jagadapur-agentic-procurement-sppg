@@ -1,10 +1,12 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { ApprovalGate, ApprovalPayload } from '@dapurjaga/shared';
+import type { ApprovalGate, ApprovalPayload, G4ApprovalPayload } from '@dapurjaga/shared';
 
 import { ApprovalError } from '../domain/errors.js';
 import { buildG1Payload } from '../domain/g1-payload.js';
 import { draftHash } from '../../../common/hashing/draft-hash.js';
 import { buildG2Payload } from '../domain/g2-payload.js';
+import { buildG4Payload } from '../domain/g4-payload.js';
+import { jakartaCalendarDate } from '../../quote/domain/rfq-day.js';
 import {
   ApprovalSourceRepository,
   type ComplianceSnapshot,
@@ -46,6 +48,10 @@ export interface PayloadBuildRequest {
    * findings hashed are the ones the approver saw.
    */
   checkedSeq?: number | undefined;
+  /** The stored payload when rebuilding a G4, which fixes its targets and day. */
+  signed?: G4ApprovalPayload | undefined;
+  /** The run's clock, for the day a new G4 schedules on. */
+  asOf?: Date | undefined;
   /** The ids the agent named, or undefined for "all of this period's drafts". */
   targetIds: readonly string[] | undefined;
   /**
@@ -171,6 +177,37 @@ export class G2PayloadBuilder implements ApprovalPayloadBuilder {
   }
 }
 
+/** G4: the invoices to pay, with the account each supplier has now (T-43). */
+@Injectable()
+export class G4PayloadBuilder implements ApprovalPayloadBuilder {
+  public constructor(private readonly source: ApprovalSourceRepository) {}
+
+  public async build(request: PayloadBuildRequest): Promise<PayloadBuildResult> {
+    const { run, signed, tx } = request;
+    const scheduledFor =
+      signed?.scheduledFor ??
+      (request.asOf === undefined ? undefined : jakartaCalendarDate(request.asOf));
+    if (scheduledFor === undefined) {
+      throw new Error('G4 butuh jam run saat dibuat, atau payload tersimpan saat dibangun ulang.');
+    }
+    const targets = signed?.invoices.map((invoice) => invoice.invoiceId) ?? request.targetIds ?? [];
+    const built = buildG4Payload({
+      periodId: run.periodId,
+      runId: run.id,
+      scheduledFor,
+      targets,
+      invoices: await this.source.findG4Invoices({
+        tx,
+        sppgId: run.sppgId,
+        periodId: run.periodId,
+        targets,
+      }),
+      signed,
+    });
+    return { ...built, compliance: await this.source.findLastComplianceCheck(run.id) };
+  }
+}
+
 /** The builders, keyed by gate. Bound in `ApprovalModule`. */
 export const APPROVAL_PAYLOAD_BUILDERS = Symbol('APPROVAL_PAYLOAD_BUILDERS');
 export type ApprovalPayloadBuilderMap = Partial<Record<ApprovalGate, ApprovalPayloadBuilder>>;
@@ -193,7 +230,7 @@ export class ApprovalPayloadRegistry {
     if (builder === undefined) {
       throw new ApprovalError(
         'APPROVAL_GATE_UNSUPPORTED',
-        `Gerbang ${gate} belum punya pembangun payload. G1 tersedia; G2-G5 menyusul (T-41, T-42, T-43).`,
+        `Gerbang ${gate} belum punya pembangun payload. G1, G2, dan G4 tersedia.`,
         { gate },
       );
     }

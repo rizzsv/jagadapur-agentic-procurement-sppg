@@ -26,6 +26,12 @@ export const AuditActionSchema = z.enum([
   'PO_QUEUED',
   'PO_SENT',
   'PO_SEND_FAILED',
+  // A payment (T-43): queued inside the gate's transaction, then accepted or
+  // refused by the payment rail. `PAYMENT_BLOCKED` is this system holding it.
+  'PAYMENT_QUEUED',
+  'PAYMENT_SENT',
+  'PAYMENT_FAILED',
+  'PAYMENT_BLOCKED',
   // The approval gate (T-38). `APPROVAL_DECIDED` is the only one a person
   // causes; the rest are the agent or the system acting on a gate.
   'APPROVAL_REQUESTED',

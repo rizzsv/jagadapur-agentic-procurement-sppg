@@ -14,6 +14,7 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import type { ApprovalTx } from './approval.repository.js';
 import type { G1DraftOrder } from '../domain/g1-payload.js';
+import type { G4Invoice } from '../domain/g4-payload.js';
 
 /**
  * What a payload is built *from* (T-38 decision 3).
@@ -159,6 +160,93 @@ export class ApprovalSourceRepository {
   }
 
   /**
+   * The named invoices of one unlocked period, with what G4 has to judge (T-43).
+   *
+   * By id or by number: a person asks for an invoice by its number. Inside a
+   * transaction the invoices and their suppliers are locked first, in that
+   * order everywhere, so an account cannot change between check and commit.
+   */
+  public async findG4Invoices(request: {
+    tx: ApprovalTx | undefined;
+    sppgId: string;
+    periodId: string;
+    targets: readonly string[];
+    /** For reading a card later: a locked period takes no new payment. */
+    includeLocked?: boolean;
+  }): Promise<G4Invoice[]> {
+    const { tx, targets } = request;
+    if (targets.length === 0) {
+      return [];
+    }
+    const where: Prisma.InvoiceWhereInput = {
+      OR: [{ id: { in: [...targets] } }, { number: { in: [...targets] } }],
+      purchaseOrder: {
+        period: {
+          id: request.periodId,
+          sppgId: request.sppgId,
+          ...(request.includeLocked === true ? {} : { lockedAt: null }),
+        },
+        supplier: { sppgId: request.sppgId },
+      },
+    };
+    const client = this.client(tx);
+    if (tx !== undefined) {
+      const found = await tx.invoice.findMany({
+        where,
+        select: { id: true, purchaseOrder: { select: { supplierId: true } } },
+      });
+      if (found.length > 0) {
+        const suppliers = [...new Set(found.map((row) => row.purchaseOrder.supplierId))];
+        await tx.$queryRaw`SELECT id FROM "Invoice" WHERE id IN (${Prisma.join(found.map((row) => row.id))}) ORDER BY id FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "Supplier" WHERE id IN (${Prisma.join(suppliers)}) ORDER BY id FOR UPDATE`;
+      }
+    }
+
+    const rows = await client.invoice.findMany({
+      where,
+      orderBy: { id: 'asc' },
+      select: {
+        id: true,
+        number: true,
+        status: true,
+        amountRupiah: true,
+        payment: { select: { status: true, failureReason: true, sentAt: true } },
+        purchaseOrder: {
+          select: {
+            number: true,
+            supplier: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                bankAccountHash: true,
+                bankAccountLast4: true,
+                bankAccountUpdatedAt: true,
+              },
+            },
+          },
+        },
+      },
+    });
+    const lastPaid = await findLastPaidHashes(
+      client,
+      rows.map((row) => row.purchaseOrder.supplier.id),
+    );
+    return rows.map(({ purchaseOrder: { number: poNumber, supplier }, ...row }) => ({
+      ...row,
+      poNumber,
+      supplierCode: supplier.code,
+      supplierName: supplier.name,
+      account: {
+        currentHash: supplier.bankAccountHash,
+        updatedAt: supplier.bankAccountUpdatedAt,
+        lastPaidHash: lastPaid.get(supplier.id) ?? null,
+        last4: supplier.bankAccountLast4,
+      },
+    }));
+  }
+
+  /**
    * Commodity code per ingredient id, for the ids the drafts mention.
    *
    * One query for the set rather than one per line: a fifteen-order draft set
@@ -221,4 +309,23 @@ export class ApprovalSourceRepository {
 
     return { verdict: null, failedRuleCodes: [], checkedAt: null, findings: [], seq: null };
   }
+}
+
+/** The account each supplier's last accepted payment went to. */
+export async function findLastPaidHashes(
+  client: Pick<ApprovalTx, 'payment'>,
+  supplierIds: readonly string[],
+): Promise<Map<string, string>> {
+  const hashes = new Map<string, string>();
+  for (const supplierId of new Set(supplierIds)) {
+    const paid = await client.payment.findFirst({
+      where: { status: 'SENT', sentAt: { not: null }, invoice: { purchaseOrder: { supplierId } } },
+      orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
+      select: { supplierBankAccountHash: true },
+    });
+    if (paid !== null) {
+      hashes.set(supplierId, paid.supplierBankAccountHash);
+    }
+  }
+  return hashes;
 }

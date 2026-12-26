@@ -36,8 +36,8 @@ import {
 
 const GOLDEN_TOTAL = 25_776_112n;
 const GENESIS_HASH = '0'.repeat(64);
-/** What the seed itself puts in the transaction tables (scenarios 1 to 4). */
-const SEEDED_TRANSACTIONS = { Quote: 2, PurchaseOrder: 2, GoodsReceipt: 1, Invoice: 2, Payment: 1 };
+/** What the seed itself puts in the transaction tables (scenarios 1 to 4, and T-43's invoices). */
+const SEEDED_TRANSACTIONS = { Quote: 2, PurchaseOrder: 5, GoodsReceipt: 4, Invoice: 5, Payment: 1 };
 
 /** Columns stamped by the database, which differ on every write by design. */
 const STAMPS = new Set(['createdAt', 'updatedAt']);

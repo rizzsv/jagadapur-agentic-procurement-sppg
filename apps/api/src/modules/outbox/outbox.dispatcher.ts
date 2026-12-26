@@ -3,8 +3,11 @@ import type { PurchaseOrderAck } from '@dapurjaga/shared';
 
 import { SUPPLIER_PORTAL_PORT, type SupplierPortalPort } from '../mock/domain/ports.js';
 
+import { withDeadline } from './domain/deadline.js';
+import { PAYMENT_MESSAGE } from './domain/payment-message.js';
 import { MAX_SEND_ATTEMPTS, PurchaseOrderMessageSchema } from './domain/purchase-order-message.js';
 import { OutboxRepository, type ClaimedMessage, type OutboxTx } from './outbox.repository.js';
+import { PaymentSender } from './payment.sender.js';
 
 /** Most messages one pass takes; the next pass takes the rest. */
 const PASS_LIMIT = 100;
@@ -15,6 +18,15 @@ const RECORD_MARGIN_MS = 10_000;
 /** Overrides the deadline, so a test need not wait ten seconds. */
 export const SEND_DEADLINE = Symbol('SEND_DEADLINE');
 const ERROR_LIMIT = 300;
+
+/** Everybody outside a message can go to, bundled because `max-params` is 3. */
+@Injectable()
+export class OutboxChannels {
+  public constructor(
+    @Inject(SUPPLIER_PORTAL_PORT) public readonly portal: SupplierPortalPort,
+    public readonly payments: PaymentSender,
+  ) {}
+}
 
 /**
  * Sends what the outbox holds (T-39, ADR-004).
@@ -29,7 +41,7 @@ export class OutboxDispatcher {
 
   public constructor(
     private readonly outbox: OutboxRepository,
-    @Inject(SUPPLIER_PORTAL_PORT) private readonly portal: SupplierPortalPort,
+    private readonly channels: OutboxChannels,
     @Optional() @Inject(SEND_DEADLINE) private readonly deadlineMs: number = SEND_DEADLINE_MS,
   ) {}
 
@@ -58,20 +70,27 @@ export class OutboxDispatcher {
     await this.outbox.withClaimed(
       { id, timeoutMs: this.deadlineMs + RECORD_MARGIN_MS },
       async (tx, message) => {
-        await this.send(tx, message);
+        if (message.type === PAYMENT_MESSAGE) {
+          await this.channels.payments.send(tx, message, this.deadlineMs);
+          return;
+        }
+        await this.sendOrder(tx, message);
       },
     );
   }
 
-  private async send(tx: OutboxTx, message: ClaimedMessage): Promise<void> {
+  private async sendOrder(tx: OutboxTx, message: ClaimedMessage): Promise<void> {
     const { number, request } = PurchaseOrderMessageSchema.parse(message.payload);
     const { poId } = request;
 
     let ack: PurchaseOrderAck;
     try {
       ack = await withDeadline(
-        this.portal.receivePurchaseOrder({ ...request, idempotencyKey: message.idempotencyKey }),
-        this.deadlineMs,
+        this.channels.portal.receivePurchaseOrder({
+          ...request,
+          idempotencyKey: message.idempotencyKey,
+        }),
+        { deadlineMs: this.deadlineMs, who: 'Pemasok' },
       );
     } catch (error) {
       const isLast = message.attempts + 1 >= MAX_SEND_ATTEMPTS;
@@ -86,21 +105,6 @@ export class OutboxDispatcher {
       number,
       confirmationNumber: ack.confirmationNumber,
     });
-  }
-}
-
-/** A supplier that never answers must not hold the row lock, or the queue. */
-async function withDeadline<T>(answer: Promise<T>, deadlineMs: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(`Pemasok tidak menjawab dalam ${String(deadlineMs / 1_000)} detik.`));
-    }, deadlineMs);
-  });
-  try {
-    return await Promise.race([answer, deadline]);
-  } finally {
-    clearTimeout(timer);
   }
 }
 

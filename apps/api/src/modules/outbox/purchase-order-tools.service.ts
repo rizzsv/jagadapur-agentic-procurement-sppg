@@ -10,6 +10,7 @@ import { ToolError } from '../tools/domain/errors.js';
 import { defineTool, type ToolRegistryEntry } from '../tools/tool-registry.js';
 import { requireToolTransaction } from '../tools/tool-transaction.js';
 
+import { isSameSet } from './domain/same-set.js';
 import { OutboxRepository } from './outbox.repository.js';
 import { OutboxWorker } from './outbox.worker.js';
 
@@ -79,9 +80,4 @@ export class PurchaseOrderToolsService {
       })),
     };
   }
-}
-
-function isSameSet(left: readonly string[], right: readonly string[]): boolean {
-  const wanted = new Set(right);
-  return new Set(left).size === wanted.size && left.every((id) => wanted.has(id));
 }

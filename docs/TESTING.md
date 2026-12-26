@@ -67,7 +67,17 @@ Tool eksternal yang diuji adalah **stub yang hanya terdaftar di test**, bukan di
 
 Alur penuh run → G1 → disetujui → semua PO `SENT` → `COMPLETED` ada di `test/agent-modes.int-spec.ts` (manual dan replay) dan `test/demo-run.int-spec.ts` (lewat wiring aplikasi, termasuk restart).
 
-Masih milik tiket lain: G2 (R4 tidak bisa dikecualikan, T-42), G4 dengan satu penyetuju dan rekening pemasok berubah (T-43).
+G4 diuji di `modules/outbox/payment.int-spec.ts` dan lewat API di `test/payment-run.int-spec.ts` (T-43). Setiap kasus "nol efek" memeriksa status pembayaran, outbox, dan panggilan simulator:
+
+| Kasus | Hasil |
+|---|---|
+| Satu persetujuan, orang yang sama dua kali, peran salah, dua orang satu peran, dapur lain | Belum sah, nol efek |
+| Dua peran sah, rekening cocok | Simulator menerima tepat satu penjadwalan |
+| Ditolak atau kedaluwarsa setelah keputusan pertama | Tidak bisa dipakai, nol efek |
+| Rekening berubah sebelum diminta, di antara dua keputusan, sesudah keputusan kedua, atau sesudah masuk antrean | Ditahan, cuplikan lama tidak berubah |
+| Dua keputusan bersamaan | Keduanya tercatat, `APPROVED` |
+| Dua eksekusi paralel, atau jawaban simulator hilang | Tidak ada pembayaran ganda |
+| `SUP-BAYARGAGAL-05` | Pembayaran `FAILED`, ringkasan run menyebut alasannya |
 
 **Agen:**
 - Melebihi 40 tool call → berhenti dengan status jelas.

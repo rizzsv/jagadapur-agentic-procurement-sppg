@@ -416,7 +416,7 @@ describe('pengiriman PO lewat outbox (T-39)', () => {
     /** Leaves one order without an answer; the deadline is the test's own. */
     function dispatcherWaiting(deadlineMs: number): OutboxDispatcher {
       const outbox = new OutboxRepository(prisma as unknown as PrismaService, stack.audit);
-      return new OutboxDispatcher(outbox, stack.portal, deadlineMs);
+      return new OutboxDispatcher(outbox, stack.channels, deadlineMs);
     }
 
     beforeEach(async () => {

@@ -153,6 +153,10 @@ export const RunFailedEventSchema = z.strictObject({
  *  - `APPROVAL_NOT_REQUESTED` — the model kept closing the run without G1.
  *  - `ORDERS_NOT_SENT` — G1 was approved and the orders never reached the
  *    outbox (T-39).
+ *  - `PAYMENT_NOT_SCHEDULED` — G4 was approved and the payment was never queued
+ *    (T-43).
+ *  - `BANK_ACCOUNT_CHANGED` — a supplier's account changed or cannot be
+ *    verified. Only a person outside this system can settle that.
  *  - `REPLAY_DIVERGED` — a tool answered differently from the recorded run, so
  *    the rest of the recording no longer applies (KAN-43).
  */
@@ -161,6 +165,8 @@ export const RunStopCodeSchema = z.enum([
   'APPROVAL_REJECTED',
   'APPROVAL_NOT_REQUESTED',
   'ORDERS_NOT_SENT',
+  'PAYMENT_NOT_SCHEDULED',
+  'BANK_ACCOUNT_CHANGED',
   'REPLAY_DIVERGED',
 ]);
 export type RunStopCode = z.infer<typeof RunStopCodeSchema>;

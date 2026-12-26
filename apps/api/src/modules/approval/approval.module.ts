@@ -16,6 +16,7 @@ import {
   ApprovalPayloadRegistry,
   G1PayloadBuilder,
   G2PayloadBuilder,
+  G4PayloadBuilder,
   type ApprovalPayloadBuilderMap,
 } from './application/payload-builder.js';
 import { ApprovalRepository } from './infrastructure/approval.repository.js';
@@ -43,15 +44,17 @@ import { ApprovalController } from './presentation/approval.controller.js';
     ApprovalSourceRepository,
     G1PayloadBuilder,
     G2PayloadBuilder,
+    G4PayloadBuilder,
     {
-      // One builder per gate (decision 4). G2, G3, G4 and G5 add a line here
+      // One builder per gate (decision 4). G3 and G5 add a line here
       // and a class beside `G1PayloadBuilder`, and touch nothing else.
       provide: APPROVAL_PAYLOAD_BUILDERS,
-      useFactory: (g1: G1PayloadBuilder, g2: G2PayloadBuilder): ApprovalPayloadBuilderMap => ({
-        G1: g1,
-        G2: g2,
-      }),
-      inject: [G1PayloadBuilder, G2PayloadBuilder],
+      useFactory: (
+        g1: G1PayloadBuilder,
+        g2: G2PayloadBuilder,
+        g4: G4PayloadBuilder,
+      ): ApprovalPayloadBuilderMap => ({ G1: g1, G2: g2, G4: g4 }),
+      inject: [G1PayloadBuilder, G2PayloadBuilder, G4PayloadBuilder],
     },
     ApprovalPayloadRegistry,
     {

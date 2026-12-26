@@ -18,6 +18,7 @@ import {
 
 import { findOpenWork } from './closing.js';
 import type { RunView } from './llm-port.js';
+import { readPaymentTargets } from './payment-run.js';
 import { describeCompliance, rulesPassed } from './sourcing-progress.js';
 
 export type NextMove =
@@ -39,6 +40,16 @@ export const UNCLEAR_DATES: NextMove = {
     'Mode manual tidak menebak tanggal dari kalimat. Tulis tiap hari lengkap, misalnya "4 Januari 2027", atau isi serviceDates.',
 };
 
+/** The same for a run that pays (T-43). */
+export function buildPaymentPlan(targets: readonly string[]): string {
+  return JSON.stringify({
+    steps: [
+      { id: 's1', tujuan: `Minta G4 untuk ${targets.join(', ')}`, tool: 'request_approval' },
+      { id: 's2', tujuan: 'Jadwalkan pembayaran yang disetujui', tool: 'schedule_payment' },
+    ],
+  });
+}
+
 /** The plan, as the JSON a model would have written. */
 export function buildTemplatePlan(serviceDates: readonly string[]): string {
   const days = serviceDates.length === 0 ? 'seluruh periode aktif' : serviceDates.join(', ');
@@ -59,18 +70,24 @@ export function buildTemplatePlan(serviceDates: readonly string[]): string {
 }
 
 /**
- * What a run without a model does once a human has decided on G1, or null when
+ * What a run without a model does once a human has decided its gate, or null when
  * nobody has. Shared with `replay`: a recording ends where the gate opened.
  */
 export function moveAfterGate(run: RunView): NextMove | null {
+  const pays = readPaymentTargets(run.goal) !== null;
   if (run.gate === 'APPROVED') {
     const open = findOpenWork(run);
     if (open === null) {
-      return { kind: 'text', text: 'PO yang disetujui sudah masuk antrean kirim ke pemasok.' };
+      return {
+        kind: 'text',
+        text: pays
+          ? 'Pembayaran yang disetujui sudah masuk antrean.'
+          : 'PO yang disetujui sudah masuk antrean kirim ke pemasok.',
+      };
     }
     // `lastCall` starts empty on a resume, so an error here is this phase's.
     return run.lastCall === null
-      ? call('send_purchase_orders', { approvalId: run.approvalId })
+      ? call(pays ? 'schedule_payment' : 'send_purchase_orders', { approvalId: run.approvalId })
       : { kind: 'stop', code: open.code, reason: `${open.problem} ${open.state}` };
   }
   if (run.gate === 'REJECTED') {
@@ -95,6 +112,14 @@ export function decideNextMove(run: RunView): NextMove {
     return stop(
       `Mode manual berhenti di langkah #${String(lastCall.sequence)} ${lastCall.toolName}: ${lastCall.errorCode}. ${lastCall.errorMessage ?? ''}`.trim(),
     );
+  }
+  const payable = readPaymentTargets(run.goal);
+  if (payable !== null) {
+    return call('request_approval', {
+      gate: 'G4',
+      targetIds: payable,
+      reason: 'Tagihan sudah cocok dengan barang yang diterima dan menunggu persetujuan bayar.',
+    });
   }
   const dates = resolveServiceDates(run);
   if (dates === null) {

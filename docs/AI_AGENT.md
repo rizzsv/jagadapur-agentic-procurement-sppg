@@ -59,7 +59,7 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis, dan sejak T-34 ia menulis langkah + `AGENT_TOOL_CALLED` dalam satu transaksi |
 | `infrastructure/agent-event.bus.ts` | satu `ReplaySubject` per run, supaya panel yang telat tetap melihat `plan.created` lebih dulu |
 | `domain/run-dates.ts` | menjaga argumen tanggal tool tetap di hari run: yang kosong diisi, yang di luar ditolak (KAN-24) |
-| `prompts/system.ts` | prompt sistem v8 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
+| `prompts/system.ts` | prompt sistem v9 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
 
 **Rencana keluar sebelum tool pertama.** Rencana disimpan di `AgentRun.plan` dan dikirim sebagai `plan.created` sebelum satu pun tool dijalankan; rencana yang tidak bisa dibaca diminta ulang maksimal dua kali, lalu run `FAILED` dengan alasannya.
 
@@ -146,6 +146,8 @@ Satu baris per giliran, ditulis sekali dan tidak pernah direvisi — `recordStep
 | 15 | `match_invoice` | internal | – | SETTLE |
 | 16 | `schedule_payment` | **eksternal** | G4 | SETTLE |
 | 17 | `draft_period_report` | internal | dikunci G5 | CLOSE |
+
+**Run pembayaran (T-43).** Tujuan yang meminta bayar dan menyebut nomor tagihan (`Bayar tagihan INV-…`) bekerja di fase SETTLE: `request_approval` G4, berhenti sampai dua penyetuju memutuskan, lalu `schedule_payment`. Tanpa nomor tagihan, run berhenti. Model tidak bisa menambah tagihan, meminta gerbang lain, atau membaca data rekening. Ringkasannya memakai status pembayaran dari database, jadi klaim "sudah dibayar" dari model dibuang kalau simulator belum menerima. Mode `replay` menolak run pembayaran karena rekamannya hanya untuk belanja.
 
 Fase menentukan daftar tool yang **dikirim ke model**. Tool di luar fase tidak dideklarasikan sama sekali (bukan cuma ditolak).
 

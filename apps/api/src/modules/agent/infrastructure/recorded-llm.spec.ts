@@ -104,6 +104,15 @@ describe('RecordedLlm', () => {
     ]);
   });
 
+  it('tidak memutar rekaman belanja untuk run pembayaran', async () => {
+    const { llm, asked } = llmWith();
+
+    await expect(
+      llm.generate(request({ goal: 'Bayar tagihan INV-SUP-BUAH-10-0021.' })),
+    ).rejects.toMatchObject({ message: expect.stringContaining('AGENT_MODE=manual') as unknown });
+    expect(asked).toEqual([]);
+  });
+
   it('gagal dengan alasan kalau tidak ada rekaman', async () => {
     const { llm } = llmWith({ found: null });
 

@@ -11,20 +11,27 @@ import {
   ApprovalPayloadRegistry,
   G1PayloadBuilder,
   G2PayloadBuilder,
+  G4PayloadBuilder,
 } from '../modules/approval/application/payload-builder.js';
 import { ApprovalSourceRepository } from '../modules/approval/infrastructure/approval-source.repository.js';
 import { ApprovalRepository } from '../modules/approval/infrastructure/approval.repository.js';
 import type { AuditService } from '../modules/audit/application/audit.service.js';
 import { realAudit } from '../modules/audit/test-doubles.js';
 import { MockMarketplaceService } from '../modules/mock/marketplace.service.js';
+import { ConfigService } from '../config/config.service.js';
+import { parseEnv } from '../config/env.schema.js';
+import { MockPaymentService } from '../modules/mock/payment.service.js';
 import { MockPriceService } from '../modules/mock/mock-price.service.js';
 import { MockRuntime } from '../modules/mock/mock-runtime.js';
 import { MockStateStore } from '../modules/mock/mock-state.store.js';
 import { MockRepository } from '../modules/mock/mock.repository.js';
 import { MockSupplierPortalService } from '../modules/mock/supplier-portal.service.js';
-import { OutboxDispatcher } from '../modules/outbox/outbox.dispatcher.js';
+import { OutboxChannels, OutboxDispatcher } from '../modules/outbox/outbox.dispatcher.js';
 import { OutboxRepository } from '../modules/outbox/outbox.repository.js';
 import { OutboxWorker } from '../modules/outbox/outbox.worker.js';
+import { PaymentRepository } from '../modules/outbox/payment.repository.js';
+import { PaymentSender } from '../modules/outbox/payment.sender.js';
+import { PaymentToolsService } from '../modules/outbox/payment-tools.service.js';
 import { PurchaseOrderToolsService } from '../modules/outbox/purchase-order-tools.service.js';
 import { QuoteRepository } from '../modules/quote/quote.repository.js';
 import { QuoteService } from '../modules/quote/quote.service.js';
@@ -49,6 +56,9 @@ export interface AgentStack {
   approvals: ApprovalService;
   /** The supplier's side, so a test can watch it or make it fail. */
   portal: MockSupplierPortalService;
+  /** The payment rail, so a test can count its calls or make it fail. */
+  payments: MockPaymentService;
+  channels: OutboxChannels;
   dispatcher: OutboxDispatcher;
   /** Sends after a commit, as in the app. Stop it before emptying the tables. */
   worker: OutboxWorker;
@@ -69,10 +79,12 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
 
   const mockRepository = new MockRepository(db);
   const prices = new MockPriceService(rules);
-  const portal = new MockSupplierPortalService(
+  const mockRuntime = new MockRuntime(new MockStateStore(), { now: clock });
+  const portal = new MockSupplierPortalService(mockRepository, prices, mockRuntime);
+  const payments = new MockPaymentService(
     mockRepository,
-    prices,
-    new MockRuntime(new MockStateStore(), { now: clock }),
+    mockRuntime,
+    new ConfigService(parseEnv({ DATABASE_URL: 'postgresql://uji' })),
   );
   const market = new SourcingDataService(
     new MockMarketplaceService(mockRepository, prices),
@@ -85,6 +97,7 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
     new ApprovalPayloadRegistry({
       G1: new G1PayloadBuilder(approvalSource),
       G2: new G2PayloadBuilder(approvalSource),
+      G4: new G4PayloadBuilder(approvalSource),
     }),
     new AgentEventBus(() => undefined),
     clock,
@@ -92,7 +105,9 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
   const approvals = new ApprovalService(approvalRepository, approvalSource, support);
 
   const outbox = new OutboxRepository(db, audit);
-  const dispatcher = new OutboxDispatcher(outbox, portal);
+  const paymentRows = new PaymentRepository(audit);
+  const channels = new OutboxChannels(portal, new PaymentSender(paymentRows, payments));
+  const dispatcher = new OutboxDispatcher(outbox, channels);
   const worker = new OutboxWorker(dispatcher);
 
   const tools = new ToolRegistryService(
@@ -103,10 +118,23 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
       new ComplianceService(new ComplianceRepository(db, audit), rules, market),
       new ApprovalToolsService(approvals),
       new PurchaseOrderToolsService(outbox, worker),
+      new PaymentToolsService(paymentRows, worker),
     ],
     new ApprovalGateService(approvalRepository, approvals, support),
   );
   const runs = new AgentRunRepository(db, audit);
   const history = new AgentHistoryReader(runs, audit);
-  return { audit, rules, tools, runs, history, approvals, portal, dispatcher, worker };
+  return {
+    audit,
+    rules,
+    tools,
+    runs,
+    history,
+    approvals,
+    portal,
+    payments,
+    channels,
+    dispatcher,
+    worker,
+  };
 }

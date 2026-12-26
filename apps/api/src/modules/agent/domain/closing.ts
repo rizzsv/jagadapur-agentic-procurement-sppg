@@ -7,10 +7,14 @@
 import type { AgentPhase, RunStopCode } from '@dapurjaga/shared';
 
 import type { RunView } from './llm-port.js';
+import { isPaymentRun, readPaymentTargets, schedulePaymentInstruction } from './payment-run.js';
 import { describeCompliance, nextStep, ordersQueued } from './sourcing-progress.js';
 
 /** The phase a run works in, which decides the tools its model is given. */
-export function workingPhase(run: Pick<RunView, 'gate'>): AgentPhase {
+export function workingPhase(run: Pick<RunView, 'gate' | 'goal'>): AgentPhase {
+  if (isPaymentRun(run.goal)) {
+    return 'SETTLE';
+  }
   return run.gate === 'APPROVED' ? 'EXECUTE' : 'SOURCE';
 }
 
@@ -27,8 +31,12 @@ export interface OpenWork {
 
 /** The work left before this run may close, or null when there is none. */
 export function findOpenWork(
-  run: Pick<RunView, 'gate' | 'approvalId' | 'lastCall' | 'sourcing'>,
+  run: Pick<RunView, 'gate' | 'goal' | 'approvalId' | 'lastCall' | 'sourcing'>,
 ): OpenWork | null {
+  const payable = readPaymentTargets(run.goal);
+  if (payable !== null) {
+    return findOpenPayment(run, payable);
+  }
   const { gate, approvalId, lastCall, sourcing } = run;
   if (gate !== 'APPROVED' || approvalId === null) {
     return {
@@ -51,6 +59,36 @@ export function findOpenWork(
         ? `Pengiriman terakhir ditolak: ${lastCall.errorCode}. ${lastCall.errorMessage ?? ''}`.trim()
         : 'send_purchase_orders belum berhasil dijalankan.',
     next: sendOrdersInstruction(approvalId),
+  };
+}
+
+function findOpenPayment(
+  run: Pick<RunView, 'gate' | 'approvalId' | 'lastCall' | 'sourcing'>,
+  payable: readonly string[],
+): OpenWork | null {
+  const { gate, approvalId, lastCall, sourcing } = run;
+  const lastError =
+    lastCall !== null && lastCall.errorCode !== null
+      ? `Panggilan terakhir ditolak: ${lastCall.errorCode}. ${lastCall.errorMessage ?? ''}`.trim()
+      : null;
+  if (gate !== 'APPROVED' || approvalId === null) {
+    return {
+      code: 'APPROVAL_NOT_REQUESTED',
+      undone: 'tanpa meminta G4',
+      problem: 'G4 belum diminta untuk tagihan ini.',
+      state: lastError ?? 'request_approval belum berhasil dijalankan.',
+      next: `Panggil request_approval dengan gate G4 dan targetIds ${payable.join(', ')}.`,
+    };
+  }
+  if (sourcing.completedTools.includes('schedule_payment')) {
+    return null;
+  }
+  return {
+    code: 'PAYMENT_NOT_SCHEDULED',
+    undone: 'tanpa menjadwalkan pembayaran yang sudah disetujui',
+    problem: 'G4 sudah disetujui, tetapi pembayaran belum dijadwalkan.',
+    state: lastError ?? 'schedule_payment belum berhasil dijalankan.',
+    next: schedulePaymentInstruction(approvalId),
   };
 }
 

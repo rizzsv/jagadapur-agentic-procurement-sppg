@@ -10,6 +10,7 @@ import {
   type LlmTurnResult,
   type RunView,
 } from '../domain/llm-port.js';
+import { isPaymentRun } from '../domain/payment-run.js';
 import { asModelContent } from '../domain/resume.js';
 import { moveAfterGate } from '../domain/rule-based-plan.js';
 
@@ -66,6 +67,12 @@ export class RecordedLlm implements LlmPort {
       return toTurnResult(afterGate, run.model === '' ? 'replay' : run.model);
     }
 
+    if (isPaymentRun(run.goal)) {
+      throw new RunStopError(
+        null,
+        'Mode replay hanya memutar run belanja. Untuk pembayaran pakai AGENT_MODE=manual.',
+      );
+    }
     const recordedRunId = await this.resolveSource(run);
     const turns = toRecording(await this.source.findRecordedSteps(recordedRunId));
     assertStillOnTrack(run, turns, recordedRunId);
