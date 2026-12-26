@@ -1,11 +1,11 @@
 # Deploy to Cloud Run on merge to main (INFRA.md §4).
 #
-# Nothing here deploys until the checklist in docs/phase-1/DEPLOY_CHECKLIST.md
-# has been completed by a repo owner: the workflow needs a Workload Identity
-# provider and four repository variables. The job below is guarded on that
-# provider being configured, so until then it is skipped rather than attempted.
-# The guard exists because without it the first push to main tried to deploy
-# and failed at the auth step, turning a normal push into a red build.
+# Nothing here deploys until a repo owner has worked through
+# docs/DEPLOY_RUNBOOK.md: the workflow needs four repository variables and one
+# secret. A push to main is skipped until the Workload Identity provider is set,
+# because without that guard every ordinary merge turned into a red build. A run
+# somebody starts by hand is never skipped: it stops at the first step and says
+# what is missing.
 #
 # Auth is Workload Identity Federation, so no service account JSON key exists
 # in the repo or in a secret (INFRA.md §4, SECURITY.md §3.1).
@@ -36,14 +36,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
-    # Skip entirely until Workload Identity Federation is set up. Attempting a
-    # deploy without it cannot succeed: it fails at authentication, having
-    # reached nothing in Google Cloud.
-    if: vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
+    # Only repository variables are visible here, not those of an environment.
+    if: github.event_name == 'workflow_dispatch' || vars.GCP_WORKLOAD_IDENTITY_PROVIDER != ''
 
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+
+      - name: Check deploy configuration
+        run: .github/scripts/check-deploy-config.sh
+        env:
+          GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          WEB_ORIGINS: ${{ vars.WEB_ORIGINS }}
+          DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
 
       - name: Authenticate to Google Cloud
         id: auth
@@ -56,13 +63,29 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v3
 
+      # Reads that a version exists and is enabled, never what is in it. Cloud
+      # Run would find out too, but only after the migrations have run.
+      - name: Check runtime secrets exist
+        run: |
+          missing=0
+          for secret in dapurjaga-database-url dapurjaga-jwt-secret dapurjaga-gemini-api-key; do
+            state="$(gcloud secrets versions describe latest --secret "${secret}" --format 'value(state)' 2>/dev/null || true)"
+            if [ "${state,,}" != 'enabled' ]; then
+              echo "::error title=Konfigurasi deploy belum siap::Secret ${secret} belum punya versi aktif di Secret Manager, atau akun deploy tidak boleh melihatnya. Lihat docs/DEPLOY_RUNBOOK.md."
+              missing=1
+            fi
+          done
+          exit "${missing}"
+
       - name: Configure Artifact Registry auth
         run: gcloud auth configure-docker ${{ env.REGION }}-docker.pkg.dev --quiet
 
       - name: Build and push image
         id: image
+        env:
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
         run: |
-          IMAGE="${REGION}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/${REPOSITORY}/${SERVICE}:${GITHUB_SHA}"
+          IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}/${SERVICE}:${GITHUB_SHA}"
           docker build \
             --file apps/api/Dockerfile \
             --build-arg COMMIT_SHA="${GITHUB_SHA}" \
@@ -95,33 +118,86 @@ jobs:
           DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
           DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
 
-      - name: Deploy to Cloud Run
+      # The image was built in its own stages, so this checkout has neither.
+      - name: Generate Prisma client and build shared package
         run: |
+          pnpm --filter @dapurjaga/api run prisma:generate
+          pnpm --filter @dapurjaga/shared run build
+
+      # Fills a new database once and changes nothing in one that has data. Never
+      # `prisma db seed` here: it would put the demo's orders and payments back to
+      # their starting status underneath visitors who are using them.
+      - name: Seed the database if it is empty
+        run: pnpm --filter @dapurjaga/api db:seed-if-empty
+        env:
+          DIRECT_DATABASE_URL: ${{ secrets.DIRECT_DATABASE_URL }}
+
+      # One instance, always on, with its CPU always allocated: a run works in the
+      # background after its request has been answered, and its events, the mock
+      # suppliers and the login limit live in that one process's memory. --min and
+      # --max belong to the service, so an old revision does not keep its own
+      # instance (and its own bill) after traffic has moved.
+      #
+      # --concurrency: every open run page holds one request, and there is no
+      # second instance to take the 81st. --timeout: the longest Cloud Run allows,
+      # so a stream outlives a person thinking about an approval.
+      #
+      # Both models are the lite one on purpose (INFRA.md §2). A second name
+      # would make one passing failure move the rest of a run to a slower model;
+      # the same name gets that model two more tries instead. The API warns about
+      # it once at start, which is expected here.
+      #
+      # The variables are joined with | because WEB_ORIGINS may hold a comma.
+      # They replace all existing ones, so a value set by hand in the console is
+      # gone after this step. Limits not named here use the defaults in
+      # apps/api/src/config/env.schema.ts.
+      - name: Deploy to Cloud Run
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+          PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+          WEB_ORIGINS: ${{ vars.WEB_ORIGINS }}
+        run: |
+          ENV_VARS="NODE_ENV=production|COMMIT_SHA=${GITHUB_SHA}|WEB_ORIGINS=${WEB_ORIGINS}"
+          ENV_VARS+="|AGENT_MODE=live|DEMO_MODE=true|DEMO_ENDPOINTS=false|DEMO_AS_OF=2027-01-04"
+          ENV_VARS+="|GEMINI_MODEL=gemini-3.5-flash-lite|GEMINI_FALLBACK_MODEL=gemini-3.5-flash-lite"
+          ENV_VARS+="|GEMINI_TIMEOUT_MS=20000|TRUST_PROXY_HOPS=1"
           gcloud run deploy "${SERVICE}" \
-            --image "${{ steps.image.outputs.image }}" \
+            --image "${IMAGE}" \
             --region "${REGION}" \
-            --platform managed \
+            --service-account "dapurjaga-runtime@${PROJECT_ID}.iam.gserviceaccount.com" \
             --allow-unauthenticated \
             --port 8080 \
             --cpu 1 \
             --memory 512Mi \
-            --min-instances 0 \
-            --max-instances 3 \
-            --timeout 900 \
-            --set-env-vars "NODE_ENV=production,COMMIT_SHA=${GITHUB_SHA},WEB_ORIGINS=${{ vars.WEB_ORIGINS }},AGENT_MODE=live,DEMO_MODE=true" \
+            --no-cpu-throttling \
+            --min 1 \
+            --max 1 \
+            --concurrency 250 \
+            --timeout 3600 \
+            --set-env-vars "^|^${ENV_VARS}" \
             --set-secrets "DATABASE_URL=dapurjaga-database-url:latest,JWT_SECRET=dapurjaga-jwt-secret:latest,GEMINI_API_KEY=dapurjaga-gemini-api-key:latest" \
             --quiet
 
-      - name: Smoke test health endpoint
+      # /health answers 200 with the database down, and an old revision answers it
+      # just as well, so both are read from the body. The login proves the seed and
+      # the signing key; its answer holds a token and is thrown away.
+      - name: Smoke test
         run: |
           URL="$(gcloud run services describe "${SERVICE}" --region "${REGION}" --format 'value(status.url)')"
-          for attempt in 1 2 3 4 5; do
-            if curl --fail --silent --show-error "${URL}/api/v1/health"; then
-              echo "health ok"
-              exit 0
+          for attempt in 1 2 3 4 5 6; do
+            health="$(curl --silent --show-error --max-time 20 "${URL}/api/v1/health" || true)"
+            echo "${health}"
+            if jq -e --arg sha "${GITHUB_SHA}" '.status == "ok" and .version == $sha' <<< "${health}" > /dev/null 2>&1; then
+              login="$(curl --silent --max-time 20 --output /dev/null --write-out '%{http_code}' \
+                --header 'content-type: application/json' --data '{"role":"MITRA"}' "${URL}/api/v1/auth/demo-login" || true)"
+              if [ "${login}" = '200' ]; then
+                echo "API sehat di ${URL}"
+                exit 0
+              fi
+              echo "login demo menjawab ${login}"
             fi
-            echo "attempt ${attempt} failed, retrying after cold start"
+            echo "percobaan ${attempt} belum lolos"
             sleep 10
           done
-          echo "health check never passed"
+          echo "::error title=Smoke test gagal::Harus status ok, versi ${GITHUB_SHA}, dan login demo 200. Kalau versinya masih yang lama sesudah rollback, jalankan update-traffic --to-latest (docs/DEPLOY_RUNBOOK.md)."
           exit 1

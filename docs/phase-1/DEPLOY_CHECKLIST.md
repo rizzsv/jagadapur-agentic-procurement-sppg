@@ -1,5 +1,7 @@
 # Checklist deploy phase 1
 
+> **Digantikan oleh [`docs/DEPLOY_RUNBOOK.md`](../DEPLOY_RUNBOOK.md) (27 Des 2026). Jangan ikuti langkah deploy di bawah:** setelan instance, peran IAM, dan ambang budget-nya sudah usang. Disimpan sebagai catatan phase 1.
+
 > Versi 1.0 · 17 Des 2026
 > **Semua langkah di sini butuh akun Anda.** Tidak ada satu pun yang sudah dijalankan: tidak ada project GCP yang dibuat, tidak ada database Neon, tidak ada project Vercel, tidak ada secret yang diunggah, tidak ada deploy.
 > Jalankan berurutan. Setelah bagian 1–6 selesai, workflow `deploy.yml` bisa jalan sendiri setiap merge ke `main`.
