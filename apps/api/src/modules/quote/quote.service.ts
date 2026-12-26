@@ -7,7 +7,7 @@ import {
 } from '@dapurjaga/shared';
 
 import { SUPPLIER_PORTAL_PORT, type SupplierPortalPort } from '../mock/domain/ports.js';
-import { recordedAtOf, type ToolContext } from '../tools/domain/context.js';
+import type { ToolContext } from '../tools/domain/context.js';
 
 import { jakartaCalendarDate } from './domain/rfq-day.js';
 import {
@@ -209,7 +209,6 @@ export class QuoteService {
       agentRunId: ctx.runId,
       supplierCode: supplier.code,
       askedAt: ctx.asOf,
-      occurredAt: recordedAtOf(ctx),
       items: items.map((ingredient) => ({ ingredientId: ingredient.id, unit: ingredient.unit })),
     };
     // A day this run already claimed may still take commodities it has not

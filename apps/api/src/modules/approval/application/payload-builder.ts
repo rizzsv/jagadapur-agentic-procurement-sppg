@@ -167,6 +167,7 @@ export class G2PayloadBuilder implements ApprovalPayloadBuilder {
       // empty while the stored payload is not.
       checkedSeq: request.checkedSeq ?? compliance.seq ?? 0,
       findings: compliance.findings.filter((f) => !f.excepted),
+      priceComparisons: compliance.priceComparisons,
       // Required rather than defaulted: a waiver with no stated reason is a
       // signature on nothing, and the card would have a blank where the
       // argument belongs.

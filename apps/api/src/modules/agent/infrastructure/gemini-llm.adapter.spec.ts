@@ -796,4 +796,74 @@ describe('GeminiLlmAdapter saat kuota habis (KAN-43)', () => {
       warn.mockRestore();
     }
   });
+
+  it.each([
+    [
+      'HTTP 503 UNAVAILABLE',
+      (): never => {
+        throw new ApiError({
+          message: JSON.stringify({
+            error: { code: 503, message: 'Model overloaded: RAHASIA', status: 'UNAVAILABLE' },
+          }),
+          status: 503,
+        });
+      },
+    ],
+    [
+      'HTTP 500',
+      (): never => {
+        throw new ApiError({ message: 'bukan JSON: RAHASIA', status: 500 });
+      },
+    ],
+    [
+      'jaringan ECONNRESET',
+      (): never => {
+        throw new TypeError('fetch failed RAHASIA', { cause: { code: 'ECONNRESET' } });
+      },
+    ],
+    [
+      'jaringan tanpa kode',
+      (): never => {
+        throw new TypeError('fetch failed', { cause: { code: 'RAHASIA dari kunci' } });
+      },
+    ],
+    [
+      'jawaban kosong MAX_TOKENS',
+      (): GenerateContentResponse =>
+        ({ candidates: [{ finishReason: 'MAX_TOKENS' }] }) as unknown as GenerateContentResponse,
+    ],
+  ])('mencatat sebab gagalnya model utama: %s', async (cause, fail) => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const adapter = new FakeGemini(envWith(), (model) =>
+        model === 'model-utama' ? fail() : answer('ok', 'model-cadangan'),
+      );
+      await adapter.generate(REQUEST);
+      const logged = warn.mock.calls.map(([message]) => String(message)).join('\n');
+
+      expect(logged).toContain(`ke model-utama gagal (SERVER_ERROR, ${cause}, `);
+      // Hanya kode yang boleh keluar: bukan pesan penyedia, prompt, atau kunci.
+      for (const secret of ['RAHASIA', 'kunci-palsu', 'Peran:', 'Susun rencana']) {
+        expect(logged).not.toContain(secret);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('mencatat timeout beserta batasnya, terpisah dari status HTTP', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const adapter = new HangingGemini(envWith({ GEMINI_TIMEOUT_MS: 1_000 }), 'model-utama', () =>
+        answer('ok', 'model-cadangan'),
+      );
+      await adapter.generate(REQUEST);
+      const logged = warn.mock.calls.map(([message]) => String(message)).join('\n');
+
+      expect(logged).toContain('ke model-utama gagal (SERVER_ERROR, timeout 1000 ms, ');
+      expect(logged).not.toContain('HTTP');
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

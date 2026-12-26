@@ -172,7 +172,7 @@ Draf tidak dikurangkan karena draf adalah usulan agen yang belum dilewati manusi
 | Dashboard (`asOf`) | Batas lima menit run, `startedAt`, durasi langkah |
 | Layanan tiruan: harga, balasan RFQ, ACK PO, pembayaran | `createdAt` di database |
 | `ToolContext.asOf`: hari RFQ dikirim, masa berlaku penawaran, harga acuan | Kedaluwarsa approval, token |
-| | `AuditEvent.occurredAt` (`ToolContext.recordedAt`) |
+| | `AuditEvent.occurredAt` (`AuditService.now()` saat kerjanya terjadi, bukan saat run mulai) |
 
 Yang di kiri adalah dunia pura-pura, dan harus sama setiap kali demo diputar. Yang di kanan mengukur atau membuktikan sesuatu yang sungguh terjadi: jejak audit bertanggal pura-pura tidak membuktikan apa pun. `ToolContext.asOf` wajib di kiri, karena harga dan jawaban pemasok ditentukan oleh **tanggal RFQ dikirim**; mengunci `MOCK_CLOCK_PORT` saja tidak mengubah angkanya.
 
@@ -262,7 +262,7 @@ hash = sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorTy
 | `PAYMENT_SENT` | Dispatcher, setelah simulator menerima | nomor tagihan, jumlah uang, referensi simulator, jumlah percobaan, id approval dan outbox |
 | `PAYMENT_FAILED` | Dispatcher, setelah simulator menolak atau hasilnya tidak bisa dipastikan | nomor tagihan, `reasonCode`, jumlah percobaan, id approval dan outbox |
 | `PAYMENT_BLOCKED` | Saat rekening berubah atau tidak bisa diverifikasi (di permintaan, keputusan, atau dispatcher), atau tagihannya berubah sesudah masuk antrean | `stage`, `reasonCode`, nomor tagihan. Data rekening tidak ikut |
-| `COMPLIANCE_CHECKED` | setelah aturan dijalankan (tidak ada write untuk digabung, jadi transaksinya sendiri) | phase, verdict, jumlah hasil, kode aturan yang gagal, versi RuleConfig |
+| `COMPLIANCE_CHECKED` | setelah aturan dijalankan (tidak ada write untuk digabung, jadi transaksinya sendiri) | phase, verdict, jumlah hasil, kode aturan yang gagal, versi RuleConfig, temuan, dan `priceComparisons` untuk R1 yang bisa minta G2 |
 
 `actorType`: `AGENT` untuk orkestrator dan tool, `USER` untuk aksi manusia (dipakai T-38), `SYSTEM` untuk sisanya.
 

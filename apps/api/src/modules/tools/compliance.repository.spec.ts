@@ -66,7 +66,7 @@ describe('ComplianceRepository', () => {
               supplierId: 'sup-1',
               totalRupiah: 350_000n,
               lines: [LINE],
-              supplier: { isLocal: true },
+              supplier: { code: 'SUP-1', name: 'Pemasok satu', isLocal: true },
             },
           ],
         }),
@@ -78,6 +78,8 @@ describe('ComplianceRepository', () => {
         {
           id: 'po-1',
           supplierId: 'sup-1',
+          supplierCode: 'SUP-1',
+          supplierName: 'Pemasok satu',
           supplierIsLocal: true,
           totalRupiah: 350_000n,
           lines: [LINE],

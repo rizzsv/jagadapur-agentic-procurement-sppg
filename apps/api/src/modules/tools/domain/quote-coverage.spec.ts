@@ -13,6 +13,7 @@ function quote(ingredientCode: string, overrides: Partial<QuoteInput> = {}): Quo
     supplierCode: 'SUP-001',
     supplierName: 'Pemasok uji',
     supplierIsLocal: true,
+    supplierIsActive: true,
     ingredientId: `ing-${ingredientCode}`,
     ingredientCode,
     unit: 'KG',

@@ -48,8 +48,6 @@ export interface ReplaceDraftsRequest {
   periodId: string;
   /** The run that planned this, or null when a script did. */
   runId: string | null;
-  /** The run's clock, so the event is dated by the run and not by now. */
-  occurredAt: Date;
   orders: readonly DraftOrderInput[];
   /** Counts recorded on the audit event, so the trail says what changed. */
   metadata: Readonly<Record<string, string>>;
@@ -112,7 +110,7 @@ export class AllocationRepository {
 
       await this.audit.record(tx, {
         sppgId: request.sppgId,
-        occurredAt: request.occurredAt,
+        occurredAt: this.audit.now(),
         actorType: 'AGENT',
         // Null on purpose: a tool call has no user of its own, and naming the
         // run's owner here would record an approval nobody gave. The run that

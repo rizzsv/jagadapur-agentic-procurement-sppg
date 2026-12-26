@@ -40,7 +40,6 @@ const request = {
   agentRunId: null,
   supplierCode: 'SUP-001',
   askedAt: new Date('2026-12-19T03:00:00.000Z'),
-  occurredAt: new Date('2026-12-19T03:00:00.000Z'),
   items: [{ ingredientId: 'ingredient-1', unit: 'KG' as const }],
 };
 

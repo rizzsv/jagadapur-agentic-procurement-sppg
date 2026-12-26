@@ -37,6 +37,8 @@ import {
   findTurnSequenceViolations,
 } from '../domain/turn-sequence.js';
 
+import { describeEmptyAnswer, describeGeminiFailure, isAbort } from './gemini-failure.js';
+
 /**
  * Gemini behind `LlmPort` (T-32, AI_AGENT.md §6).
  *
@@ -253,12 +255,13 @@ export class GeminiLlmAdapter implements LlmPort {
           new LlmError('SERVER_ERROR', `Waktu habis sebelum model ${model} menjawab.`, { model })
         );
       }
-      const spend = window.add(estimate, this.now());
+      const startedAt = this.now();
+      const spend = window.add(estimate, startedAt);
+      // The smaller of the two limits. Usually the per-call cap; the run's
+      // remaining time only in the last seconds of a run, which is exactly
+      // when waiting 45 more would be pointless.
+      const timeoutMs = Math.min(this.perCallTimeoutMs(), remaining);
       try {
-        // The smaller of the two limits. Usually the per-call cap; the run's
-        // remaining time only in the last seconds of a run, which is exactly
-        // when waiting 45 more would be pointless.
-        const timeoutMs = Math.min(this.perCallTimeoutMs(), remaining);
         const result = await this.callOnce(model, request, timeoutMs);
         // The live run's turns came in up to half again above the estimate, so
         // the window keeps the model's own count once there is one.
@@ -266,6 +269,7 @@ export class GeminiLlmAdapter implements LlmPort {
         return result;
       } catch (error) {
         lastError = toLlmError(error, model);
+        this.logFailure(lastError, describeCause(error, timeoutMs), startedAt);
       }
       if (lastError.code !== 'SERVER_ERROR') {
         // Refused, so nothing was read. An abandoned call may well have been.
@@ -285,6 +289,20 @@ export class GeminiLlmAdapter implements LlmPort {
       }
       await this.sleep(BACKOFF_BASE_MS * 2 ** retries);
       retries += 1;
+    }
+  }
+
+  /**
+   * One line per failed call: which model, what kind of failure, how long.
+   *
+   * A timeout, a 503 and a reset socket share one code because the ladder treats
+   * them alike, and look nothing alike to whoever has to fix them.
+   */
+  private logFailure(error: LlmError, cause: string | null, startedAt: number): void {
+    if (cause !== null) {
+      this.logger.warn(
+        `Panggilan ke ${String(error.model)} gagal (${error.code}, ${cause}, setelah ${String(this.now() - startedAt)} ms).`,
+      );
     }
   }
 
@@ -402,7 +420,10 @@ export class GeminiLlmAdapter implements LlmPort {
     const candidate = response.candidates?.[0];
     const content = candidate?.content;
     if (content === undefined) {
-      throw new LlmError('SERVER_ERROR', `Model ${model} menjawab tanpa isi.`, { model });
+      throw new LlmError('SERVER_ERROR', `Model ${model} menjawab tanpa isi.`, {
+        model,
+        detail: describeEmptyAnswer(candidate?.finishReason),
+      });
     }
 
     return {
@@ -458,6 +479,14 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+/** What to log about a failed call, or null when nothing was sent at all. */
+function describeCause(error: unknown, timeoutMs: number): string | null {
+  if (!(error instanceof LlmError)) {
+    return describeGeminiFailure(error, timeoutMs);
+  }
+  return error.code === 'SERVER_ERROR' ? error.detail : null;
 }
 
 /** The SDK's declaration shape, from ours. */
@@ -535,21 +564,6 @@ function readDetail(error: ApiError): string | null {
   return message.length <= LLM_ERROR_DETAIL_LIMIT
     ? message
     : `${message.slice(0, LLM_ERROR_DETAIL_LIMIT)}…`;
-}
-
-/**
- * Whether this is the deadline firing rather than the network failing.
- *
- * `AbortSignal.timeout` rejects with a `TimeoutError`, and an explicit
- * `controller.abort()` with an `AbortError`; both arrive as a `DOMException`
- * whose name is the only thing that distinguishes them from a reset socket.
- */
-function isAbort(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null || !('name' in error)) {
-    return false;
-  }
-  const { name } = error;
-  return name === 'TimeoutError' || name === 'AbortError';
 }
 
 /**

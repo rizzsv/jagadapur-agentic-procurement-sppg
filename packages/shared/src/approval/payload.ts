@@ -25,7 +25,7 @@
 
 import { z } from 'zod';
 
-import { PaymentStatusSchema, UnitSchema } from '../enums.js';
+import { PaymentStatusSchema, ReferencePriceKindSchema, UnitSchema } from '../enums.js';
 import {
   ComplianceVerdictSchema,
   RuleCodeSchema,
@@ -107,6 +107,65 @@ export const G1ApprovalPayloadSchema = z.strictObject({
 });
 export type G1ApprovalPayload = z.infer<typeof G1ApprovalPayloadSchema>;
 
+/** Basis points as a digit string: `2200` is 22%. */
+const BasisPointsStringSchema = z.string().regex(/^\d+$/, 'Basis poin harus string angka bulat');
+
+/**
+ * A cheaper offer that still had stock when the rules were checked.
+ *
+ * Listed so the approver can see what local priority costs, not as a proposal:
+ * `aboveReference` says when it breaks the same ceiling. Only offers that are
+ * still valid, pass R4 and R9 and have something left are here. The supplier
+ * share cap (R2) has not been tested, since it depends on how much is taken.
+ */
+export const G2CheaperOfferSchema = z.strictObject({
+  supplierCode: z.string().min(1),
+  supplierName: z.string().min(1),
+  supplierIsLocal: z.boolean(),
+  unitPriceRupiah: RupiahStringSchema,
+  /** What the supplier offered minus what this period already takes from it. */
+  remainingQuantity: QuantityStringSchema,
+  /** How much less one unit costs than on the line being waived. */
+  savingPerUnitRupiah: RupiahStringSchema,
+  aboveReference: z.boolean(),
+  excessRupiah: RupiahStringSchema,
+  excessBasisPoints: BasisPointsStringSchema,
+});
+export type G2CheaperOffer = z.infer<typeof G2CheaperOfferSchema>;
+
+/**
+ * How far above the ceiling one line is, computed by the server.
+ *
+ * Apart from `requestedReason` on purpose: that is the agent's own wording, and
+ * a live run called 22% "sedikit".
+ */
+export const G2PriceComparisonSchema = z.strictObject({
+  supplierCode: z.string().min(1),
+  supplierName: z.string().min(1),
+  supplierIsLocal: z.boolean(),
+  quantity: QuantityStringSchema,
+  unit: UnitSchema,
+  unitPriceRupiah: RupiahStringSchema,
+  referencePriceRupiah: RupiahStringSchema,
+  referencePriceKind: ReferencePriceKindSchema,
+  /** Per unit. */
+  excessRupiah: RupiahStringSchema,
+  excessBasisPoints: BasisPointsStringSchema,
+  /** `excessRupiah` times the line's quantity. */
+  excessTotalRupiah: RupiahStringSchema,
+  /** Cheapest first. Empty when nothing cheaper was left. */
+  cheaperOffers: z.array(G2CheaperOfferSchema),
+});
+export type G2PriceComparison = z.infer<typeof G2PriceComparisonSchema>;
+
+/** The comparison as the rule check stores it, naming the line it is about. */
+export const G2PriceComparisonRecordSchema = z.strictObject({
+  poDraftId: z.string().min(1),
+  lineId: z.string().min(1),
+  comparison: G2PriceComparisonSchema,
+});
+export type G2PriceComparisonRecord = z.infer<typeof G2PriceComparisonRecordSchema>;
+
 /** One waived finding: what failed, why, and the finding itself. */
 export const G2PayloadExceptionSchema = z.strictObject({
   rule: RuleCodeSchema,
@@ -119,6 +178,11 @@ export const G2PayloadExceptionSchema = z.strictObject({
   facts: z.record(z.string(), z.string()),
   requestedReason: z.string().trim().min(1),
   finding: RuleResultSchema,
+  /**
+   * R1 only. Absent, not null, on a payload built from a check that predates
+   * it: a rebuild of an older approval has to produce the bytes it was signed as.
+   */
+  priceComparison: G2PriceComparisonSchema.optional(),
 });
 export type G2PayloadException = z.infer<typeof G2PayloadExceptionSchema>;
 

@@ -28,6 +28,13 @@ export function formatRupiah(value: bigint | string): string {
   return `${negative ? '-' : ''}Rp${RUPIAH_FORMATTER.format(magnitude)}`;
 }
 
+/** Renders basis points as a percentage: `2200` is `22%`, `23` is `0,23%`. */
+export function formatBasisPoints(value: bigint | string): string {
+  const points = BigInt(value);
+  const fraction = (points % 100n).toString().padStart(2, '0').replace(/0+$/, '');
+  return `${RUPIAH_FORMATTER.format(points / 100n)}${fraction === '' ? '' : `,${fraction}`}%`;
+}
+
 /** Renders a quantity with its unit, e.g. `12,345 kg`. */
 export function formatQuantity(milli: bigint, unit: string): string {
   const [whole = '0', fraction = '000'] = serializeQuantity(milli).split('.');

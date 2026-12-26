@@ -20,6 +20,7 @@ export interface QuoteInput {
   supplierCode: string;
   supplierName: string;
   supplierIsLocal: boolean;
+  supplierIsActive: boolean;
   ingredientId: string;
   ingredientCode: string;
   unit: Unit;

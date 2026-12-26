@@ -19,6 +19,7 @@ function quote(overrides: Partial<QuoteInput> = {}): QuoteInput {
     supplierCode: 'SUP-001',
     supplierName: 'CV Tani Makmur',
     supplierIsLocal: true,
+    supplierIsActive: true,
     ingredientId: 'ing-beras',
     ingredientCode: 'BERAS-PREMIUM',
     unit: 'KG',
