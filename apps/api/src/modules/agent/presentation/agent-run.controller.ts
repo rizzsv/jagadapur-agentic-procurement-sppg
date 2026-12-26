@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Post, Sse, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Sse,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import { map, type Observable } from 'rxjs';
 import {
   StartAgentRunRequestSchema,
@@ -15,6 +24,8 @@ import { parseRequest } from '../../../common/validation/parse-request.js';
 import { AgentHistoryReader } from '../application/agent-history.reader.js';
 import { AgentResumeService } from '../application/agent-resume.service.js';
 import { AgentRunService } from '../application/agent-run.service.js';
+
+import { RunStartRateInterceptor } from './run-start-rate.interceptor.js';
 
 /**
  * The run's five routes (BACKEND.md §4).
@@ -54,6 +65,7 @@ export class AgentRunController {
   // a token outlives a deactivation by up to twelve hours; on the one route
   // that sets the agent loose, that window is not worth keeping (SECURITY.md).
   @UseGuards(ActiveUserGuard)
+  @UseInterceptors(RunStartRateInterceptor)
   @Post()
   public async start(
     @CurrentUser() user: AuthenticatedUser,

@@ -1,10 +1,12 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
 import { DemoLoginRequestSchema, type DemoLoginResponse, type MeResponse } from '@dapurjaga/shared';
 
 import { CurrentUser, Public } from '../../../common/decorators/auth.decorators.js';
 import type { AuthenticatedUser } from '../../../common/guards/authenticated-user.js';
 import { parseRequest } from '../../../common/validation/parse-request.js';
 import { AuthService } from '../auth.service.js';
+
+import { DemoLoginRateGuard } from './demo-login-rate.guard.js';
 
 /**
  * Signing in and reading yourself back (BACKEND.md §4).
@@ -27,6 +29,7 @@ export class AuthController {
    * audit page renders, a row per button press on a demo stand.
    */
   @Public()
+  @UseGuards(DemoLoginRateGuard)
   @Post('auth/demo-login')
   @HttpCode(HttpStatus.OK)
   public async demoLogin(@Body() body: unknown): Promise<DemoLoginResponse> {

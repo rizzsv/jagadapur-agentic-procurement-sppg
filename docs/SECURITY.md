@@ -14,8 +14,8 @@
 | Prompt injection lewat data pemasok/nota | Data luar dibungkus sebagai data, bukan instruksi; aturan R1–R10 di kode, bukan di prompt; tool tulis hanya lewat gerbang | Skenario gangguan #5 **[Usulan]** |
 | Barang terlarang (R4) | Validasi deterministik, tidak bisa dikecualikan | Minyakita ditolak |
 | Kebocoran rahasia | Secret Manager, `.env` di-ignore, secret scan di CI | Repo publik bersih |
-| Penyalahgunaan endpoint publik | Rate limit, CORS allowlist, ukuran body dibatasi | – |
-| Biaya LLM meledak | Batas 40 tool call, 5 mnt/run, rate limit run, budget alert | – |
+| Penyalahgunaan endpoint publik | `POST /auth/demo-login` dibatasi 30 per menit per alamat IP; CORS allowlist; ukuran body dibatasi | Login ke-31 dalam semenit → **429 `RATE_LIMITED`** |
+| Biaya LLM meledak | Batas 40 tool call dan 5 menit per run; maksimal 2 run bersamaan dan 20 run baru per 6 jam **untuk semua pengunjung**, dihitung dari database; 8 run baru per 6 jam per alamat IP; budget alert | `POST /agent-runs` lewat batas → **429 `RATE_LIMITED`** dengan waktu tunggunya |
 | Audit dihapus/diubah | `AuditEvent` append-only berantai hash per SPPG; repositori tanpa method ubah/hapus **dan** trigger Postgres yang menolak `UPDATE`/`DELETE`; tidak ada endpoint POST/PATCH/DELETE untuk audit (T-34) | Juri mengubah satu baris di DB, lalu `GET /audit/verify` → merah di nomor baris itu. Lihat §1a |
 
 ### 1a. Cara juri menguji jejak audit (T-34)
@@ -78,6 +78,23 @@ Ketiga langkah ini ada sebagai test integrasi (`src/test/audit-chain.int-spec.ts
 **Endpoint demo mati secara bawaan dan 404 saat mati.** `GET /demo/agent-run-sample/stream` `@Public()` karena gunanya justru bisa dipanggil sebelum login bekerja — tetapi modulnya tidak di-import kecuali `DEMO_ENDPOINTS=true`, jadi di production ia route yang **tidak ada**, bukan route terbuka yang harus diingat untuk dijaga. Ia menyajikan berkas yang di-commit: tidak ada run id, dapur, atau pengguna di dalamnya, jadi tidak ada yang bisa dipelajari pemanggil anonim. **Di production biarkan `false`**, kecuali sengaja dinyalakan selama jendela penjurian dan dimatikan lagi sesudahnya.
 
 `/mock/*` juga `@Public()`, dengan alasan yang sama bentuknya: pihak luar tiruan tidak punya login DapurJaga. Gerbang sesungguhnya tetap `DEMO_MODE`, yang membuatnya 404 di production.
+
+### Batas pemakaian demo publik
+
+Login demo terbuka, jadi siapa pun bisa memulai run yang memanggil Gemini.
+
+- **Batas run global yang menjaga biaya.** Semua orang memakai akun yang sama, jadi batas per akun akan menghukum semua orang, dan batas per IP bisa dilewati dengan berganti alamat.
+- **Batas per IP yang menjaga giliran.** Satu alamat paling banyak memulai 8 dari 20 run. Alamat IPv6 dihitung per jaringan /64, karena satu ponsel punya seluruh /64 itu. Hitungannya di memori, jadi hilang saat restart; batas global tidak.
+- **Yang ditolak tidak memakan jatah siapa pun.** Tujuan pembayaran tanpa nomor tagihan ditolak `400` sebelum baris run ditulis, dengan aturan yang sama dengan orkestrator (`findGoalRefusal`). Permintaan yang tidak menghasilkan run mengembalikan jatah alamatnya. Run yang sudah dimulai selalu dihitung, juga kalau gagal, karena mungkin sudah memanggil Gemini.
+- **Hitungannya di database, di bawah kunci.** `POST /agent-runs` mengambil advisory lock, menghitung, lalu menulis barisnya di transaksi yang sama. Dua puluh permintaan serentak meloloskan tepat sebanyak sisa jatahnya, dan restart tidak mengembalikan jatah.
+- **Melanjutkan run tidak dibatasi.** Run yang disetujui sudah diterima saat dimulai; menolaknya akan menelantarkan PO yang sudah disetujui.
+- **Alamat IP dibaca dari kanan.** Isi kiri `X-Forwarded-For` ditulis pemanggil sendiri. Express hanya memercayai `TRUST_PROXY_HOPS` entri paling kanan: 1 di Cloud Run, 0 di lokal.
+- **Run yang menunggu approval** tidak dihitung sebagai run bersamaan, tetapi tetap dihitung di jendela 6 jam. Saat dilanjutkan ia dihitung bersamaan lagi, walau tidak pernah ditolak.
+- **Batas yang disadari:**
+  - Tiga alamat IP cukup untuk menghabiskan 20 run.
+  - Satu orang bisa mengisi kedua tempat run bersamaan. Delapan run-nya, dua sekaligus, menahan tempat itu paling lama sekitar 20 menit per jendela sampai G1. Menolak atau menyetujui lalu melanjutkan run menambah waktu, karena setiap lanjutan mendapat batas 5 menit sendiri.
+  - Juri di satu Wi-Fi berbagi satu jatah 8 run.
+  - Owner bisa mengubah angkanya tanpa mengubah kode (INFRA.md §6).
 
 ## 3. Aturan wajib
 

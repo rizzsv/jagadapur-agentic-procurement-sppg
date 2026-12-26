@@ -238,8 +238,11 @@ describe('run pembayaran lewat API (T-43)', () => {
   });
 
   it('meminta nomor tagihan kalau tujuannya tidak menyebut satu pun', async () => {
-    const run = await runUntil(await startRun('Bayar semua tagihan pemasok.'), 'STOPPED');
-    expect(run.stoppedReason).toContain('nomor tagihan');
-    expect(await prisma.approval.count()).toBe(0);
+    const refused = await call('/agent-runs', 'PENGAWAS_KEUANGAN', {
+      goal: 'Bayar semua tagihan pemasok.',
+    });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain('nomor tagihan');
+    expect(await prisma.agentRun.count()).toBe(0);
   });
 });

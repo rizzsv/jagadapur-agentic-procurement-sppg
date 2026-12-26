@@ -4,6 +4,7 @@ import type { AgentMode } from '@dapurjaga/shared';
 import { ConfigService } from '../../../config/config.service.js';
 import type { LlmPort } from '../domain/llm-port.js';
 import { MAX_REPAIR_ROUNDS, type RunLimits } from '../domain/limits.js';
+import type { RunAdmissionLimits } from '../domain/run-admission.js';
 
 /** The port's injection token, so a test can bind `ScriptedLlm` to it. */
 export const LLM_PORT = Symbol('LLM_PORT');
@@ -45,6 +46,16 @@ export class AgentRuntime {
     return {
       maxToolCalls: this.config.env.AGENT_MAX_TOOL_CALLS,
       maxRunMs: this.config.env.AGENT_MAX_RUN_SECONDS * 1_000,
+    };
+  }
+
+  /** How many runs may start, and work at once, for all visitors together. */
+  public get admission(): RunAdmissionLimits {
+    return {
+      maxConcurrentRuns: this.config.env.AGENT_MAX_CONCURRENT_RUNS,
+      maxNewRuns: this.config.env.AGENT_MAX_NEW_RUNS,
+      newRunsWindowMs: this.config.env.AGENT_NEW_RUNS_WINDOW_MINUTES * 60_000,
+      maxRunMs: this.limits.maxRunMs,
     };
   }
 

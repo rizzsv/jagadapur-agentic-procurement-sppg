@@ -1,13 +1,13 @@
 import 'reflect-metadata';
 
-import { VersioningType, type NestApplicationOptions } from '@nestjs/common';
+import type { NestApplicationOptions } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import helmet from 'helmet';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Logger as PinoLogger } from 'nestjs-pino';
 
 import { AppModule } from './app.module.js';
-import { DomainExceptionFilter } from './common/filters/domain-exception.filter.js';
 import { parseEnv, type Env } from './config/env.schema.js';
+import { configureApp } from './configure-app.js';
 
 /**
  * Reads and validates the environment before anything else exists.
@@ -34,31 +34,13 @@ async function bootstrap(): Promise<void> {
   // no-unsafe-class-instance-assignment even though this is the documented API.
   // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment
   const options: NestApplicationOptions = { bufferLogs: true };
-  const app = await NestFactory.create(AppModule.forRoot(env), options);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(env), options);
 
   const logger = app.get(PinoLogger);
   app.useLogger(logger);
   app.flushLogs();
 
-  app.use(helmet());
-  app.enableCors({
-    origin: env.WEB_ORIGINS,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['authorization', 'content-type', 'idempotency-key', 'last-event-id'],
-    credentials: false,
-    maxAge: 86_400,
-  });
-
-  app.setGlobalPrefix('api');
-  app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
-
-  // No global ValidationPipe on purpose. Nest's pipe is built on
-  // class-validator, and BACKEND.md §2.3 settles validation on Zod from
-  // packages/shared so one schema serves the HTTP boundary, the tool arguments
-  // and the mock responses. Registering it anyway is not harmless: Nest logs
-  // "class-validator package is missing" and the process stays alive without
-  // ever listening. A Zod pipe arrives with the first DTO.
-  app.useGlobalFilters(new DomainExceptionFilter());
+  configureApp(app, env);
 
   // Cloud Run sends SIGTERM before stopping a revision; without this, in-flight
   // requests and the Prisma pool are cut rather than closed.
