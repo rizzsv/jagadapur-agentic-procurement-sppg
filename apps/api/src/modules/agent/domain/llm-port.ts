@@ -126,7 +126,7 @@ export interface LlmTurnResult {
   /** Whether the fallback model answered, so the run can stay on it. */
   usedFallback?: boolean;
   usage: LlmUsage | null;
-  /** Of this turn's time, how much was spent waiting for a quota to refill. */
+  /** Of this turn's time, how much was spent waiting for a quota, 429 or not. */
   quotaWaitMs?: number;
 }
 

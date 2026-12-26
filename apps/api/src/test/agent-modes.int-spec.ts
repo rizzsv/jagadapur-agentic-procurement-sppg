@@ -250,6 +250,18 @@ describe('mode agen tanpa Gemini', () => {
       expect(run).toMatchObject({ status: 'STOPPED', errorCode: 'REPLAY_DIVERGED' });
     });
 
+    it('berhenti kalau rekamannya untuk hari di luar tujuan run ini', async () => {
+      await recordLiveRun();
+
+      const { outcome, events } = await runIn('replay', {
+        goal: 'Siapkan belanja untuk 5 Januari 2027.',
+      });
+
+      expect(outcome.status).toBe('STOPPED');
+      expect(outcome.summary).toMatch(/langkah #1 \(get_menu_plan\).*SERVICE_DATE_OUT_OF_SCOPE/u);
+      expect(events.at(-1)).toMatchObject({ reasonCode: 'REPLAY_DIVERGED' });
+    });
+
     it('gagal dengan petunjuk kalau belum ada rekaman', async () => {
       const { outcome } = await runIn('replay');
 

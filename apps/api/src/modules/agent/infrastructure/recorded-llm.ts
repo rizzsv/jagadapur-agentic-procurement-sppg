@@ -96,7 +96,7 @@ export class RecordedLlm implements LlmPort {
     }
     if (pinned === null && found.goal !== run.goal) {
       this.logger.warn(
-        `Run ${run.runId} memutar rekaman ${found.id} yang tujuannya berbeda; tanggal dan bahan mengikuti rekaman.`,
+        `Run ${run.runId} memutar rekaman ${found.id} yang tujuannya berbeda; bahan mengikuti rekaman, dan run berhenti kalau tanggal rekaman di luar tanggal tujuan ini.`,
       );
     }
     return found.id;

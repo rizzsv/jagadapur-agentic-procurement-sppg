@@ -22,16 +22,14 @@ export const AllocateSuppliersArgsSchema = z.strictObject({
     .min(1)
     .max(MENU_DAY_LIMIT)
     .optional()
-    .describe(
-      'Batasi kebutuhan ke tanggal layanan tertentu. Kosongkan untuk seluruh periode berjalan, yang biasanya yang Anda mau.',
-    ),
+    .describe('Tanggal layanan run ini (YYYY-MM-DD); server mengisinya kalau kosong.'),
 });
 export type AllocateSuppliersArgs = z.infer<typeof AllocateSuppliersArgsSchema>;
 
 export const allocateSuppliersTool: ToolSchemaDefinition<typeof AllocateSuppliersArgsSchema> = {
   name: 'allocate_suppliers',
   description:
-    'Bagi kebutuhan periode ke pemasok dari penawaran yang sudah masuk, lalu tulis hasilnya sebagai draf PO per pemasok. Pakai setelah request_quotes dan collect_quotes mencakup SEMUA bahan yang kurang; kalau masih ada yang belum ditanyakan, tool ini menolak dengan QUOTES_INCOMPLETE dan menyebut kodenya. Penawaran barang terlarang (R4) dibuang sebelum pembagian; jangan dipakai untuk membaca harga, dan jangan menyusun pembagian pemasok sendiri. Jalan ulang menggantikan draf PO periode ini, bukan menumpuknya.',
+    'Bagi kebutuhan bahan ke pemasok dari penawaran yang sudah masuk, lalu tulis hasilnya sebagai draf PO per pemasok. Pakai setelah request_quotes dan collect_quotes mencakup SEMUA bahan yang kurang; kalau masih ada yang belum ditanyakan, tool ini menolak dengan QUOTES_INCOMPLETE dan menyebut kodenya. Penawaran barang terlarang (R4) dibuang sebelum pembagian; jangan dipakai untuk membaca harga, dan jangan menyusun pembagian pemasok sendiri. Jalan ulang menggantikan draf PO periode ini, bukan menumpuknya.',
   argsSchema: AllocateSuppliersArgsSchema,
 };
 

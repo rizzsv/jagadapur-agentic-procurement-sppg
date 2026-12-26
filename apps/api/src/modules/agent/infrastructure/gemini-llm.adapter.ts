@@ -23,7 +23,15 @@ import {
   type LlmUsage,
 } from '../domain/llm-port.js';
 import { MAX_TRANSPORT_RETRIES } from '../domain/limits.js';
-import { quotaWaitMs, readQuotaLimit } from '../domain/quota.js';
+import {
+  describeQuotaGiveUp,
+  MAX_QUOTA_WAITS_PER_TURN,
+  quotaWaitMs,
+  readQuotaLimit,
+  type QuotaLimit,
+} from '../domain/quota.js';
+import { estimateRequestTokens } from '../domain/token-estimate.js';
+import { TokenWindow } from '../domain/token-window.js';
 import {
   describeTurnSequenceViolations,
   findTurnSequenceViolations,
@@ -46,13 +54,18 @@ import {
  *  - **The response content is passed up verbatim.** It carries a thought
  *    signature inside its parts, and a conversation resumed with a signature
  *    rebuilt from text is rejected with a 400 (AI_AGENT.md §6).
- *  - **A per-minute quota is waited out, once.** The 429 says how long; the
- *    same model is then asked again (KAN-43).
+ *  - **A minute's tokens are budgeted before they are sent.** A turn that would
+ *    take a model over `GEMINI_INPUT_TPM_BUDGET` waits for room first. The
+ *    window is the one thing this adapter remembers, because the quota belongs
+ *    to the key and every run spends the same one (KAN-24).
+ *  - **A per-minute 429 is waited out, three times a turn at most.** The primary
+ *    gets one of those: the fallback has a quota of its own, and asking it
+ *    beats waiting a second minute (KAN-43, KAN-24).
  *  - **One failure, then the fallback for the rest of the run.** Any other 429
  *    or a 5xx from the primary is not retried there: `GEMINI_FALLBACK_MODEL` is
  *    asked at once, with two retries and exponential backoff of its own, and the result
  *    says so. The run then asks for the fallback itself (`useFallback`), because
- *    this adapter is shared by every run and must remember nothing (KAN-28).
+ *    this adapter is shared by every run and must not remember one (KAN-28).
  *  - **Every call has a deadline, and the run's clock outranks it.** A turn
  *    that never came back could not be stopped: the run's five-minute limit is
  *    checked between turns, so one slow call overran it with nobody able to
@@ -93,13 +106,34 @@ type Sleep = (ms: number) => Promise<void>;
 interface TurnClock {
   /** When the run is out of time, in epoch milliseconds. */
   readonly deadline: number;
-  quotaWaitMs: number;
+  /** Every wait for a quota: for room before a request, or after a 429. */
+  waitCount: number;
+  waitedMs: number;
+  /** The waits a 429 asked for, which are the ones that are limited. */
+  refusalWaits: number;
 }
+
+/** How far one model may be pressed within a turn. */
+interface Ladder {
+  turn: TurnClock;
+  maxRetries: number;
+  /** Counted over the whole turn, so the fallback gets what the primary left. */
+  maxQuotaWaits: number;
+}
+
+/** A primary with a fallback behind it is waited for once. */
+const PRIMARY_LADDER = { maxRetries: 0, maxQuotaWaits: 1 } as const;
+const LAST_MODEL_LADDER = {
+  maxRetries: MAX_TRANSPORT_RETRIES,
+  maxQuotaWaits: MAX_QUOTA_WAITS_PER_TURN,
+} as const;
 
 @Injectable()
 export class GeminiLlmAdapter implements LlmPort {
   private readonly logger = new Logger(GeminiLlmAdapter.name);
   private client: GoogleGenAI | null = null;
+  /** Per model, because the quota is. */
+  private readonly windows = new Map<string, TokenWindow>();
 
   public constructor(
     private readonly config: ConfigService,
@@ -125,16 +159,21 @@ export class GeminiLlmAdapter implements LlmPort {
     // One deadline for the whole turn, fixed before the first attempt, so that
     // retries and the fallback spend the run's remaining time rather than each
     // getting a fresh allowance of it.
-    const turn: TurnClock = { deadline: this.deadlineFor(request), quotaWaitMs: 0 };
+    const turn: TurnClock = {
+      deadline: this.deadlineFor(request),
+      waitCount: 0,
+      waitedMs: 0,
+      refusalWaits: 0,
+    };
 
     if (this.hasNoFallback()) {
       // One model under two names. It gets the retries the fallback would have
       // had, and then the run fails with that model's own reason.
-      return this.ask(GEMINI_MODEL, request, { turn, maxRetries: MAX_TRANSPORT_RETRIES });
+      return this.ask(GEMINI_MODEL, request, { turn, ...LAST_MODEL_LADDER });
     }
     if (request.useFallback !== true) {
       try {
-        return await this.ask(GEMINI_MODEL, request, { turn, maxRetries: 0 });
+        return await this.ask(GEMINI_MODEL, request, { turn, ...PRIMARY_LADDER });
       } catch (error) {
         if (!(error instanceof LlmError) || !error.retryable) {
           throw error;
@@ -148,10 +187,7 @@ export class GeminiLlmAdapter implements LlmPort {
         );
       }
     }
-    const result = await this.ask(GEMINI_FALLBACK_MODEL, request, {
-      turn,
-      maxRetries: MAX_TRANSPORT_RETRIES,
-    });
+    const result = await this.ask(GEMINI_FALLBACK_MODEL, request, { turn, ...LAST_MODEL_LADDER });
     return { ...result, usedFallback: true };
   }
 
@@ -163,10 +199,10 @@ export class GeminiLlmAdapter implements LlmPort {
   private async ask(
     model: string,
     request: LlmTurnRequest,
-    ladder: { turn: TurnClock; maxRetries: number },
+    ladder: Ladder,
   ): Promise<LlmTurnResult> {
     const result = await this.generateWithModel(model, request, ladder);
-    return { ...result, usedFallback: false, quotaWaitMs: ladder.turn.quotaWaitMs };
+    return { ...result, usedFallback: false, quotaWaitMs: ladder.turn.waitedMs };
   }
 
   /**
@@ -190,20 +226,23 @@ export class GeminiLlmAdapter implements LlmPort {
    * One model, with its own retries. Throws `LlmError` and nothing else.
    *
    * A 429 that names its quota is handled apart from the backoff: the quota is
-   * waited out once if it refills within the run, and otherwise the model is
-   * given up at once. Backing off half a second from an empty quota only asks
-   * the same question again (KAN-43 decision 3).
+   * waited out if it refills within the run, and otherwise the model is given
+   * up at once. Backing off half a second from an empty quota only asks the
+   * same question again (KAN-43 decision 3).
    */
   private async generateWithModel(
     model: string,
     request: LlmTurnRequest,
-    { turn, maxRetries }: { turn: TurnClock; maxRetries: number },
+    ladder: Ladder,
   ): Promise<LlmTurnResult> {
+    const { turn, maxRetries } = ladder;
+    const estimate = estimateRequestTokens(request);
+    const window = this.windowOf(model);
     let lastError: LlmError | null = null;
     let retries = 0;
-    let waitedForQuota = false;
 
     for (;;) {
+      await this.waitForRoom(model, estimate, turn);
       // Checked before every attempt, including the first: a run with no time
       // left must not spend another call finding that out, and a retry ladder
       // that ignores the run's clock is a ladder that walks straight past it.
@@ -214,31 +253,30 @@ export class GeminiLlmAdapter implements LlmPort {
           new LlmError('SERVER_ERROR', `Waktu habis sebelum model ${model} menjawab.`, { model })
         );
       }
+      const spend = window.add(estimate, this.now());
       try {
         // The smaller of the two limits. Usually the per-call cap; the run's
         // remaining time only in the last seconds of a run, which is exactly
         // when waiting 45 more would be pointless.
-        return await this.callOnce(model, request, Math.min(this.perCallTimeoutMs(), remaining));
+        const timeoutMs = Math.min(this.perCallTimeoutMs(), remaining);
+        const result = await this.callOnce(model, request, timeoutMs);
+        // The live run's turns came in up to half again above the estimate, so
+        // the window keeps the model's own count once there is one.
+        spend.tokens = result.usage?.promptTokens ?? estimate;
+        return result;
       } catch (error) {
         lastError = toLlmError(error, model);
+      }
+      if (lastError.code !== 'SERVER_ERROR') {
+        // Refused, so nothing was read. An abandoned call may well have been.
+        window.remove(spend);
       }
       if (!lastError.retryable) {
         throw lastError;
       }
 
       if (lastError.quota !== null) {
-        const wait = waitedForQuota
-          ? null
-          : quotaWaitMs(lastError.quota, turn.deadline - this.now());
-        if (wait === null) {
-          throw lastError;
-        }
-        this.logger.warn(
-          `Kuota per menit model ${model} habis; menunggu ${String(Math.ceil(wait / 1_000))} detik lalu mencoba lagi.`,
-        );
-        waitedForQuota = true;
-        turn.quotaWaitMs += wait;
-        await this.sleep(wait);
+        await this.waitOutQuota(lastError, lastError.quota, { model, ladder });
         continue;
       }
 
@@ -248,6 +286,65 @@ export class GeminiLlmAdapter implements LlmPort {
       await this.sleep(BACKOFF_BASE_MS * 2 ** retries);
       retries += 1;
     }
+  }
+
+  private windowOf(model: string): TokenWindow {
+    const window = this.windows.get(model) ?? new TokenWindow();
+    this.windows.set(model, window);
+    return window;
+  }
+
+  /**
+   * Holds a request back until the minute has room for it (KAN-24).
+   *
+   * Asked again after every wait, because another run may have taken the room.
+   * When the run would end first the request goes out anyway: the budget is
+   * below the real quota, and a refusal costs less than a certain timeout.
+   */
+  private async waitForRoom(model: string, tokens: number, turn: TurnClock): Promise<void> {
+    const budget = this.config.env.GEMINI_INPUT_TPM_BUDGET;
+    for (;;) {
+      const now = this.now();
+      const wait = this.windowOf(model).waitForRoomMs(tokens, budget, now);
+      if (wait === 0 || wait >= turn.deadline - now) {
+        return;
+      }
+      await this.pause(
+        turn,
+        wait,
+        `Anggaran ${String(budget)} token per menit untuk model ${model} hampir habis`,
+      );
+    }
+  }
+
+  /** Waits after a 429 that named its quota, or throws when that is no use. */
+  private async waitOutQuota(
+    error: LlmError,
+    quota: QuotaLimit,
+    { model, ladder }: { model: string; ladder: Ladder },
+  ): Promise<void> {
+    const { turn, maxQuotaWaits } = ladder;
+    const now = this.now();
+    const waitsSpent = turn.refusalWaits >= maxQuotaWaits;
+    const wait = waitsSpent
+      ? null
+      : quotaWaitMs(quota, {
+          windowEmptyMs: this.windowOf(model).waitUntilEmptyMs(now),
+          remainingMs: turn.deadline - now,
+        });
+    if (wait === null) {
+      const tried = describeQuotaGiveUp({ ...turn, daily: quota.daily, waitsSpent });
+      throw new LlmError(error.code, `${error.message} ${tried}`, error);
+    }
+    turn.refusalWaits += 1;
+    await this.pause(turn, wait, `Kuota per menit model ${model} habis`);
+  }
+
+  private async pause(turn: TurnClock, ms: number, why: string): Promise<void> {
+    this.logger.warn(`${why}; menunggu ${String(Math.ceil(ms / 1_000))} detik lalu melanjutkan.`);
+    turn.waitCount += 1;
+    turn.waitedMs += ms;
+    await this.sleep(ms);
   }
 
   /**

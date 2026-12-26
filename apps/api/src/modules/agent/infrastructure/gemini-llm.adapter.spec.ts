@@ -52,16 +52,21 @@ function envWith(overrides: Partial<Env> = {}): ConfigService {
     // helper builds an `Env` by hand and the adapter now reads both.
     GEMINI_THINKING_LEVEL: 'low',
     GEMINI_TIMEOUT_MS: 45_000,
+    GEMINI_INPUT_TPM_BUDGET: 200_000,
     AGENT_MODE: 'live',
     ...overrides,
   } as Env);
 }
 
-function answer(text: string, modelVersion = 'model-utama'): GenerateContentResponse {
+function answer(
+  text: string,
+  modelVersion = 'model-utama',
+  promptTokenCount = 10,
+): GenerateContentResponse {
   return {
     candidates: [{ content: { role: 'model', parts: [{ text }] } }],
     modelVersion,
-    usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 4, totalTokenCount: 14 },
+    usageMetadata: { promptTokenCount, candidatesTokenCount: 4, totalTokenCount: 14 },
     functionCalls: [],
   } as unknown as GenerateContentResponse;
 }
@@ -185,10 +190,11 @@ function quotaExceeded(options: { per: 'Minute' | 'Day' | null; retryDelay?: str
   });
 }
 
-/** An adapter whose clock moves only when it sleeps, so waiting costs no time. */
+/** An adapter whose clock moves only when it is told to, so waiting costs no time. */
 class ClockedGemini extends GeminiLlmAdapter {
   public readonly asked: string[] = [];
   public readonly slept: number[] = [];
+  private time = 0;
 
   public constructor(
     config: ConfigService,
@@ -198,10 +204,15 @@ class ClockedGemini extends GeminiLlmAdapter {
       config,
       (ms) => {
         this.slept.push(ms);
+        this.advance(ms);
         return Promise.resolve();
       },
-      () => this.slept.reduce((sum, ms) => sum + ms, 0),
+      () => this.time,
     );
+  }
+
+  public advance(ms: number): void {
+    this.time += ms;
   }
 
   protected override async send(
@@ -557,6 +568,52 @@ describe('GeminiLlmAdapter', () => {
   });
 });
 
+describe('GeminiLlmAdapter menjaga anggaran token per menit (KAN-24)', () => {
+  /** Every turn costs 90 tokens by the model's own count, out of 200. */
+  const budgeted = () =>
+    new ClockedGemini(envWith({ GEMINI_INPUT_TPM_BUDGET: 200 }), (model) =>
+      answer('ok', model, 90),
+    );
+
+  it('menahan giliran yang tidak muat sampai giliran lama keluar dari jendela', async () => {
+    const adapter = budgeted();
+
+    const first = await adapter.generate(REQUEST);
+    adapter.advance(10_000);
+    await adapter.generate(REQUEST);
+    adapter.advance(10_000);
+    const third = await adapter.generate(REQUEST);
+
+    expect(first.quotaWaitMs).toBe(0);
+    // Sent, not refused: the first turn is forty seconds from leaving.
+    expect(adapter.slept).toEqual([40_000]);
+    expect(third.quotaWaitMs).toBe(40_000);
+    expect(adapter.asked).toHaveLength(3);
+  });
+
+  it('menghitung tiap model sendiri, karena kuotanya juga per model', async () => {
+    const adapter = budgeted();
+
+    await adapter.generate(REQUEST);
+    await adapter.generate(REQUEST);
+    await adapter.generate({ ...REQUEST, useFallback: true });
+
+    expect(adapter.slept).toEqual([]);
+  });
+
+  it('tidak menunggu melewati tenggat run', async () => {
+    const adapter = budgeted();
+
+    await adapter.generate(REQUEST);
+    await adapter.generate(REQUEST);
+    const result = await adapter.generate({ ...REQUEST, budgetMs: 30_000 });
+
+    // A refusal is still possible; running out of time while waiting is certain.
+    expect(adapter.slept).toEqual([]);
+    expect(result.text).toBe('ok');
+  });
+});
+
 describe('GeminiLlmAdapter saat kuota habis (KAN-43)', () => {
   const PRIMARY = 'model-utama';
   const FALLBACK = 'model-cadangan';
@@ -631,7 +688,7 @@ describe('GeminiLlmAdapter saat kuota habis (KAN-43)', () => {
     expect(result.usedFallback).toBe(true);
   });
 
-  it('juga menunggu sekali di model cadangan, bukan membakar percobaan ulangnya', async () => {
+  it('juga menunggu di model cadangan, bukan membakar percobaan ulangnya', async () => {
     const adapter = new ClockedGemini(envWith(), (_model, attempt) =>
       attempt === 0 ? quotaExceeded({ per: 'Minute', retryDelay: '5s' }) : answer('ok', FALLBACK),
     );
@@ -642,14 +699,69 @@ describe('GeminiLlmAdapter saat kuota habis (KAN-43)', () => {
     expect(adapter.asked).toEqual([FALLBACK, FALLBACK]);
   });
 
-  it('tidak pindah ke model yang sama: menunggu sekali lalu gagal jujur', async () => {
+  it('menunggu paling banyak tiga kali, lalu menyebut berapa kali dan berapa lama', async () => {
     const adapter = new ClockedGemini(SAME_MODEL, () =>
       quotaExceeded({ per: 'Minute', retryDelay: '10s' }),
     );
 
+    await expect(adapter.generate(REQUEST)).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+      message: expect.stringContaining(
+        'Sudah menunggu kuota 3 kali, total 30 detik; batas menunggu per giliran habis.',
+      ) as unknown as string,
+      // What the provider said survives the longer message.
+      detail: expect.stringContaining('You exceeded your current quota') as unknown as string,
+    });
+    expect(adapter.asked).toHaveLength(4);
+    expect(adapter.slept).toEqual([10_000, 10_000, 10_000]);
+  });
+
+  it('membagi tiga tunggu itu di antara model utama dan cadangan', async () => {
+    const adapter = new ClockedGemini(envWith(), () =>
+      quotaExceeded({ per: 'Minute', retryDelay: '10s' }),
+    );
+
     await expect(adapter.generate(REQUEST)).rejects.toMatchObject({ code: 'RATE_LIMITED' });
-    expect(adapter.asked).toEqual([PRIMARY, PRIMARY]);
-    expect(adapter.slept).toEqual([10_000]);
+    // One wait for the primary: the fallback's own quota may well be free.
+    expect(adapter.asked).toEqual([PRIMARY, PRIMARY, FALLBACK, FALLBACK, FALLBACK]);
+    expect(adapter.slept).toHaveLength(3);
+  });
+
+  it('menunggu sampai jendela kosong kalau itu lebih lama dari retryDelay', async () => {
+    // The live run of 25 December: told to wait two seconds a moment after it
+    // had filled the minute, and refused again when it did.
+    const adapter = new ClockedGemini(envWith(), (_model, attempt) =>
+      attempt === 1 ? quotaExceeded({ per: 'Minute', retryDelay: '2s' }) : answer('ok', FALLBACK),
+    );
+    const request = { ...REQUEST, useFallback: true };
+
+    await adapter.generate(request);
+    adapter.advance(5_000);
+    const result = await adapter.generate(request);
+
+    expect(adapter.slept).toEqual([55_000]);
+    expect(result.quotaWaitMs).toBe(55_000);
+  });
+
+  it('berkata jujur kalau yang habis kuota harian atau waktu run', async () => {
+    const daily = new ClockedGemini(SAME_MODEL, () =>
+      quotaExceeded({ per: 'Day', retryDelay: '5s' }),
+    );
+    await expect(daily.generate(REQUEST)).rejects.toMatchObject({
+      message: expect.stringContaining(
+        'Belum menunggu kuota sama sekali; yang habis kuota harian.',
+      ) as unknown as string,
+    });
+    expect(daily.asked).toHaveLength(1);
+
+    const late = new ClockedGemini(SAME_MODEL, () =>
+      quotaExceeded({ per: 'Minute', retryDelay: '40s' }),
+    );
+    await expect(late.generate({ ...REQUEST, budgetMs: 60_000 })).rejects.toMatchObject({
+      message: expect.stringContaining(
+        'Sudah menunggu kuota 1 kali, total 40 detik; sisa waktu run tidak cukup',
+      ) as unknown as string,
+    });
   });
 
   it('tidak mengaku memakai cadangan kalau modelnya sama', async () => {

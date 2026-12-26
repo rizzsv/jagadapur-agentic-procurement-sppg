@@ -30,6 +30,7 @@ import {
   approvalDecisionObservation,
   closingReminder,
   complianceRequiredObservation,
+  dateOutOfScopeObservation,
   declinedObservation,
   errorObservation,
   notAllowedObservation,
@@ -42,6 +43,7 @@ import {
   type ToolObservation,
 } from '../domain/observation.js';
 import { rebuildConversation } from '../domain/resume.js';
+import { scopeArgsToRun, type ScopedArgs } from '../domain/run-dates.js';
 import { composeRunSummary } from '../domain/run-summary.js';
 import { transition } from '../domain/run-state.js';
 import {
@@ -344,7 +346,11 @@ export class Orchestrator {
      */
     turn: LlmTurnResult;
   }): Promise<RunOutcome | null> {
-    const { session, call, emit, turn } = request;
+    const { session, emit, turn } = request;
+    // Dated by the run before anything else sees the call, so what runs, what
+    // is recorded and what a replay reads back are the same arguments (KAN-24).
+    const scoped = scopeArgsToRun(request.call.name, request.call.args, session.serviceDates);
+    const call = scoped.ok ? { ...request.call, args: scoped.args } : request.call;
     const sequence = session.nextSequence();
 
     emit({
@@ -357,7 +363,12 @@ export class Orchestrator {
     });
 
     const startedAt = this.runtime.clock().getTime();
-    const observation = await this.observe(session, call, request.allowed);
+    const observation = await this.observe({
+      session,
+      call,
+      scoped,
+      allowed: request.allowed,
+    });
     const durationMs = Math.max(0, this.runtime.clock().getTime() - startedAt);
     session.lastCall = {
       sequence,
@@ -512,11 +523,13 @@ export class Orchestrator {
   }
 
   /** The tool's answer, after the checks that precede running it. */
-  private async observe(
-    session: RunSession,
-    call: LlmFunctionCall,
-    allowed: ReadonlySet<ToolName>,
-  ): Promise<ToolObservation> {
+  private async observe(request: {
+    session: RunSession;
+    call: LlmFunctionCall;
+    scoped: ScopedArgs;
+    allowed: ReadonlySet<ToolName>;
+  }): Promise<ToolObservation> {
+    const { session, call, scoped, allowed } = request;
     if (!allowed.has(call.name)) {
       return notAllowedObservation(call.name, WORKING_PHASE);
     }
@@ -526,6 +539,11 @@ export class Orchestrator {
     }
 
     session.countToolCall();
+    if (!scoped.ok) {
+      // Counted as a failure like any bad argument, so it cannot loop for ever.
+      session.recordFailure(call.name);
+      return dateOutOfScopeObservation(scoped.outside, session.serviceDates ?? []);
+    }
     if (asksForG1(call) && !rulesPassed(session.sourcing)) {
       // Without this the model could answer a failed check by asking a human to
       // sign the failing plan, and the repair rounds would decide nothing.

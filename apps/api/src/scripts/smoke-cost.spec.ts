@@ -39,7 +39,7 @@ describe('biaya run di laporan smoke', () => {
 
     expect(lines).toEqual([
       'Token masuk per giliran: #0 1.800, #1 5.400, #2 1.200, #4 6.000; terbesar 6.000.',
-      'Total tunggu kuota 429: 37,0 detik.',
+      'Total tunggu kuota (anggaran token dan 429): 37,0 detik.',
       'check_compliance: #2 0,9 detik, #4 1,1 detik.',
     ]);
   });
@@ -49,7 +49,7 @@ describe('biaya run di laporan smoke', () => {
       describeCost([step({ toolName: 'get_menu_plan', model: 'manual', promptTokens: null })]),
     ).toEqual([
       'Token masuk per giliran: tidak ada, model tidak dipanggil.',
-      'Total tunggu kuota 429: 0,0 detik.',
+      'Total tunggu kuota (anggaran token dan 429): 0,0 detik.',
       'check_compliance: tidak pernah dijalankan.',
     ]);
   });

@@ -147,6 +147,13 @@ export const EnvSchema = z
      */
     GEMINI_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(45_000),
 
+    /**
+     * Input tokens one model may be sent per minute before the next turn waits
+     * (KAN-24). Below the free tier's 250.000 on purpose: the size of a turn is
+     * an estimate until the model reports it.
+     */
+    GEMINI_INPUT_TPM_BUDGET: z.coerce.number().int().min(1_000).default(200_000),
+
     /** At least 32 bytes of randomness (INFRA.md §2). */
     JWT_SECRET: z.string().min(32, 'JWT_SECRET minimal 32 karakter').optional(),
 

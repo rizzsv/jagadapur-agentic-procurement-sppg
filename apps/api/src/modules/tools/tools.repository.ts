@@ -99,11 +99,11 @@ export class ToolsRepository {
     periodId: string,
     startDate: Date,
     endDate: Date,
-  ): Promise<(RequirementMenuDay & { notes: string | null })[]> {
+  ): Promise<(RequirementMenuDay & { notes: string | null; portionGroups: unknown })[]> {
     return this.prisma.menuPlan.findMany({
       where: { periodId, serviceDate: { gte: startDate, lte: endDate } },
       orderBy: { serviceDate: 'asc' },
-      select: { serviceDate: true, portions: true, items: true, notes: true },
+      select: { serviceDate: true, portions: true, portionGroups: true, items: true, notes: true },
     });
   }
 

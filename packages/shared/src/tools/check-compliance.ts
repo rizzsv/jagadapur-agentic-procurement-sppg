@@ -18,7 +18,7 @@ const ID_LIST_LIMIT = 50;
 
 export const CheckComplianceArgsSchema = z.strictObject({
   phase: CompliancePhaseSchema.describe(
-    'SOURCE menilai draf PO, menu dan porsi (R1-R6, R9, R10). SETTLE menilai nota dan penerimaan (R7, R8).',
+    'Wajib, dan hanya boleh "SOURCE" atau "SETTLE", persis seperti itu. "SOURCE" menilai draf PO, menu dan porsi (R1-R6, R9, R10); "SETTLE" menilai nota dan penerimaan (R7, R8). Contoh sebelum meminta G1: {"phase":"SOURCE"}.',
   ),
   poDraftIds: z
     .array(z.string().trim().min(1))

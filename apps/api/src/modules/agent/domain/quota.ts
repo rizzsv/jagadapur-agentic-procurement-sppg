@@ -53,13 +53,45 @@ export function readQuotaLimit(errorBody: string): QuotaLimit | null {
   return daily || perMinute || retryAfterMs !== null ? { daily, retryAfterMs } : null;
 }
 
-/** How long to wait before asking the same model again, or null for not at all. */
-export function quotaWaitMs(quota: QuotaLimit | null, remainingMs: number): number | null {
-  if (quota === null || quota.daily) {
+/** Most times one turn waits out a 429, both models together (KAN-24). */
+export const MAX_QUOTA_WAITS_PER_TURN = 3;
+
+/**
+ * How long to wait before asking the same model again, or null for not at all.
+ *
+ * The longer of what the provider asked for and what our own window says. The
+ * live run of 25 December was told to wait two seconds, did, and was refused
+ * again: the minute it had filled was nowhere near over.
+ */
+export function quotaWaitMs(
+  quota: QuotaLimit,
+  clock: { windowEmptyMs: number; remainingMs: number },
+): number | null {
+  if (quota.daily) {
     return null;
   }
-  const wait = Math.min(quota.retryAfterMs ?? MAX_QUOTA_WAIT_MS, MAX_QUOTA_WAIT_MS);
-  return wait < remainingMs ? wait : null;
+  const asked = quota.retryAfterMs ?? MAX_QUOTA_WAIT_MS;
+  const wait = Math.min(Math.max(asked, clock.windowEmptyMs), MAX_QUOTA_WAIT_MS);
+  return wait < clock.remainingMs ? wait : null;
+}
+
+/** What was tried before a quota ended the turn, for whoever reads the failure. */
+export function describeQuotaGiveUp(turn: {
+  daily: boolean;
+  waitCount: number;
+  waitedMs: number;
+  waitsSpent: boolean;
+}): string {
+  const waited =
+    turn.waitCount === 0
+      ? 'Belum menunggu kuota sama sekali'
+      : `Sudah menunggu kuota ${String(turn.waitCount)} kali, total ${String(Math.ceil(turn.waitedMs / 1_000))} detik`;
+  if (turn.daily) {
+    return `${waited}; yang habis kuota harian.`;
+  }
+  return turn.waitsSpent
+    ? `${waited}; batas menunggu per giliran habis.`
+    : `${waited}; sisa waktu run tidak cukup untuk menunggu lagi.`;
 }
 
 /** A protobuf duration as JSON: seconds with a trailing `s`, such as `37.5s`. */

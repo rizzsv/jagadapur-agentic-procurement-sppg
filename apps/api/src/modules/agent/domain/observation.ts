@@ -49,6 +49,17 @@ export function unknownToolObservation(toolName: string): ToolObservation {
   return errorObservation('TOOL_NOT_FOUND', `Tool ${toolName} tidak ada.`);
 }
 
+/** Dates the run is not about, named with the ones it is (KAN-24). */
+export function dateOutOfScopeObservation(
+  outside: readonly string[],
+  runDates: readonly string[],
+): ToolObservation {
+  return errorObservation(
+    'SERVICE_DATE_OUT_OF_SCOPE',
+    `Run ini hanya untuk tanggal layanan ${runDates.join(', ')}; ${outside.join(', ')} di luar itu, jadi tool tidak dijalankan. Panggil lagi dengan tanggal run ini, atau kosongkan tanggalnya supaya diisi server.`,
+  );
+}
+
 /** G1 asked for over drafts the rules have not passed (KAN-28). */
 export function complianceRequiredObservation(state: string, next: string): ToolObservation {
   return errorObservation(

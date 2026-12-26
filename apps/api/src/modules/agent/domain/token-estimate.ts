@@ -13,8 +13,8 @@ import type { LlmTurnRequest } from './llm-port.js';
 
 const CHARACTERS_PER_TOKEN = 4;
 
-/** The most one turn of the golden run may cost (KAN-43 decision 2). */
-export const MAX_ESTIMATED_TURN_TOKENS = 20_000;
+/** The most one turn of the golden run may cost (KAN-43 decision 2, KAN-24). */
+export const MAX_ESTIMATED_TURN_TOKENS = 16_000;
 
 export function estimateRequestTokens(
   request: Pick<LlmTurnRequest, 'systemInstruction' | 'contents' | 'tools'>,

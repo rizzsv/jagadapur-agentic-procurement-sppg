@@ -6,6 +6,7 @@ import {
   nextStep,
   observeSourcing,
   readSourcingProgress,
+  repairGuidance,
   repairsExhausted,
   rulesPassed,
   type SourcingProgress,
@@ -99,6 +100,13 @@ describe('kemajuan sourcing', () => {
 
     expect(rulesPassed(progress)).toBe(false);
     expect(nextStep(progress)).toContain('check_compliance');
+  });
+
+  it('melarang RFQ ulang dan menyebut phase persis seperti yang diterima skema', () => {
+    const guidance = repairGuidance(check(INITIAL_SOURCING_PROGRESS, 'NEEDS_EXCEPTION', FAILING));
+
+    expect(guidance).toContain('Jangan panggil request_quotes lagi');
+    expect(guidance).toContain('phase "SOURCE"');
   });
 
   it('membangun keadaan yang sama dari langkah tersimpan', () => {
