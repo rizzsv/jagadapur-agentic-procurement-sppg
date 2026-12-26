@@ -64,6 +64,7 @@ export interface QuoteRow {
   supplierCode: string;
   supplierName: string;
   supplierIsLocal: boolean;
+  supplierIsActive: boolean;
   ingredientId: string;
   ingredientCode: string;
   unit: Unit;
@@ -269,7 +270,7 @@ export class ToolsRepository {
         validUntil: true,
         supplierNote: true,
         receivedAt: true,
-        supplier: { select: { code: true, name: true, isLocal: true } },
+        supplier: { select: { code: true, name: true, isLocal: true, isActive: true } },
         ingredient: { select: { code: true } },
       },
     });
@@ -281,6 +282,7 @@ export class ToolsRepository {
       supplierCode: row.supplier.code,
       supplierName: row.supplier.name,
       supplierIsLocal: row.supplier.isLocal,
+      supplierIsActive: row.supplier.isActive,
       ingredientId: row.ingredientId,
       ingredientCode: row.ingredient.code,
       unit: row.unit,

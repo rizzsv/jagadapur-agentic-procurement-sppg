@@ -14,6 +14,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/glo
 import { z } from 'zod';
 import {
   ApprovalPayloadSchema,
+  G2ApprovalPayloadSchema,
   ComplianceSummarySchema,
   PurchaseOrderLinesSchema,
 } from '@dapurjaga/shared';
@@ -1125,6 +1126,66 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
 
       const row = await prisma.approval.findUniqueOrThrow({ where: { id: approvalId } });
       expect(row.agentReason).toBe(reason);
+    });
+
+    it('tetap menghormati G2 dari pemeriksaan sebelum ada perbandingan harga', async () => {
+      await startRun();
+      await sourceUntilDrafts({ compliance: false });
+      await prisma.referencePrice.updateMany({
+        where: { ingredient: { code: 'AYAM-KARKAS' } },
+        data: { priceRupiah: 10000n },
+      });
+      await check();
+      const event = await prisma.auditEvent.findFirstOrThrow({
+        where: { runId: ctx.runId, action: 'COMPLIANCE_CHECKED' },
+        orderBy: { seq: 'desc' },
+      });
+      const { priceComparisons, ...legacy } = event.data as Record<string, never>;
+      expect(priceComparisons).toBeDefined();
+      await audit.recordAlone({
+        sppgId,
+        occurredAt: new Date(),
+        actorType: 'AGENT',
+        actorId: null,
+        actorRole: null,
+        action: 'COMPLIANCE_CHECKED',
+        entityType: 'Period',
+        entityId: periodId,
+        runId: ctx.runId,
+        stepId: null,
+        beforeHash: null,
+        afterHash: null,
+        data: legacy,
+      });
+
+      const id = await approveException();
+      const { payload } = await approvalService.findDetail(id, dimas);
+      expect(JSON.stringify(payload)).not.toContain('priceComparison');
+      expect((await check()).findings.find((f) => f.code === 'PRICE_ABOVE_HAP')?.excepted).toBe(
+        true,
+      );
+      expect(await audit.verify(sppgId)).toMatchObject({ valid: true });
+    });
+
+    it('menolak keputusan kalau selisih di payload tersimpan diubah', async () => {
+      const { approvalId, payload } = await requestG2('Sedikit di atas acuan.');
+      const row = await prisma.approval.findUniqueOrThrow({ where: { id: approvalId } });
+      const parsed = G2ApprovalPayloadSchema.parse(payload);
+      const [first, ...rest] = parsed.exceptions;
+      if (first?.priceComparison === undefined) throw new Error('perbandingan harga tidak ada');
+      const priceComparison = { ...first.priceComparison, excessRupiah: '1' };
+      await prisma.approval.update({
+        where: { id: approvalId },
+        data: { payload: { ...parsed, exceptions: [{ ...first, priceComparison }, ...rest] } },
+      });
+
+      await expect(
+        approvalService.decide({
+          approvalId,
+          user: dimas,
+          body: { decision: 'APPROVE', payloadHash: row.payloadHash },
+        }),
+      ).rejects.toMatchObject({ code: 'APPROVAL_HASH_MISMATCH' });
     });
 
     it('membangun ulang payload dengan alasan yang sama sehingga hash cocok', async () => {

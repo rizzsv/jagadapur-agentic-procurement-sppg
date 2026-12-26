@@ -24,7 +24,7 @@
 | `seq` | 1-based, naik satu-satu, tanpa celah, unik `(sppgId, seq)`. Nomor yang hilang = event yang dihapus |
 | `prevHash` | `hash` event sebelumnya; event pertama memakai 64 nol |
 | `hash` | `sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorType, actorId, actorRole, action, entityType, entityId, runId, stepId, beforeHash, afterHash, traceId, data }))` |
-| `occurredAt` | Waktu aksi, dari clock pemanggil (bukan `Date.now()` di domain). Bagian dari hash |
+| `occurredAt` | Waktu aksi, dari clock pemanggil (bukan `Date.now()` di domain). Bagian dari hash. Event sebelum 27 Des 2026 untuk `RFQ_DISPATCHED`, `PO_DRAFTS_CREATED`, dan `COMPLIANCE_CHECKED` memuat waktu run **mulai**; tidak ditulis ulang karena rantainya append-only. Untuk event lama itu, urutan `seq` dan `createdAt` yang benar |
 | `createdAt` | Waktu baris mendarat. Bukan bagian dari hash |
 | `actorType` | `AGENT` \| `USER` \| `SYSTEM` |
 | `actorId`, `actorRole` | Siapa, bila ada orangnya. Keduanya **ikut di-hash**: `User.role` adalah peran hari ini, jejak inilah satu-satunya catatan peran yang dipegang saat aksi terjadi |
@@ -38,7 +38,7 @@
 
 **Kolom mana yang di luar payload, dan kenapa.** Setiap kolom `AuditEvent` sekarang salah satu dari tiga: di dalam payload yang di-hash (15 kolom di rumus atas), bagian dari rumusnya sendiri (`prevHash`, `hash`), atau sengaja di luar dengan alasan — `id` (kunci surrogate, tidak membuktikan apa pun) dan `createdAt` (saat baris mendarat, bukan saat aksi terjadi; `occurredAt` yang itu, dan itu di-hash). Tidak ada kolom keempat. `hash.spec.ts` menguncinya: ada test yang membandingkan kunci `toSignedFields()` dengan daftar lengkapnya, jadi kolom baru yang ditambahkan ke tabel tanpa diputuskan masuk atau tidak akan menggagalkan test, bukan diam-diam lolos tak terlindungi.
 
-**Isi `data` yang boleh:** id, nama tool, status, verdict, jumlah baris, total sebagai string, hash, kode aturan, versi parameter. **Yang dilarang:** nomor rekening atau digit rekening, kunci API, isi `content` Gemini, teks `supplierNote` mentah, dan prosa pengguna (goal dicatat sebagai panjangnya saja — ia sudah ada di `AgentRun.goal`, dan menyalin satu-satunya bidang yang bisa dikendalikan penyerang ke dalam hash yang lalu dirender halaman audit tidak ada untungnya).
+**Isi `data` yang boleh:** id, nama tool, status, verdict, jumlah baris, total sebagai string, hash, kode aturan, versi parameter, kode dan nama pemasok dari katalog. **Yang dilarang:** nomor rekening atau digit rekening, kunci API, isi `content` Gemini, teks `supplierNote` mentah, dan prosa pengguna (goal dicatat sebagai panjangnya saja — ia sudah ada di `AgentRun.goal`, dan menyalin satu-satunya bidang yang bisa dikendalikan penyerang ke dalam hash yang lalu dirender halaman audit tidak ada untungnya).
 
 **Trigger append-only.** `dapurjaga_append_only()` menolak `UPDATE` dan `DELETE` di `AuditEvent` dan `AgentStep` dengan pesan yang jelas (`restrict_violation`). Repositori tanpa method ubah/hapus melindungi aplikasi; trigger melindungi basis data dari prompt `psql`. `TRUNCATE` sengaja tidak diblokir: tidak memicu trigger baris, butuh kepemilikan tabel, dan dipakai `demo:reset` serta test integrasi.
 

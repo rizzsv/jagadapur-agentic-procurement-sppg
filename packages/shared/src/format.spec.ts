@@ -2,12 +2,25 @@ import { describe, expect, it } from 'vitest';
 
 import {
   formatQuantity,
+  formatBasisPoints,
   formatRupiah,
   formatShortHash,
   formatWib,
   formatWibDate,
 } from './format.js';
 import { parseQuantity } from './money.js';
+
+describe('formatBasisPoints', () => {
+  it.each([
+    ['2200', '22%'],
+    ['23', '0,23%'],
+    ['499', '4,99%'],
+    ['1050', '10,5%'],
+    ['0', '0%'],
+  ])('should render %s as %s', (points, expected) => {
+    expect(formatBasisPoints(points)).toBe(expected);
+  });
+});
 
 describe('formatRupiah', () => {
   it('should group thousands with dots when given a bigint', () => {

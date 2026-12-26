@@ -19,9 +19,12 @@
  */
 
 import {
+  formatBasisPoints,
+  formatRupiah,
   type ComplianceVerdict,
   type G2ApprovalPayload,
   type G2PayloadException,
+  type G2PriceComparisonRecord,
   type RuleResult,
 } from '@dapurjaga/shared';
 
@@ -37,6 +40,8 @@ export interface G2PayloadInput {
   checkedSeq: number;
   /** The findings the agent wants waived, already filtered by the caller. */
   findings: readonly RuleResult[];
+  /** The prices the same check stored beside its findings, if it did. */
+  priceComparisons?: readonly G2PriceComparisonRecord[] | undefined;
   /** The agent's reason, applied to every finding in this approval. */
   reason: string;
 }
@@ -96,6 +101,7 @@ export function buildG2Payload(input: G2PayloadInput): {
       facts: { ...finding.facts },
       requestedReason: reason,
       finding,
+      ...comparisonFor(finding, input.priceComparisons),
     }));
 
   const rules = [...new Set(exceptions.map((exception) => exception.rule))].sort();
@@ -111,6 +117,30 @@ export function buildG2Payload(input: G2PayloadInput): {
       exceptionCount: exceptions.length,
       exceptions,
     },
-    summary: `G2 · Pengecualian ${String(exceptions.length)} temuan (${rules.join(', ')})`,
+    summary: `G2 · Pengecualian ${String(exceptions.length)} temuan (${rules.join(', ')})${describeLargestExcess(exceptions)}`,
   };
+}
+
+/** The field left out, not set to null, when the check stored no comparison. */
+function comparisonFor(
+  finding: RuleResult,
+  records: readonly G2PriceComparisonRecord[] | undefined,
+): Pick<G2PayloadException, 'priceComparison'> {
+  const record = records?.find(
+    (entry) =>
+      finding.rule === 'R1' &&
+      entry.poDraftId === finding.subject.poDraftId &&
+      entry.lineId === finding.subject.lineId,
+  );
+  return record === undefined ? {} : { priceComparison: record.comparison };
+}
+
+/** For the queue, which shows this one line and not the payload. */
+function describeLargestExcess(exceptions: readonly G2PayloadException[]): string {
+  const [largest] = exceptions
+    .flatMap((exception) => exception.priceComparison ?? [])
+    .sort((left, right) => Number(right.excessBasisPoints) - Number(left.excessBasisPoints));
+  return largest === undefined
+    ? ''
+    : `, selisih harga terbesar ${formatRupiah(largest.excessRupiah)} (${formatBasisPoints(largest.excessBasisPoints)})`;
 }

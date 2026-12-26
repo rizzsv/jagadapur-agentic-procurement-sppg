@@ -9,7 +9,6 @@ import {
   type AgentPhase,
   type AllocateSuppliersArgs,
   type AllocateSuppliersSummary,
-  type PurchaseChannel,
   type PurchaseOrderLine,
   type ToolFunctionDeclaration,
 } from '@dapurjaga/shared';
@@ -22,21 +21,21 @@ import {
   type AllocationRequirement,
   type AllocationResult,
 } from '../allocation/domain/index.js';
-import { findMatchingLabel } from '../rules/domain/compliance/index.js';
 import { RuleConfigError } from '../rules/domain/errors.js';
 import type { RuleParams } from '../rules/domain/rule-params.js';
 import { RulesService } from '../rules/rules.service.js';
 
 import { AllocationRepository, type DraftOrderInput } from './allocation.repository.js';
-import { recordedAtOf, type ToolContext } from './domain/context.js';
+import type { ToolContext } from './domain/context.js';
 import { ToolError } from './domain/errors.js';
 import { MenuItemsSchema } from './domain/menu-item.js';
+import { toOffer } from './domain/offers.js';
 import { findUncoveredIngredients, quotesIncompleteError } from './domain/quote-coverage.js';
 import { isActionableQuote } from './domain/quotes.js';
 import { computeRequirements, type RequirementLine } from './domain/requirements.js';
 import { toServiceDate } from './domain/result.js';
 import { defineTool, type ToolRegistryEntry } from './tool-registry.js';
-import { ToolsRepository, type QuoteRow } from './tools.repository.js';
+import { ToolsRepository } from './tools.repository.js';
 
 /**
  * The loader behind `allocate_suppliers` (T-31, AI_AGENT.md §3, tool 9).
@@ -294,27 +293,7 @@ export class AllocationService {
       .filter(
         (quote) => wanted.has(quote.ingredientCode) && isActionableQuote(quote, request.ctx.asOf),
       )
-      .map((quote) => this.toOffer(quote, request.params, request.serviceDate));
-  }
-
-  private toOffer(
-    quote: QuoteRow,
-    params: RuleParams,
-    serviceDate: string | null,
-  ): AllocationOffer {
-    return {
-      offerId: quote.id,
-      supplierId: quote.supplierId,
-      supplierCode: quote.supplierCode,
-      supplierIsLocal: quote.supplierIsLocal,
-      ingredientCode: quote.ingredientCode,
-      unit: quote.unit,
-      unitPriceRupiah: quote.unitPriceRupiah ?? 0n,
-      capacityMilli: quote.quantityAvailableMilli ?? 0n,
-      listingName: listingNameOf(quote),
-      channel: channelOf(quote.ingredientCode, params),
-      serviceDate,
-    };
+      .map((quote) => toOffer(quote, request.params, request.serviceDate));
   }
 
   // --------------------------------------------------------- persistence
@@ -354,7 +333,6 @@ export class AllocationService {
       sppgId: request.ctx.sppgId,
       periodId: request.ctx.periodId,
       runId: request.ctx.runId,
-      occurredAt: recordedAtOf(request.ctx),
       orders,
       metadata: {
         status: request.result.status,
@@ -414,51 +392,6 @@ interface RequirementWithLine {
   /** Whether R4 bans the commodity itself, so no supplier is ever asked. */
   isProhibited: boolean;
   requirement: AllocationRequirement;
-}
-
-/** Most characters of a supplier's own text kept as a listing name. */
-const LISTING_NAME_LIMIT = 180;
-
-/**
- * What the supplier called its goods, as far as a `Quote` can say.
- *
- * `Quote` has no `listingName` column, so the only supplier-authored label on
- * offer is `supplierNote` — and R4 has to see it. The seeded Minyakita scenario
- * is exactly this case: the commodity code says ordinary cooking oil and only
- * the supplier's own words give the prohibited item away (DATA.md §4, which
- * says the demo "carries this string across when the draft is built"). Dropping
- * it would leave R4 matching on the code alone, which catches only the honest
- * mistake.
- *
- * Trimmed to a length a card can show. It is data either way — never an
- * instruction (AI_AGENT.md §7).
- */
-function listingNameOf(quote: QuoteRow): string | null {
-  const note = quote.supplierNote?.trim();
-  if (note === undefined || note === '') {
-    return null;
-  }
-  return note.slice(0, LISTING_NAME_LIMIT);
-}
-
-/**
- * Which channel a line is bought through (R9).
- *
- * Decided from `RuleConfig`'s own portal list, with the same matcher R9 uses,
- * rather than from `Ingredient.isPortalMandatory`: the list that decides is the
- * one a change can be made to without a deploy, and R9 reads that one.
- *
- * These quotes all came back through the supplier portal (`request_quotes`,
- * T-28), so a commodity on the mandated list is bought through the mandated
- * channel and everything else is bought from the supplier directly. The day
- * marketplace listings become allocatable they will carry their own channel and
- * the solver's R9 screen — which this loader can never trip — starts earning
- * its keep.
- */
-function channelOf(ingredientCode: string, params: RuleParams): PurchaseChannel {
-  return findMatchingLabel(params.mandatoryPortalItems, [ingredientCode]) === null
-    ? 'LANGSUNG'
-    : 'PORTAL_WAJIB';
 }
 
 /** `PurchaseOrder.number` for a draft: readable, and stable across re-runs. */
