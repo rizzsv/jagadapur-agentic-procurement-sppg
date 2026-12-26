@@ -1,6 +1,12 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { composeRunSummary, readAllocationFacts, readVerdict } from './run-summary.js';
+import {
+  composeRunSummary,
+  EMPTY_RUN_FACTS,
+  readAllocationFacts,
+  readQueuedOrders,
+  readVerdict,
+} from './run-summary.js';
 
 /**
  * The closing facts (T-32, decision 7).
@@ -57,6 +63,7 @@ describe('ringkasan penutup', () => {
     const summary = composeRunSummary('Belanja empat Januari sudah dialokasikan.', {
       allocation: readAllocationFacts(ALLOCATION),
       verdict: 'PASS',
+      queued: null,
     });
 
     expect(summary).toContain('Belanja empat Januari sudah dialokasikan.');
@@ -70,26 +77,52 @@ describe('ringkasan penutup', () => {
     const summary = composeRunSummary('Selesai.', {
       allocation: readAllocationFacts(ALLOCATION),
       verdict: 'NEEDS_EXCEPTION',
+      queued: null,
     });
     expect(summary).toContain('belum bisa dikirim');
   });
 
   it('menyebut belanja belum bisa dikirim saat verdict memblokir', () => {
-    const summary = composeRunSummary('Selesai.', { allocation: null, verdict: 'BLOCKED' });
+    const summary = composeRunSummary('Selesai.', { ...EMPTY_RUN_FACTS, verdict: 'BLOCKED' });
     expect(summary).toContain('belum bisa dikirim');
   });
 
   it('tidak menyebut halangan saat pemeriksaan lolos', () => {
-    const summary = composeRunSummary('Selesai.', { allocation: null, verdict: 'PASS' });
+    const summary = composeRunSummary('Selesai.', { ...EMPTY_RUN_FACTS, verdict: 'PASS' });
     expect(summary).not.toContain('belum bisa dikirim');
   });
 
   it('tetap mengembalikan kalimat kalau model tidak menulis apa-apa', () => {
-    expect(composeRunSummary(null, { allocation: null, verdict: null })).toBe(
+    expect(composeRunSummary(null, EMPTY_RUN_FACTS)).toBe(
       'Run selesai tanpa ringkasan dari model.',
     );
-    expect(composeRunSummary('   ', { allocation: null, verdict: null })).toContain(
-      'tanpa ringkasan',
+    expect(composeRunSummary('   ', EMPTY_RUN_FACTS)).toContain('tanpa ringkasan');
+  });
+
+  describe('sesudah PO diantrekan', () => {
+    const facts = {
+      ...EMPTY_RUN_FACTS,
+      queued: readQueuedOrders({
+        queuedCount: 15,
+        totalRupiah: '25776112',
+        orders: [{ poId: 'po-1', number: 'PO-1', supplierCode: 'SUP-1', totalRupiah: '25776112' }],
+      }),
+    };
+
+    it('menyebut jumlah dan total yang diantrekan', () => {
+      const summary = composeRunSummary('Semua PO sudah diantrekan, belum terkirim.', facts);
+      expect(summary).toContain('Semua PO sudah diantrekan, belum terkirim.');
+      expect(summary).toMatch(/15 PO masuk antrean kirim.*25\.776\.112/u);
+    });
+
+    it.each(['Semua PO sudah terkirim ke pemasok.', '15 PO berhasil dikirim.'])(
+      'membuang kalimat model yang mengaku sudah mengirim: %s',
+      (claim) => {
+        // No supplier has confirmed anything when the run closes (T-39).
+        const summary = composeRunSummary(claim, facts);
+        expect(summary).not.toContain(claim);
+        expect(summary).toContain('15 PO masuk antrean kirim');
+      },
     );
   });
 });

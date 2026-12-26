@@ -209,6 +209,11 @@ export function rulesPassed(progress: SourcingProgress): boolean {
   );
 }
 
+/** Whether the approved orders are in the outbox (T-39). */
+export function ordersQueued(progress: SourcingProgress): boolean {
+  return progress.completedTools.includes('send_purchase_orders');
+}
+
 /** Whether the rules still fail with every repair round spent. */
 export function repairsExhausted(
   progress: SourcingProgress,

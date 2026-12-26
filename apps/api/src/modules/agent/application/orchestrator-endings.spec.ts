@@ -1,7 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 import type { ToolName } from '@dapurjaga/shared';
 
-import type { ToolOutcome } from '../../tools/tool-registry.js';
+import { ToolError } from '../../tools/domain/errors.js';
+import { toolFailure, type ToolOutcome } from '../../tools/tool-registry.js';
 import type { ScriptedTurn } from '../infrastructure/scripted-llm.js';
 
 import {
@@ -37,6 +38,7 @@ const DECLARED: readonly ToolName[] = [
   'allocate_suppliers',
   'check_compliance',
   'request_approval',
+  'send_purchase_orders',
 ];
 
 const FAILED_CHECK = {
@@ -64,6 +66,13 @@ const GATE = {
   requiredRoles: ['KEPALA_SPPG'],
 };
 
+const QUEUED = {
+  queuedCount: 1,
+  totalRupiah: '120000',
+  orders: [{ poId: 'po-1', number: 'PO-1', supplierCode: 'SUP-001', totalRupiah: '120000' }],
+};
+
+const SEND = callTurn('send_purchase_orders', { approvalId: 'apr-1' });
 const ASK_G1 = callTurn('request_approval', { gate: 'G1', reason: 'Draf lolos pemeriksaan.' });
 const ALLOCATE = callTurn('allocate_suppliers');
 const CHECK = callTurn('check_compliance', { phase: 'SOURCE' });
@@ -94,6 +103,7 @@ function harnessWith(
       allocate_suppliers: ok({ status: 'OK' }),
       check_compliance: ok(PASSED_CHECK),
       request_approval: ok(GATE),
+      send_purchase_orders: ok(QUEUED),
       ...tools,
     },
   });
@@ -229,16 +239,71 @@ describe('pagar akhir run', () => {
     expect(lastUserText(harness, 4)).toContain('COMPLIANCE_REQUIRED');
   });
 
-  it('menutup run dengan ringkasan setelah G1 disetujui', async () => {
-    const harness = harnessWith([textTurn(VALID_PLAN), CHECK, ASK_G1, textTurn('PO siap.')]);
+  it('menutup run dengan ringkasan setelah PO yang disetujui diantrekan', async () => {
+    const harness = harnessWith([textTurn(VALID_PLAN), CHECK, ASK_G1, SEND, textTurn('Beres.')]);
     await run(harness);
 
     const outcome = await resume(harness, { approved: true });
 
     expect(outcome.status).toBe('COMPLETED');
-    expect(outcome.summary).toContain('PO siap.');
+    expect(outcome.summary).toContain('Beres.');
     // Read back from the stored steps: the resumed process never ran the check.
     expect(outcome.summary).toContain('Pemeriksaan aturan terakhir: PASS.');
+    expect(outcome.summary).toContain('1 PO masuk antrean kirim');
+    expect(harness.phases).toEqual(['PLAN', 'SOURCE', 'EXECUTE']);
+    expect(harness.finished?.phase).toBe('EXECUTE');
+  });
+});
+
+describe('sesudah G1 disetujui', () => {
+  it('mengingatkan model yang menutup tanpa mengirim, lalu STOPPED', async () => {
+    const harness = harnessWith([
+      textTurn(VALID_PLAN),
+      CHECK,
+      // Spent before the gate: sending gets reminders of its own.
+      textTurn('Selesai.'),
+      textTurn('Selesai.'),
+      ASK_G1,
+      textTurn('PO siap.'),
+      textTurn('PO siap.'),
+      textTurn('PO siap.'),
+    ]);
+    await run(harness);
+
+    const outcome = await resume(harness, { approved: true });
+
+    expect(lastUserText(harness, 6)).toContain('send_purchase_orders dengan approvalId apr-1');
+    expect(outcome.status).toBe('STOPPED');
+    expect(harness.finished).toMatchObject({ errorCode: 'ORDERS_NOT_SENT', phase: 'EXECUTE' });
+    expect(harness.events.at(-1)).toMatchObject({ reasonCode: 'ORDERS_NOT_SENT' });
+  });
+
+  it('menyebut penolakan terakhir kalau pengiriman tidak pernah berhasil', async () => {
+    const giveUp = textTurn('Tidak bisa dikirim.');
+    const harness = harnessWith(
+      [textTurn(VALID_PLAN), CHECK, ASK_G1, SEND, giveUp, giveUp, giveUp],
+      {
+        send_purchase_orders: () =>
+          toolFailure(
+            'send_purchase_orders',
+            new ToolError('APPROVAL_HASH_MISMATCH', 'Isi berubah setelah disetujui.'),
+          ),
+      },
+    );
+    await run(harness);
+
+    const outcome = await resume(harness, { approved: true });
+
+    expect(outcome.status).toBe('STOPPED');
+    expect(outcome.summary).toContain('APPROVAL_HASH_MISMATCH');
+  });
+
+  it('kembali ke fase SOURCE kalau G1 ditolak', async () => {
+    const harness = harnessWith([textTurn(VALID_PLAN), CHECK, ASK_G1, ALLOCATE, CHECK, ASK_G1]);
+    await run(harness);
+
+    expect((await resume(harness, { approved: false })).status).toBe('WAITING_APPROVAL');
+    expect(harness.phases).toEqual(['PLAN', 'SOURCE', 'SOURCE']);
   });
 });
 
@@ -361,7 +426,8 @@ describe('model cadangan menempel per run', () => {
       textTurn(VALID_PLAN),
       answeredByFallback(CHECK),
       answeredByFallback(ASK_G1),
-      answeredByFallback(textTurn('PO siap.')),
+      answeredByFallback(SEND),
+      answeredByFallback(textTurn('PO diantrekan.')),
     ]);
 
     await run(harness);
@@ -370,6 +436,7 @@ describe('model cadangan menempel per run', () => {
     expect(harness.llm.requests.map((request) => request.useFallback)).toEqual([
       false,
       false,
+      true,
       true,
       true,
     ]);

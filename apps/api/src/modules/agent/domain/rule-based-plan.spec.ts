@@ -20,6 +20,7 @@ function view(overrides: Partial<RunView> = {}): RunView {
     turnIndex: 1,
     acting: true,
     gate: 'NONE',
+    approvalId: null,
     lastCall: null,
     sourcing: INITIAL_SOURCING_PROGRESS,
     model: '',
@@ -79,6 +80,7 @@ describe('planner tanpa LLM', () => {
       'allocate_suppliers',
       'check_compliance',
       'request_approval',
+      'send_purchase_orders',
     ]);
     expect(buildTemplatePlan(['2027-01-04'])).toContain('2027-01-04');
     expect(buildTemplatePlan([])).toContain('seluruh periode aktif');
@@ -148,8 +150,42 @@ describe('planner tanpa LLM', () => {
     );
   });
 
-  it('menutup run sesudah G1 disetujui, dan berhenti sesudah ditolak', () => {
-    expect(decideNextMove(view({ gate: 'APPROVED' })).kind).toBe('text');
+  it('mengirim PO sesudah G1 disetujui, menutup sesudah diantrekan', () => {
+    const approved = { gate: 'APPROVED', approvalId: 'apr-1' } as const;
+    expect(decideNextMove(view(approved))).toEqual({
+      kind: 'call',
+      name: 'send_purchase_orders',
+      args: { approvalId: 'apr-1' },
+    });
+
+    const sourcing = observeSourcing(INITIAL_SOURCING_PROGRESS, {
+      toolName: 'send_purchase_orders',
+      args: { approvalId: 'apr-1' },
+      data: {},
+    });
+    const closing = decideNextMove(view({ ...approved, sourcing }));
+    expect(closing.kind === 'text' && closing.text).toMatch(/antrean kirim/u);
+    expect(closing.kind === 'text' && closing.text).not.toMatch(/terkirim/u);
+  });
+
+  it('berhenti kalau pengirimannya ditolak, bukan mengulang', () => {
+    const move = decideNextMove(
+      view({
+        gate: 'APPROVED',
+        approvalId: 'apr-1',
+        lastCall: {
+          sequence: 20,
+          toolName: 'send_purchase_orders',
+          errorCode: 'APPROVAL_HASH_MISMATCH',
+          errorMessage: 'Isi berubah.',
+        },
+      }),
+    );
+    expect(move).toMatchObject({ kind: 'stop', code: 'ORDERS_NOT_SENT' });
+    expect(move.kind === 'stop' && move.reason).toContain('APPROVAL_HASH_MISMATCH');
+  });
+
+  it('berhenti sesudah G1 ditolak', () => {
     expect(decideNextMove(view({ gate: 'REJECTED' }))).toMatchObject({
       kind: 'stop',
       code: 'APPROVAL_REJECTED',

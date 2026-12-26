@@ -22,10 +22,11 @@ terima goal
      berhenti bila: request_approval, aturan gagal setelah 2 perbaikan, batas, atau error fatal
 → WAITING_APPROVAL (state di Postgres)
 → resume: hasil keputusan masuk sebagai observation (ditolak → susun ulang, maks. 2 kali)
-→ selesai: ringkasan untuk user, hanya setelah G1 disetujui
+→ EXECUTE: setelah G1 disetujui, send_purchase_orders mengantrekan PO
+→ selesai: ringkasan untuk user, hanya setelah PO diantrekan
 ```
 
-**Batas** [Asumsi, diuji]: ≤40 tool call/tugas, ≤5 menit/tugas, retry jaringan ≤2 dengan backoff, putaran perbaikan aturan ≤2, pengajuan ulang setelah G1 ditolak ≤2, pengingat penutupan ≤2. Tiga yang terakhir dihitung per run dan dibangun ulang dari `AgentStep` saat run dilanjutkan.
+**Batas** [Asumsi, diuji]: ≤40 tool call/tugas, ≤5 menit/tugas, retry jaringan ≤2 dengan backoff, putaran perbaikan aturan ≤2, pengajuan ulang setelah G1 ditolak ≤2, pengingat penutupan ≤2 per fase. Tiga yang terakhir dibangun ulang dari `AgentStep` saat run dilanjutkan.
 
 Batas waktu itu berlaku **di dalam** giliran, bukan hanya di antaranya (KAN-21). Dulu hanya dicek sebelum giliran berikutnya, jadi satu panggilan yang menggantung tiga menit melewatinya tanpa ada yang bisa menghentikan — run live kedua berhenti di dua tool call karena itu. Sekarang sisa waktu run ikut turun ke adapter sebagai `budgetMs`, setiap panggilan dibatasi `min(GEMINI_TIMEOUT_MS, sisa waktu run)`, dan panggilan yang lewat batas dibatalkan. Run yang kehabisan waktu di tengah giliran berakhir `STOPPED` dengan alasan batas waktu, bukan `FAILED`: modelnya tidak bersalah atas jam yang habis.
 
@@ -45,6 +46,7 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | `domain/quota.ts` | arti sebuah 429: kuota harian atau per menit, berapa lama ditunggu, dan kalimat saat menyerah |
 | `domain/rule-based-plan.ts` | keputusan langkah berikutnya tanpa LLM, untuk `AGENT_MODE=manual` |
 | `domain/sourcing-progress.ts` | verdict terakhir, aturan yang gagal per bahan, dan jumlah putaran perbaikan, dibaca dari hasil tool (KAN-28) |
+| `domain/closing.ts` | fase kerja run, dan apa yang masih harus dikerjakan sebelum run boleh ditutup (T-39) |
 | `domain/run-summary.ts` | status alokasi dan verdict terakhir dibaca dari hasil tool, bukan dari ingatan model |
 | `application/orchestrator.ts` | loop PLAN → ACT/OBSERVE, deklarasi per fase, batas, ringkasan penutup, event |
 | `application/run-session.ts` | keadaan satu run: riwayat, hitungan batas, dan pemulihannya saat run dilanjutkan |
@@ -57,22 +59,23 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis, dan sejak T-34 ia menulis langkah + `AGENT_TOOL_CALLED` dalam satu transaksi |
 | `infrastructure/agent-event.bus.ts` | satu `ReplaySubject` per run, supaya panel yang telat tetap melihat `plan.created` lebih dulu |
 | `domain/run-dates.ts` | menjaga argumen tanggal tool tetap di hari run: yang kosong diisi, yang di luar ditolak (KAN-24) |
-| `prompts/system.ts` | prompt sistem v6 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
+| `prompts/system.ts` | prompt sistem v7 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
 
 **Rencana keluar sebelum tool pertama.** Rencana disimpan di `AgentRun.plan` dan dikirim sebagai `plan.created` sebelum satu pun tool dijalankan; rencana yang tidak bisa dibaca diminta ulang maksimal dua kali, lalu run `FAILED` dengan alasannya.
 
-**Fase.** Run mulai di `PLAN` dan pindah ke `SOURCE` setelah rencana sah. Hanya tool fase itu yang dideklarasikan; tool di luarnya yang tetap dipanggil dijawab observation `TOOL_NOT_ALLOWED` tanpa pernah mencapai handler.
+**Fase.** Run mulai di `PLAN` pindah ke `SOURCE` setelah rencana sah, lalu ke `EXECUTE` setelah G1 disetujui. G1 yang ditolak tetap di `SOURCE`. Hanya tool fase itu yang dideklarasikan; tool di luarnya yang tetap dipanggil dijawab observation `TOOL_NOT_ALLOWED` tanpa pernah mencapai handler.
 
-**Cara run berakhir di fase SOURCE (KAN-28).** Model tidak bisa menutup run dengan teks selama G1 belum disetujui. Smoke live 22 Desember berakhir `COMPLETED` tanpa approval dan tanpa PO karena teks penutup dipercaya begitu saja; sekarang yang menentukan adalah hasil tool.
+**Cara run berakhir (KAN-28, T-39).** Model tidak bisa menutup run dengan teks selama G1 belum disetujui dan PO-nya belum diantrekan. Smoke live 22 Desember berakhir `COMPLETED` tanpa approval dan tanpa PO karena teks penutup dipercaya begitu saja; sekarang yang menentukan adalah hasil tool.
 
 | Keadaan | Yang terjadi |
 |---|---|
 | `request_approval` G1 atas draf yang lolos | `WAITING_APPROVAL` |
 | `request_approval` G1 padahal draf terakhir belum lolos atau belum diperiksa | Ditolak `COMPLIANCE_REQUIRED` tanpa membuat approval; run lanjut. Pemeriksaan sebagian draf (`poDraftIds`) tidak dihitung sebagai lolos, karena G1 mencakup semua draf |
 | `check_compliance` `NEEDS_EXCEPTION`/`BLOCKED` | Hasilnya membawa `petunjuk` untuk memperbaiki. Satu putaran = alokasi ulang + pemeriksaan ulang. Masih gagal setelah 2 putaran → `STOPPED`, `RULE_FAILED`, dengan aturan dan kode bahannya |
-| Model menulis teks tanpa memanggil tool | Pengingat berisi keadaan nyata, maks. 2 per run; yang ketiga → `STOPPED`, `APPROVAL_NOT_REQUESTED` |
+| Model menulis teks sebelum meminta G1 | Pengingat berisi keadaan nyata, maks. 2; yang ketiga → `STOPPED`, `APPROVAL_NOT_REQUESTED` |
 | G1 ditolak | Alasan penolak masuk sebagai data; model menyusun ulang dan boleh mengajukan G1 baru. Penolakan ketiga → `STOPPED`, `APPROVAL_REJECTED`, tanpa memanggil model lagi |
-| G1 disetujui, lalu model menulis ringkasan | `COMPLETED` |
+| G1 disetujui, lalu model menulis teks sebelum `send_purchase_orders` berhasil | Pengingat menyebut `approvalId`, maks. 2 dan dihitung sendiri; yang ketiga → `STOPPED`, `ORDERS_NOT_SENT`, dengan penolakan terakhir gerbang kalau ada |
+| PO diantrekan, lalu model menulis ringkasan | `COMPLETED` |
 
 Kode alasannya ada di `AgentRun.errorCode`, kalimatnya di `stoppedReason`, dan keduanya di event `run.stopped`. Run yang dihentikan batas biasa tetap `errorCode` null.
 
@@ -84,7 +87,9 @@ Sejak KAN-24 `get_menu_plan` (tanggal, porsi per kelompok, kode bahan) dan `requ
 
 **Tanggal tool dari run, bukan dari model (KAN-24).** Kalau run punya tanggal hasil `resolveServiceDates`, orkestrator mengisi tanggal yang dikosongkan model sebelum tool jalan: `serviceDates` untuk `compute_requirements` dan `allocate_suppliers`, hari pertama dan terakhir untuk `get_menu_plan`, dan `date` untuk `get_reference_price` kalau run hanya satu hari. Tanggal di luar run dijawab `SERVICE_DATE_OUT_OF_SCOPE` dengan menyebut tanggal run, tanpa menjalankan tool; tidak pernah diganti diam-diam. `AgentStep.args` menyimpan argumen setelah diisi, sedangkan `modelContent` tetap persis seperti dari model. Run tanpa tanggal tetap berarti seluruh periode. Di smoke live 26 Desember satu `allocate_suppliers {}` melebarkan belanja satu hari menjadi sepuluh.
 
-**Yang ditunda, dan ke mana.** Pengecualian G2: T-42. Outbox dan pengiriman PO: T-39.
+**Diantrekan bukan terkirim (T-39).** Saat `send_purchase_orders` menjawab, belum ada pemasok yang dihubungi. Hasilnya `queuedCount` dan daftar PO, dan ringkasan run menulis "masuk antrean kirim" dari hasil itu. Kalimat model yang mengaku PO sudah terkirim tidak ikut masuk ringkasan. Bukti terkirim ada di `PurchaseOrder.sentAt` dan event audit `PO_SENT` (BACKEND.md §7).
+
+**Yang ditunda, dan ke mana.** Pengecualian G2: T-42. BullMQ dan kirim ulang manual: PR berikutnya di T-39.
 
 **Event SSE** (skemanya di `packages/shared/src/agent/events.ts`, dipakai panel T-35):
 
@@ -93,9 +98,9 @@ Sejak KAN-24 `get_menu_plan` (tanggal, porsi per kelompok, kode bahan) dan `requ
 | `plan.created` | setelah rencana sah, sebelum tool pertama | `plan`, `promptVersion` |
 | `step.started` | sebelum satu tool dijalankan | `sequence`, `toolName`, `planStepId` |
 | `step.completed` | setelah tool menjawab atau ditolak | `ok`, `summary`, `errorCode`, `durationMs` |
-| `run.completed` | model menutup run setelah G1 disetujui | `status`, `phase`, `toolCallCount`, `summary` |
+| `run.completed` | model menutup run setelah PO yang disetujui diantrekan | `status`, `phase`, `toolCallCount`, `summary` |
 | `run.failed` | model atau run gagal | `errorCode`, `errorMessage` |
-| `run.stopped` | batas tercapai, atau orkestrator menghentikan run | `reason`, `reasonCode` (`RULE_FAILED`, `APPROVAL_REJECTED`, `APPROVAL_NOT_REQUESTED`, `REPLAY_DIVERGED`, atau null untuk batas dan sebab lain), `toolCallCount` |
+| `run.stopped` | batas tercapai, atau orkestrator menghentikan run | `reason`, `reasonCode` (`RULE_FAILED`, `APPROVAL_REJECTED`, `APPROVAL_NOT_REQUESTED`, `ORDERS_NOT_SENT`, `REPLAY_DIVERGED`, atau null untuk batas dan sebab lain), `toolCallCount` |
 
 ### Isi `AgentStep` per giliran, dan hubungannya dengan `AuditEvent` (T-34)
 
@@ -260,7 +265,7 @@ Semuanya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteru
 | Halusinasi harga/angka | LLM tidak menulis angka; angka dari tool, cek dari rule engine |
 | Loop tak berujung | Batas call/waktu, putaran perbaikan, pengingat, dan pengajuan ulang; status `STOPPED` + pesan ke user |
 | Argumen tool salah | Zod error dikembalikan ke LLM sebagai observation, maks. 2 kali per langkah |
-| Aksi ganda | Idempotency key per approval + tool |
+| Aksi ganda | Idempotency key per approval + tool + PO |
 
 ## 8. Mode cadangan demo
 
@@ -269,16 +274,17 @@ Semuanya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteru
 | | `manual` | `replay` |
 |---|---|---|
 | Yang memutuskan langkah | Aturan tetap atas keadaan nyata (`sourcing-progress`) | Jawaban model dari run yang tersimpan; tool tetap jalan sungguhan |
-| Rencana | Template delapan langkah | Rencana dari rekaman |
+| Rencana | Template sembilan langkah | Rencana dari rekaman |
 | `AgentStep.model` | `manual` | `replay:<runId sumber>` |
 | Aturan gagal | `STOPPED`, `RULE_FAILED`, tanpa putaran perbaikan | Mengikuti rekaman |
 | Tool gagal | `STOPPED` dengan langkah, kode, dan pesannya | `STOPPED`, `REPLAY_DIVERGED` dengan nomor langkahnya, kecuali di rekaman gagal dengan kode yang sama |
-| G1 disetujui | `COMPLETED` | `COMPLETED` |
+| G1 disetujui | PO diantrekan, lalu `COMPLETED` | Sama, tanpa membaca rekaman |
 | G1 ditolak | `STOPPED`, `APPROVAL_REJECTED`: alasan penolak tidak bisa dibaca tanpa model | Sama |
 
 - **Tanggal di mode manual** diambil dari `serviceDates`, atau dari tujuan kalau ditulis lengkap ("4 Januari 2027" atau `2027-01-04`). Rentang dan singkatan ("4-6 Januari") tidak ditebak; run berhenti dan memintanya ditulis lengkap. Tujuan tanpa tanggal berarti seluruh periode, sama seperti `live`.
 - **Tanggal demo adalah 4 Januari 2027, dan 5 Januari sengaja bukan**, sampai T-42 bisa menangani bahan tanpa penawaran. Pada seed bersih dengan `DEMO_AS_OF=2027-01-04`, tujuan 5 Januari sampai G1. Tetapi kalau dijalankan sesudah tujuan 4 Januari tanpa reset, run berhenti `QUOTES_INCOMPLETE` (BUNCIS, IKAN-KEMBUNG, JERUK-SIAM, KOL, TEMPE): setiap pemasok sudah menerima RFQ hari itu, dan bahan yang belum ditanyakan tidak bisa ditanyakan lagi. Tujuan yang sama boleh diulang, karena penawarannya masih berlaku.
 - **Sumber replay** dipilih lewat `REPLAY_SOURCE_RUN_ID`; kalau kosong, run live terakhir dapur itu yang mencapai G1. Rekaman adalah baris `AgentStep` di database, jadi hilang bersama reset data. Kalau tujuannya berbeda dari run baru, log memberi WARN; rekaman untuk hari di luar tanggal run baru berhenti `REPLAY_DIVERGED` (`SERVICE_DATE_OUT_OF_SCOPE`).
+- **Sesudah G1 disetujui**, kedua mode memanggil `send_purchase_orders` dengan `approvalId` itu, lalu menutup run. Replay tidak membaca rekaman untuk bagian ini. Pengiriman yang ditolak gerbang menghentikan run dengan `ORDERS_NOT_SENT`.
 - **Jangan ganti mode di tengah run yang menunggu approval.** Run dilanjutkan oleh mode yang sedang aktif. Run `live` boleh ditutup oleh `manual`; sebaliknya, percakapan `manual` tidak punya thought signature dan bisa ditolak Gemini.
 
 ## 9. Evaluasi agen (T-30, T-45, T-61)

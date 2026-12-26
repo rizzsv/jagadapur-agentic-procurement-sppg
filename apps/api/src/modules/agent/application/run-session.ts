@@ -1,12 +1,14 @@
-import type { AgentPlan, ToolName } from '@dapurjaga/shared';
+import type { AgentPhase, AgentPlan, ToolName } from '@dapurjaga/shared';
 
 import type { ToolContext } from '../../tools/domain/context.js';
+import { workingPhase } from '../domain/closing.js';
 import type { LastToolCall, LlmContent, RunView } from '../domain/llm-port.js';
 import type { ResumedConversation, StoredStep } from '../domain/resume.js';
 import { resolveServiceDates } from '../domain/rule-based-plan.js';
 import {
   EMPTY_RUN_FACTS,
   readAllocationFacts,
+  readQueuedOrders,
   readVerdict,
   type RunFacts,
 } from '../domain/run-summary.js';
@@ -57,10 +59,11 @@ export class RunSession {
   public plan: AgentPlan | null = null;
   /** What a human decided about the gate this run asked for. */
   public gate: RunView['gate'] = 'NONE';
+  public approvalId: string | null = null;
   public lastCall: LastToolCall | null = null;
   /** Model turns taken, every resume of the run included. */
   public turnCount = 0;
-  /** Times the model has been told the run may not close yet. */
+  /** Times the model has been told, in this phase, the run may not close yet. */
   public reminderCount = 0;
   /** Set once the primary model has failed in this run (KAN-28 decision 7). */
   public useFallback = false;
@@ -130,6 +133,22 @@ export class RunSession {
     this.useFallback = steps.some((step) => isFallbackModel(step.model ?? null, models));
   }
 
+  /** The phase the run works in once its plan is accepted. */
+  public get phase(): AgentPhase {
+    return workingPhase(this);
+  }
+
+  /** Takes in what a human decided about G1. */
+  public decideGate(decision: { approved: boolean; approvalId: string }): void {
+    this.gate = decision.approved ? 'APPROVED' : 'REJECTED';
+    this.approvalId = decision.approvalId;
+    if (decision.approved) {
+      // Sending is work of its own. Reminders spent on sourcing must not stop
+      // a run whose approved orders only need one more nudge (T-39).
+      this.reminderCount = 0;
+    }
+  }
+
   /** The run as a planner that is not a language model reads it. */
   public view(): RunView {
     return {
@@ -140,6 +159,7 @@ export class RunSession {
       turnIndex: this.turnCount,
       acting: this.acting,
       gate: this.gate,
+      approvalId: this.approvalId,
       lastCall: this.lastCall,
       sourcing: this.sourcing,
       model: this.model,
@@ -177,6 +197,9 @@ export class RunSession {
     }
     if (toolName === 'check_compliance') {
       this.facts = { ...this.facts, verdict: readVerdict(data) };
+    }
+    if (toolName === 'send_purchase_orders') {
+      this.facts = { ...this.facts, queued: readQueuedOrders(data) };
     }
   }
 }

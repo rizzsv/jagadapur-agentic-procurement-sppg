@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { parseGoldenRunFixture, type AgentEvent, type ToolName } from '@dapurjaga/shared';
 
 import { ConfigService } from '../config/config.service.js';
@@ -51,6 +51,8 @@ function shapeOf(events: readonly AgentEvent[]): string[] {
 describe('mode agen tanpa Gemini', () => {
   let prisma: PrismaClient;
   let stack: AgentStack;
+  /** Orders the seeded story already sent in this period. */
+  let sentInSeed: number;
   let target: { sppgId: string; periodId: string; createdById: string };
 
   beforeAll(() => {
@@ -59,6 +61,10 @@ describe('mode agen tanpa Gemini', () => {
 
   afterAll(async () => {
     await prisma.$disconnect();
+  });
+
+  afterEach(async () => {
+    await stack.worker.onModuleDestroy();
   });
 
   beforeEach(async () => {
@@ -75,6 +81,9 @@ describe('mode agen tanpa Gemini', () => {
       where: { sppgId: sppg.id, role: 'PENGAWAS_KEUANGAN' },
     });
     target = { sppgId: sppg.id, periodId: period.id, createdById: user.id };
+    sentInSeed = await prisma.purchaseOrder.count({
+      where: { periodId: period.id, status: 'SENT' },
+    });
   });
 
   /** One run in a mode, from its row to where it stops. */
@@ -148,6 +157,46 @@ describe('mode agen tanpa Gemini', () => {
     return recorded;
   }
 
+  /** Signs the run's G1 as the head of the kitchen, then carries the run on. */
+  async function approveAndResume(
+    paused: Awaited<ReturnType<typeof runIn>>,
+    beforeResume: () => Promise<void> = () => Promise.resolve(),
+  ) {
+    const { id: approvalId, payloadHash } = await prisma.approval.findFirstOrThrow({
+      where: { runId: paused.runId },
+    });
+    const head = await prisma.user.findFirstOrThrow({
+      where: { sppgId: target.sppgId, role: 'KEPALA_SPPG' },
+    });
+    await stack.approvals.decide({
+      approvalId,
+      user: { userId: head.id, sppgId: target.sppgId, role: 'KEPALA_SPPG' },
+      body: { decision: 'APPROVE', payloadHash },
+    });
+    await beforeResume();
+
+    const events: AgentEvent[] = [];
+    const outcome = await paused.orchestrator.resume(
+      {
+        ...paused.input,
+        approval: { gate: 'G1', approvalId, approved: true, reason: null, rejectionCount: 0 },
+      },
+      (event) => events.push(event),
+    );
+    return { outcome, events };
+  }
+
+  async function expectEverythingSent() {
+    // Whatever the trigger left, this pass finishes.
+    await stack.worker.onModuleDestroy();
+    await stack.dispatcher.dispatchPending();
+    const where = { status: 'SENT' } as const;
+    expect(await prisma.outboxMessage.count({ where })).toBe(GOLDEN.drafts);
+    expect(
+      await prisma.purchaseOrder.count({ where: { ...where, periodId: target.periodId } }),
+    ).toBe(GOLDEN.drafts + sentInSeed);
+  }
+
   async function draftsOnTheTable() {
     const drafts = await prisma.purchaseOrder.findMany({
       where: { periodId: target.periodId, status: 'DRAFT' },
@@ -191,24 +240,34 @@ describe('mode agen tanpa Gemini', () => {
       expect(run.steps).toHaveLength(1);
     });
 
-    it('menutup run yang dilanjutkan sesudah G1 disetujui', async () => {
-      const { orchestrator, input } = await runIn('manual');
+    it('mengirim semua PO sesudah G1 disetujui, lalu selesai', async () => {
+      const paused = await runIn('manual');
 
-      const outcome = await orchestrator.resume(
-        {
-          ...input,
-          approval: {
-            gate: 'G1',
-            approvalId: 'apr-1',
-            approved: true,
-            reason: null,
-            rejectionCount: 0,
-          },
-        },
-        () => undefined,
-      );
+      const { outcome, events } = await approveAndResume(paused);
 
       expect(outcome.status).toBe('COMPLETED');
+      expect(outcome.summary).toContain('15 PO masuk antrean kirim');
+      expect(events.at(-1)).toMatchObject({ event: 'run.completed', phase: 'EXECUTE' });
+      await expectEverythingSent();
+      const run = await prisma.agentRun.findUniqueOrThrow({ where: { id: paused.runId } });
+      expect(run).toMatchObject({ status: 'COMPLETED', phase: 'EXECUTE' });
+      expect(await stack.audit.verifyActive()).toMatchObject({ valid: true });
+    });
+
+    it('berhenti ORDERS_NOT_SENT kalau draf berubah sesudah disetujui', async () => {
+      const paused = await runIn('manual');
+
+      const { outcome, events } = await approveAndResume(paused, async () => {
+        await prisma.purchaseOrder.updateMany({
+          where: { status: 'DRAFT' },
+          data: { totalRupiah: 1n },
+        });
+      });
+
+      expect(outcome.status).toBe('STOPPED');
+      expect(outcome.summary).toContain('APPROVAL_HASH_MISMATCH');
+      expect(events.at(-1)).toMatchObject({ reasonCode: 'ORDERS_NOT_SENT' });
+      expect(await prisma.outboxMessage.count()).toBe(0);
     });
   });
 
@@ -230,6 +289,15 @@ describe('mode agen tanpa Gemini', () => {
         // The reminder is the orchestrator's own turn and has no model.
         new Set([`replay:${source.runId}`, null]),
       );
+    });
+
+    it('mengirim PO run ini sesudah G1-nya disetujui', async () => {
+      await recordLiveRun();
+
+      const { outcome } = await approveAndResume(await runIn('replay'));
+
+      expect(outcome.status).toBe('COMPLETED');
+      await expectEverythingSent();
     });
 
     it('berhenti REPLAY_DIVERGED di langkah yang hasilnya berbeda', async () => {

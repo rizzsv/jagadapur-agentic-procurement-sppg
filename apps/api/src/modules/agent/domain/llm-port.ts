@@ -55,6 +55,8 @@ export interface RunView {
   acting: boolean;
   /** What a human decided about G1, once they have. */
   gate: 'NONE' | 'APPROVED' | 'REJECTED';
+  /** The approval that decided it, or null before one has. */
+  approvalId: string | null;
   /** How the last tool call ended, or null before the first. */
   lastCall: LastToolCall | null;
   sourcing: SourcingProgress;

@@ -37,6 +37,7 @@ const REQUEST: LlmTurnRequest = {
     turnIndex: 0,
     acting: false,
     gate: 'NONE',
+    approvalId: null,
     lastCall: null,
     sourcing: INITIAL_SOURCING_PROGRESS,
     model: '',

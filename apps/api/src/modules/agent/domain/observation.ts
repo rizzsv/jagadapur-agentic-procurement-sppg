@@ -13,6 +13,7 @@
 
 import type { ToolName } from '@dapurjaga/shared';
 
+import { sendOrdersInstruction } from './closing.js';
 import type { LlmContent } from './llm-port.js';
 import { digestToolResult } from './observation-digest.js';
 
@@ -159,13 +160,14 @@ export function declinedObservation(toolName: string): ToolObservation {
 /**
  * Why a run may not close yet (KAN-28 decision 3).
  *
- * `state` and `next` come from the run's own tool results, so the reminder says
- * what is actually in the way rather than repeating the prompt. Calls the model
- * made to tools that do not exist are answered in the same turn: the adapter
- * drops them, and a `functionCall` left without an answer makes the next
- * request illegal.
+ * The three sentences come from the run's own tool results (`closing.ts`), so
+ * the reminder says what is actually in the way rather than repeating the
+ * prompt. Calls the model made to tools that do not exist are answered in the
+ * same turn: the adapter drops them, and a `functionCall` left without an
+ * answer makes the next request illegal.
  */
 export function closingReminder(request: {
+  problem: string;
   state: string;
   next: string;
   unanswered: readonly string[];
@@ -177,7 +179,7 @@ export function closingReminder(request: {
         functionResponse: { name, response: unknownToolObservation(name).payload },
       })),
       {
-        text: `Run belum bisa ditutup: G1 belum diminta untuk draf yang sekarang. ${request.state} ${request.next}`,
+        text: `Run belum bisa ditutup: ${request.problem} ${request.state} ${request.next}`,
       },
     ],
   };
@@ -203,7 +205,9 @@ export function approvalDecisionObservation(decision: {
   reason: string | null;
 }): LlmContent {
   if (decision.approved) {
-    return toUserTextContent(`${decision.gate} disetujui, approvalId ${decision.approvalId}.`);
+    return toUserTextContent(
+      `${decision.gate} disetujui, approvalId ${decision.approvalId}. ${sendOrdersInstruction(decision.approvalId)}`,
+    );
   }
   const reason = (decision.reason ?? 'tidak disebutkan')
     .replaceAll('<', '&lt;')

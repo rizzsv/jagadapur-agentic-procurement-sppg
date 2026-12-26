@@ -83,9 +83,9 @@ const PAST_TTL = new Date('2027-01-04T15:00:01.000Z');
 /**
  * A stub external tool, registered only here (decision 8).
  *
- * `send_purchase_orders` is T-39's, and the guard has to be provable before it
- * exists — otherwise the first thing the gate ever protects would also be the
- * first time the gate is tested. This stands in for it: declared `external`, so
+ * The real `send_purchase_orders` has its own tests in `modules/outbox`. The
+ * gate is proved apart from it, so that a fault in one cannot hide behind the
+ * other. This stands in for it: declared `external`, so
  * `runFromRegistry` routes it through the gate exactly as the real one will,
  * and its handler writes inside the gate's transaction so "consumed and done in
  * one transaction" is what is actually measured.
@@ -774,7 +774,8 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
       });
 
       const { orchestrator, llm } = buildOrchestrator([
-        textTurn('Persetujuan sudah ada, PO siap dikirim.'),
+        callTurn(STUB_TOOL_NAME, { approvalId: requested.id }),
+        textTurn('PO sudah diantrekan.'),
       ]);
 
       const outcome = await orchestrator.resume(
@@ -796,6 +797,7 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
       );
 
       expect(outcome.status).toBe('COMPLETED');
+      expect(stub.calls).toBe(1);
 
       // The decision reached the model as one plain turn, and the conversation
       // it was appended to is the one the run actually had: the earlier tool
