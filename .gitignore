@@ -42,5 +42,5 @@ Thumbs.db
 .turbo/
 .vercel/
 
-# Claude Code (per-mesin, jangan di-commit)
+# Setelan editor/asisten per-mesin, jangan di-commit
 .claude/settings.local.json
