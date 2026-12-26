@@ -87,7 +87,7 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | GET | `/periods/active/dashboard` | semua | dashboard periode `ACTIVE` milik dapur di token |
 | GET | `/periods/:id/dashboard` | semua | porsi, pagu, sisa dana, status run |
 | GET | `/demo/agent-run-sample/stream` | publik | SSE: putar ulang fixture golden run; **hanya ada bila `DEMO_ENDPOINTS=true`** |
-| POST | `/agent-runs` | PENGAWAS_KEUANGAN | `{ goal, serviceDates? }` → `{ runId, status }`; run jalan di latar belakang (T-32); `429` `RATE_LIMITED` kalau batas run semua pengunjung penuh (SECURITY.md §2) |
+| POST | `/agent-runs` | PENGAWAS_KEUANGAN | `{ goal, serviceDates? }` → `{ runId, status }`; run jalan di latar belakang (T-32); `400` kalau meminta pembayaran tanpa nomor tagihan; `429` `RATE_LIMITED` kalau batas run semua pengunjung atau satu alamat IP penuh (SECURITY.md §2) |
 | GET | `/agent-runs/:id` | semua | run + langkah ringkas, tanpa `content` Gemini mentah (T-32) |
 | GET | `/agent-runs/:id/stream` | semua | SSE: plan, step, approval, selesai; melanjutkan run `RESUMABLE` |
 | GET | `/agent-runs/:id/steps` | semua | semua `AgentStep` satu run berurutan untuk replay, dengan argumen dan hasil, tanpa `content` Gemini (T-34) |

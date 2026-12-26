@@ -9,9 +9,12 @@ set -euo pipefail
 problems=()
 problem() { problems+=("$1: $2"); }
 
-# Text a guide tells somebody to replace, in the forms this repo has used.
+# Text a guide tells somebody to replace, in the forms this repo has used: words
+# in capitals, or a value that begins with one. Whole words only, because a real
+# name may contain them (dapur-pengganti, dapur-ganti-menu).
 is_placeholder() {
-  [[ "$1" =~ [\<\>] || "${1^^}" =~ (PLACEHOLDER|GANTI|CHANGEME|EXAMPLE|USER:PASSWORD|PROJECT_ID|PROJECT_NUMBER|OWNER/REPO|@HOST) ]]
+  local capitals='(^|[^A-Za-z0-9])(PLACEHOLDER|GANTI|CHANGEME|EXAMPLE|USER|PASSWORD|HOST|PROJECT_ID|PROJECT_NUMBER|OWNER/REPO)([^A-Za-z0-9]|$)'
+  [[ "$1" =~ [\<\>] || "$1" =~ ${capitals} || "${1,,}" =~ ^(placeholder|ganti|changeme)([^a-z0-9]|$) ]]
 }
 
 # require NAME WHERE PATTERN EXPECTED
@@ -28,6 +31,16 @@ require() {
     return 0
   fi
   return 1
+}
+
+# optional_number NAME MIN MAX: the workflow has already filled in its default.
+# The API refuses to start on a bad one, but only after the migrations have run.
+optional_number() {
+  local name="$1" min="$2" max="$3"
+  local value="${!name:-}"
+  if [[ -n "${value}" ]] && { [[ ! "${value}" =~ ^[1-9][0-9]{0,4}$ ]] || ((value < min || value > max)); }; then
+    problem "${name}" "harus bilangan bulat ${min} sampai ${max}, atau hapus variable-nya untuk memakai default."
+  fi
 }
 
 variable='GitHub > Settings > Secrets and variables > Actions > Variables'
@@ -54,6 +67,12 @@ if require DIRECT_DATABASE_URL "${secret}" '^postgres(ql)?://[^:@/]+:[^@/]+@[^/]
     problem DIRECT_DATABASE_URL 'memakai host -pooler. Pakai connection string direct dari Neon.'
   fi
 fi
+
+# The same bounds as apps/api/src/config/env.schema.ts.
+optional_number AGENT_MAX_CONCURRENT_RUNS 1 20
+optional_number AGENT_MAX_NEW_RUNS 1 500
+optional_number AGENT_MAX_NEW_RUNS_PER_IP 1 500
+optional_number AGENT_NEW_RUNS_WINDOW_MINUTES 1 1440
 
 if ((${#problems[@]} > 0)); then
   for line in "${problems[@]}"; do

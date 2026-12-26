@@ -147,7 +147,7 @@ Satu baris per giliran, ditulis sekali dan tidak pernah direvisi — `recordStep
 | 16 | `schedule_payment` | **eksternal** | G4 | SETTLE |
 | 17 | `draft_period_report` | internal | dikunci G5 | CLOSE |
 
-**Run pembayaran (T-43).** Tujuan yang meminta bayar dan menyebut nomor tagihan (`Bayar tagihan INV-…`) bekerja di fase SETTLE: `request_approval` G4, berhenti sampai dua penyetuju memutuskan, lalu `schedule_payment`. Tanpa nomor tagihan, run berhenti. Model tidak bisa menambah tagihan, meminta gerbang lain, atau membaca data rekening. Ringkasannya memakai status pembayaran dari database, jadi klaim "sudah dibayar" dari model dibuang kalau simulator belum menerima. Mode `replay` menolak run pembayaran karena rekamannya hanya untuk belanja.
+**Run pembayaran (T-43).** Tujuan yang meminta bayar dan menyebut nomor tagihan (`Bayar tagihan INV-…`) bekerja di fase SETTLE: `request_approval` G4, berhenti sampai dua penyetuju memutuskan, lalu `schedule_payment`. Tanpa nomor tagihan, `POST /agent-runs` menolak sebelum run dibuat. Model tidak bisa menambah tagihan, meminta gerbang lain, atau membaca data rekening. Ringkasannya memakai status pembayaran dari database, jadi klaim "sudah dibayar" dari model dibuang kalau simulator belum menerima. Mode `replay` menolak run pembayaran karena rekamannya hanya untuk belanja.
 
 Fase menentukan daftar tool yang **dikirim ke model**. Tool di luar fase tidak dideklarasikan sama sekali (bukan cuma ditolak).
 

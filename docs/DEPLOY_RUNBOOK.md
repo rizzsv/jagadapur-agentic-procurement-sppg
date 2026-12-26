@@ -28,17 +28,23 @@ Huruf besar seperti `GANTI_PROJECT_ID` adalah teks contoh. Jangan pernah menempe
 | Layanan | Biaya |
 |---|---|
 | 💰 Cloud Run, 1 vCPU + 512 MiB menyala terus | ±US$1,64 per hari di harga dasar. Singapura Tier 2, jadi lebih mahal. Ada jatah gratis bulanan 240.000 vCPU-detik (±2,8 hari) |
-| 💰 Gemini, `gemini-3.5-flash-lite` | ±US$0,05 per run; paling banyak ±US$2 per hari kalau batas run terus dihabiskan |
+| 💰 Gemini, `gemini-3.5-flash-lite` | ±US$0,05 per run belanja satu hari. Terburuk 80 run sehari: ±US$4, atau ±US$10 kalau semuanya belanja satu periode penuh (INFRA.md §8) |
 | 💰 Neon | Free hanya cukup 16–17 hari menyala terus. Launch US$0,106 per CU-jam, ±US$0,64 per hari pada 0,25 CU |
 | 💰 Artifact Registry | US$0,10 per GB per bulan di atas 0,5 GB gratis. Satu image ±550 MB sebelum dikompres |
 | Secret Manager | Gratis sampai 6 versi aktif |
 | GitHub Actions, Vercel Hobby | Gratis |
 
-Totalnya melewati target NFR-8 (±US$30). Cek [kalkulator harga](https://cloud.google.com/products/calculator) untuk angka Singapura sebelum mulai.
+Terburuk sekitar US$6–12 per hari di harga dasar, jadi 16 hari (4–19 Januari) bisa US$100–200. Tanpa penyalahgunaan sekitar US$2,30 per hari ditambah US$0,05 per run. Keduanya melewati target NFR-8 (±US$30). Cek [kalkulator harga](https://cloud.google.com/products/calculator) untuk angka Singapura sebelum mulai.
 
 ## 0. Siapkan terminal
 
 Pasang [gcloud CLI](https://docs.cloud.google.com/sdk/docs/install), [GitHub CLI](https://cli.github.com), dan `jq`. Semua perintah untuk bash atau zsh, dijalankan di folder repo.
+
+**Kalau memakai zsh** (bawaan macOS), jalankan ini dulu di setiap terminal baru. Tanpanya, zsh menganggap komentar `#` di dalam perintah sebagai argumen dan perintahnya gagal:
+
+```bash
+setopt interactive_comments
+```
 
 ```bash
 export PROJECT_ID="GANTI_PROJECT_ID"        # 6-30 karakter, huruf kecil, unik sedunia
@@ -191,6 +197,8 @@ Domain preview tidak bisa memanggil API; hanya yang didaftarkan di `WEB_ORIGINS`
 
 Pakai tingkat **repository**, bukan environment: workflow tidak bisa melihat variable environment saat memutuskan apakah deploy dilewati. **Isi `GCP_WORKLOAD_IDENTITY_PROVIDER` terakhir**, karena sejak itu setiap merge ke `main` otomatis men-deploy.
 
+> **Jangan isi `GCP_WORKLOAD_IDENTITY_PROVIDER` sebelum PR #31 di-merge.** Begitu variable itu ada, merge PR lain mana pun menjalankan workflow lama di `main`: tanpa pemeriksa konfigurasi, tanpa tanggal demo, dan tanpa batas run.
+
 ```bash
 gh secret set DIRECT_DATABASE_URL --repo "$GITHUB_REPO"      # tempel connection string DIRECT
 gh variable set WEB_ORIGINS --repo "$GITHUB_REPO" --body "https://GANTI.vercel.app"
@@ -202,6 +210,8 @@ gh variable set GCP_WORKLOAD_IDENTITY_PROVIDER --repo "$GITHUB_REPO" \
 gh variable list --repo "$GITHUB_REPO"
 gh secret list --repo "$GITHUB_REPO"
 ```
+
+Batas run punya default, jadi tidak perlu diisi. Untuk menggantinya, lihat langkah 13.
 
 `WEB_ORIGINS` sekarang masih berisi teks contoh, jadi langkah ini wajib. Formatnya `https://domain` **tanpa** garis miring di ujung; lebih dari satu dipisah koma.
 
@@ -220,9 +230,54 @@ Urutannya: periksa konfigurasi → login Google → periksa secret → bangun im
 | Check deploy configuration | Daftar variable yang kurang ada di pesannya. Belum ada yang berubah |
 | Authenticate | Kurang dari 5 menit sejak langkah 6, atau bukan dari branch `main` |
 | Check runtime secrets exist | Langkah 4 atau peran `secretmanager.viewer` di langkah 5 terlewat |
-| Apply migrations | `DIRECT_DATABASE_URL` salah. Deploy berhenti sebelum Cloud Run |
-| Deploy to Cloud Run, IAM `allUsers` | Akun di organisasi yang melarang akses publik. Pakai project di luar organisasi |
+| Apply migrations, tidak bisa tersambung | `DIRECT_DATABASE_URL` salah. Belum ada yang berubah |
+| Apply migrations, `P3018` atau `P3009` | Migrasi gagal di tengah. Lihat "Migrasi gagal di tengah" di bawah |
 | Deploy to Cloud Run, container gagal start | Baca log di langkah 10. API menulis nama env yang salah |
+| Smoke test, "API tidak bisa diakses publik" | Kebijakan organisasi. Lihat "Smoke test menjawab 403" di bawah |
+
+### 🧪 Smoke test menjawab 403
+
+Kalau project berada di organisasi yang membatasi berbagi ke luar domain, `gcloud run deploy` **tidak gagal**. Ia hanya mencetak peringatan "Setting IAM policy failed", service terpasang, dan Google menolak semua pengunjung. Karena itu masalahnya baru terlihat di smoke test.
+
+Jalan keluar yang disarankan Google untuk project seperti ini adalah mematikan pemeriksaan pemanggil di service:
+
+```bash
+gcloud run services update "$SERVICE" --region "$REGION" --no-invoker-iam-check
+curl -s "$(gcloud run services describe "$SERVICE" --region "$REGION" --format='value(status.url)')/api/v1/health" | jq .status
+```
+
+- Butuh `roles/run.admin`. Setelan ini milik service, dan deploy berikutnya tidak menyentuhnya.
+- Efeknya sama dengan akses publik biasa: siapa pun di internet bisa memanggil API. Untuk demo ini memang itu tujuannya.
+- Kalau organisasi memasang `constraints/run.managed.requireInvokerIam`, perintah ini juga ditolak. Pakai project di luar organisasi, atau minta admin organisasi.
+- Membatalkannya: perintah yang sama dengan `--invoker-iam-check`.
+
+Sesudah `/health` menjawab, jalankan ulang workflow supaya smoke test-nya hijau.
+
+### 🧪 Migrasi gagal di tengah
+
+Deploy berhenti sebelum Cloud Run, jadi aplikasi lama tetap jalan. Tetapi **perintah SQL yang sudah lewat tidak dibatalkan**, dan deploy berikutnya ditolak dengan `P3009` sampai dibereskan (diuji di Postgres lokal). Jangan langsung menjalankan `migrate resolve`: ia hanya mengubah catatan, bukan isi database.
+
+Catat dulu nama migrasi dan pesan error dari log workflow, lalu pilih:
+
+**Database masih kosong** (deploy pertama). ⚠️ Kosongkan lewat Neon → SQL Editor. Periksa dua kali bahwa yang terbuka project demo:
+
+```sql
+DROP SCHEMA public CASCADE;
+CREATE SCHEMA public;
+```
+
+Jalankan ulang workflow. Semua migrasi dan seed berjalan dari awal.
+
+**Database sudah berisi.** Kembalikan ke saat sebelum deploy:
+
+1. Neon → branch utama → **Backup & Restore** → **Restore from history** → waktu tepat sebelum workflow mulai. ⚠️ Semua perubahan sesudah waktu itu hilang, tetapi Neon menyimpan keadaan sekarang sebagai branch cadangan. Connection string tidak berubah.
+2. Lakukan segera. Riwayat Neon hanya 6 jam di Free; di plan berbayar default-nya 1 hari.
+3. Perbaiki penyebabnya. Koneksi putus: cukup jalankan ulang workflow. SQL-nya salah: perbaiki lewat PR, dan ingat larangan mengubah skema sesudah freeze.
+4. Mulai ulang API (langkah 13), lalu cek `/health`.
+
+Catatan migrasi ikut kembali ke waktu itu, jadi `migrate resolve` tidak diperlukan.
+
+### Seed
 
 Seed hanya mengisi database yang belum punya dapur. Deploy berikutnya mencetak "Database sudah berisi: seed dilewati".
 
@@ -292,7 +347,7 @@ DEMO_RESET_CONFIRM="GANTI_HOST_YANG_DISEBUT" pnpm demo:reset
 unset DIRECT_DATABASE_URL
 ```
 
-Lalu mulai ulang API supaya ingatan pemasok tiruannya ikut kosong: perintah **Mulai ulang** di langkah 13. Reset juga mengosongkan hitungan batas run.
+Lalu mulai ulang API supaya ingatan pemasok tiruannya ikut kosong: perintah **Mulai ulang** di langkah 13. Reset mengosongkan hitungan run semua pengunjung, dan mulai ulang mengosongkan hitungan per IP.
 
 ## 12. 🧪 Rollback
 
@@ -321,15 +376,23 @@ Hentikan deploy otomatis sesudah versi final terpasang, supaya merge yang tidak 
 gh workflow disable deploy.yml --repo "$GITHUB_REPO"    # nyalakan lagi: gh workflow enable deploy.yml
 ```
 
-Env yang diganti dengan perintah di bawah berlaku sampai deploy berikutnya, yang mengembalikan nilai di `deploy.yml`. Sesudah 6 Januari baca INFRA.md §6 dulu.
+Env yang diganti dengan perintah di bawah berlaku sampai deploy berikutnya, yang mengembalikan nilai di `deploy.yml`. Batas run bisa dibuat bertahan, lihat di bawah tabel. Sesudah 6 Januari baca INFRA.md §6 dulu.
 
 | Perlu | Perintah |
 |---|---|
 | Mulai ulang | `gcloud run services update "$SERVICE" --region "$REGION" --update-labels=restart="$(date +%s)"` |
-| Longgarkan batas run | `gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars=AGENT_MAX_NEW_RUNS=20` |
 | Hentikan biaya Gemini, aplikasi tetap hidup | `gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars=AGENT_MODE=manual` |
 | Kembali ke `gemini-3.8-flash` | `gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars=GEMINI_MODEL=gemini-3.8-flash,GEMINI_TIMEOUT_MS=45000` (cadangan tetap lite) |
 | Kunci Gemini bocor | Cabut di AI Studio, buat baru, `gcloud secrets versions add dapurjaga-gemini-api-key --data-file=-` seperti langkah 4, lalu **Mulai ulang** |
+
+**Mengubah batas run.** Cek dulu ke aturan lomba kalau sudah submit (INFRA.md §6). Isi variable GitHub supaya nilainya bertahan di deploy berikutnya, lalu terapkan langsung tanpa deploy:
+
+```bash
+gh variable set AGENT_MAX_NEW_RUNS --repo "$GITHUB_REPO" --body 40
+gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars=AGENT_MAX_NEW_RUNS=40
+```
+
+Cara yang sama untuk `AGENT_MAX_NEW_RUNS_PER_IP`, misalnya saat banyak juri memakai satu Wi-Fi, `AGENT_MAX_CONCURRENT_RUNS`, dan `AGENT_NEW_RUNS_WINDOW_MINUTES`. Menaikkan batas global menaikkan biaya terburuk sebanding: 40 run per 6 jam berarti dua kali angka di atas. Kembali ke default di deploy berikutnya: `gh variable delete NAMA_VARIABLE --repo "$GITHUB_REPO"`.
 
 Cek harian: `/health`, CU-jam di dashboard Neon, biaya di Billing, dan Error Reporting.
 
@@ -358,4 +421,4 @@ Sesudah itu Neon tertidur sendiri dalam 5 menit. Kalau memakai Launch, turunkan 
 
 ## Sumber
 
-Dibaca 27 Des 2026: Cloud Run [billing settings](https://docs.cloud.google.com/run/docs/configuring/billing-settings), [min instances](https://docs.cloud.google.com/run/docs/configuring/min-instances), [request timeout](https://docs.cloud.google.com/run/docs/configuring/request-timeout), [container contract](https://docs.cloud.google.com/run/docs/container-contract), [rollback](https://docs.cloud.google.com/run/docs/rollouts-rollbacks-traffic-migration), [secret](https://docs.cloud.google.com/run/docs/configuring/services/secrets), [IAM](https://docs.cloud.google.com/run/docs/reference/iam/roles), [harga](https://cloud.google.com/run/pricing) · [Workload Identity Federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines) · [google-github-actions/auth](https://github.com/google-github-actions/auth) · [budget](https://docs.cloud.google.com/sdk/gcloud/reference/billing/budgets/create) · Neon [plan](https://neon.com/docs/introduction/plans), [connection pooling](https://neon.com/docs/connect/connection-pooling), [Prisma](https://neon.com/docs/guides/prisma)
+Dibaca 27 Des 2026: Cloud Run [akses publik](https://docs.cloud.google.com/run/docs/authenticating/public), [billing settings](https://docs.cloud.google.com/run/docs/configuring/billing-settings), [min instances](https://docs.cloud.google.com/run/docs/configuring/min-instances), [request timeout](https://docs.cloud.google.com/run/docs/configuring/request-timeout), [container contract](https://docs.cloud.google.com/run/docs/container-contract), [rollback](https://docs.cloud.google.com/run/docs/rollouts-rollbacks-traffic-migration), [secret](https://docs.cloud.google.com/run/docs/configuring/services/secrets), [IAM](https://docs.cloud.google.com/run/docs/reference/iam/roles), [harga](https://cloud.google.com/run/pricing) · [Workload Identity Federation](https://docs.cloud.google.com/iam/docs/workload-identity-federation-with-deployment-pipelines) · [google-github-actions/auth](https://github.com/google-github-actions/auth) · [budget](https://docs.cloud.google.com/sdk/gcloud/reference/billing/budgets/create) · Prisma [migrasi gagal](https://www.prisma.io/docs/orm/prisma-migrate/workflows/patching-and-hotfixing) · Neon [restore](https://neon.com/docs/introduction/branch-restore), [plan](https://neon.com/docs/introduction/plans), [connection pooling](https://neon.com/docs/connect/connection-pooling), [Prisma](https://neon.com/docs/guides/prisma)

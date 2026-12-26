@@ -32,7 +32,8 @@
 | `AGENT_MAX_TOOL_CALLS` | api | tidak | `40` — batas panggilan tool per run |
 | `AGENT_MAX_RUN_SECONDS` | api | tidak | `300` — batas waktu per run |
 | `AGENT_MAX_CONCURRENT_RUNS` | api | tidak | `2` — run yang boleh bekerja bersamaan, untuk semua pengunjung |
-| `AGENT_MAX_NEW_RUNS` | api | tidak | `10` — run baru per jendela, untuk semua pengunjung |
+| `AGENT_MAX_NEW_RUNS` | api | tidak | `20` — run baru per jendela, untuk semua pengunjung |
+| `AGENT_MAX_NEW_RUNS_PER_IP` | api | tidak | `8` — run baru per jendela dari satu alamat IP (IPv6: satu jaringan /64). Dihitung di memori |
 | `AGENT_NEW_RUNS_WINDOW_MINUTES` | api | tidak | `360` — panjang jendela itu, maksimal 1.440 |
 | `DEMO_LOGIN_MAX_PER_MINUTE` | api | tidak | `30` — login demo per alamat IP per menit |
 | `TRUST_PROXY_HOPS` | api | tidak | `0`; `deploy.yml` mengirim `1` untuk Cloud Run. Jumlah proxy tepercaya di depan API, dihitung dari kanan `X-Forwarded-For` |
@@ -131,6 +132,20 @@ Auth GitHub → GCP: Workload Identity Federation **[Usulan]**; jangan simpan JS
 **Boleh:** restart, redeploy **commit yang sama**, perpanjang hosting, isi ulang kuota/API key, reset/tambah akun demo dummy, rekam video cadangan.
 **Tidak boleh:** ubah kode, arsitektur, fitur inti, skema.
 **Abu-abu (hindari):** mengganti `GEMINI_MODEL` lewat env. Siapkan model final sebelum 6 Jan.
+**Perlu dicek ke aturan lomba dulu:** mengubah setelan operasional di bawah sesudah submit. Kedua daftar di atas tidak menyebutnya, jadi jangan anggap boleh sebelum ada jawaban panitia.
+
+### Setelan operasional
+
+Empat batas run ini mengatur pemakaian, bukan cara agen bekerja. Owner mengubahnya lewat **variable GitHub opsional** bernama sama, yang dikirim `deploy.yml` di setiap deploy. Tanpa variable, default di tabel yang dipakai.
+
+| Variable | Default | Rentang |
+|---|---|---|
+| `AGENT_MAX_CONCURRENT_RUNS` | `2` | 1–20 |
+| `AGENT_MAX_NEW_RUNS` | `20` | 1–500 |
+| `AGENT_MAX_NEW_RUNS_PER_IP` | `8` | 1–500 |
+| `AGENT_NEW_RUNS_WINDOW_MINUTES` | `360` | 1–1.440 |
+
+Nilai di luar rentang menghentikan deploy sebelum apa pun dibangun. Tetapkan nilainya sebelum submit. Perintahnya di DEPLOY_RUNBOOK.md §13.
 
 ## 7. Observability
 
@@ -147,7 +162,14 @@ Auth GitHub → GCP: Workload Identity Federation **[Usulan]**; jangan simpan JS
 - Satu run live di mesin sendiri: `pnpm --filter @dapurjaga/api agent:smoke`. Tanpa `GEMINI_API_KEY` atau `DATABASE_URL` skripnya melewati dirinya sendiri dengan pesan, bukan stack trace. CI tidak pernah memanggil Gemini.
 - Batas tool call per run, dan batas run untuk semua pengunjung (§2).
 
-**Biaya terburuk Gemini.** Default 10 run per 6 jam berarti paling banyak 40 run sehari. Dengan perkiraan AI_AGENT.md §10 itu sekitar US$2 per hari di `gemini-3.5-flash-lite`, atau US$8,40 di `gemini-3.8-flash`, dan hanya kalau orang terus menghabiskan kuotanya. Kalau disalahgunakan, turunkan lewat env (DEPLOY_RUNBOOK.md §13).
+**Biaya terburuk Gemini.** Default 20 run per 6 jam berarti paling banyak 80 run sehari, dan hanya kalau orang terus menghabiskan kuotanya. Kalau disalahgunakan, turunkan (DEPLOY_RUNBOOK.md §13).
+
+| 80 run sehari, semuanya | `gemini-3.5-flash-lite` | `gemini-3.8-flash` |
+|---|---|---|
+| belanja satu hari (AI_AGENT.md §10) | ±US$4 per hari | ±US$17 per hari |
+| belanja satu periode penuh, 2–2,5 kali token | ±US$10 per hari | ±US$42 per hari |
+
+Ini perkiraan, bukan plafon: persetujuan yang ditolak membuat run menyusun ulang dan menambah giliran, sampai 40 tool call per run.
 
 **Neon tidak pernah tidur selama API menyala.** `OutboxWorker` membaca database tiap 30 detik, sedangkan autosuspend butuh 5 menit sepi. Pada 0,25 CU itu 6 CU-jam per hari, jadi 100 CU-jam Neon Free habis dalam 16–17 hari dan database berhenti sampai bulan berikutnya. Untuk Januari pakai plan Launch, atau pantau CU-jam setiap hari.
 
@@ -166,14 +188,14 @@ Auth GitHub → GCP: Workload Identity Federation **[Usulan]**; jangan simpan JS
 | Run berhenti `QUOTES_INCOMPLETE` | Pemasok sudah ditanyai run lain di hari demo yang sama. Reset, lalu ulangi |
 | `demo:reset` menolak jalan | `DEMO_RESET_CONFIRM` harus sama persis dengan host di pesannya. Kalau host itu bukan yang dimaksud, periksa `DIRECT_DATABASE_URL`: ia dipakai lebih dulu daripada `DATABASE_URL` |
 | `demo:reset` lewat 30 detik | Data tidak berubah kalau pesannya "Reset gagal". Biasanya jaringan: sekitar 125 bolak-balik ke database, jadi 13 detik pada latensi 100 ms dan 25 detik pada 200 ms. Pakai `POST /demo/reset`, yang jalan di dekat Neon |
-| Panel menampilkan 429 "Batas … run baru" atau "Agen sedang mengerjakan …" | Batas untuk semua pengunjung (§2). Pesannya menyebut kapan bisa lagi. Untuk melonggarkan: DEPLOY_RUNBOOK.md §13. `demo:reset` juga mengosongkan hitungannya, karena yang dihitung baris `AgentRun` |
+| Panel menampilkan 429 "Batas … run baru" atau "Agen sedang mengerjakan …" | Batas untuk semua pengunjung, atau untuk satu jaringan kalau pesannya menyebut "satu jaringan" (§2). Pesannya menyebut kapan bisa lagi. Untuk melonggarkan: DEPLOY_RUNBOOK.md §13. `demo:reset` mengosongkan hitungan semua pengunjung, karena yang dihitung baris `AgentRun`; hitungan per jaringan kosong saat API dimulai ulang |
 | Run tertulis `RUNNING` padahal tidak bergerak | Instance berganti di tengah run (§10). Mulai run baru |
 | Outbox FAILED | Buka run → tombol Kirim ulang |
 | Neon tersuspend karena kuota | Cek CU-jam di dashboard Neon; pindah ke cadangan (Cloud SQL) hanya jika darurat |
 
 ## 10. Satu instance, deploy, dan restart
 
-**Kenapa satu instance.** Run bekerja di latar belakang sesudah request-nya dijawab. Event run, state pemasok tiruan, dan hitungan login ada di memori proses. Instance kedua akan melihat dunia yang berbeda, dan CPU yang hanya ada saat request akan membekukan agen begitu tidak ada yang menonton.
+**Kenapa satu instance.** Run bekerja di latar belakang sesudah request-nya dijawab. Event run, state pemasok tiruan, dan hitungan per alamat IP ada di memori proses. Instance kedua akan melihat dunia yang berbeda, dan CPU yang hanya ada saat request akan membekukan agen begitu tidak ada yang menonton.
 
 | Setelan `deploy.yml` | Alasan |
 |---|---|

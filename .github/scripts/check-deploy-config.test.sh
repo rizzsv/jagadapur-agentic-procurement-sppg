@@ -42,6 +42,15 @@ expect 'secret database teks contoh' 1 'DIRECT_DATABASE_URL: masih teks contoh' 
 expect 'secret database lewat pooler' 1 'DIRECT_DATABASE_URL: memakai host -pooler' \
   DIRECT_DATABASE_URL="postgresql://pemilik:${password}@ep-uji-1-pooler.ap-southeast-1.aws.neon.tech/dapurjaga"
 expect 'secret database salah bentuk, tanpa mencetaknya' 1 'DIRECT_DATABASE_URL: bentuknya' DIRECT_DATABASE_URL="mysql://a:${password}@b/c"
+expect 'nama yang memuat kata ganti' 0 'lengkap' GCP_PROJECT_ID='dapur-pengganti' \
+  GCP_DEPLOY_SERVICE_ACCOUNT='deployer@dapur-pengganti.iam.gserviceaccount.com' WEB_ORIGINS='https://dapur-ganti-menu.vercel.app'
+expect 'project teks contoh' 1 'GCP_PROJECT_ID: masih teks contoh' GCP_PROJECT_ID='GANTI_PROJECT_ID'
+expect 'project teks contoh huruf kecil' 1 'GCP_PROJECT_ID: masih teks contoh' GCP_PROJECT_ID='ganti-project-id'
+expect 'domain teks contoh' 1 'WEB_ORIGINS: masih teks contoh' WEB_ORIGINS='https://GANTI.vercel.app'
+expect 'batas run diisi' 0 'lengkap' AGENT_MAX_NEW_RUNS=40 AGENT_MAX_NEW_RUNS_PER_IP=500 AGENT_NEW_RUNS_WINDOW_MINUTES=1440
+expect 'batas run bukan angka' 1 'AGENT_MAX_NEW_RUNS: harus bilangan bulat 1 sampai 500' AGENT_MAX_NEW_RUNS='dua puluh'
+expect 'batas run di luar rentang' 1 'AGENT_MAX_CONCURRENT_RUNS: harus' AGENT_MAX_CONCURRENT_RUNS=21
+expect 'batas run nol' 1 'AGENT_MAX_NEW_RUNS_PER_IP: harus' AGENT_MAX_NEW_RUNS_PER_IP=0
 expect 'semua masalah sekaligus' 1 'DIRECT_DATABASE_URL: kosong' GCP_PROJECT_ID= DIRECT_DATABASE_URL=
 
 exit "${failed}"

@@ -29,6 +29,13 @@ env:
   REGION: asia-southeast1
   SERVICE: dapurjaga-api
   REPOSITORY: dapurjaga
+  # Limits on what visitors may spend. An owner changes one with an optional
+  # repository variable of the same name, so it outlives the next deploy. The
+  # defaults are those of apps/api/src/config/env.schema.ts.
+  AGENT_MAX_CONCURRENT_RUNS: ${{ vars.AGENT_MAX_CONCURRENT_RUNS || '2' }}
+  AGENT_MAX_NEW_RUNS: ${{ vars.AGENT_MAX_NEW_RUNS || '20' }}
+  AGENT_MAX_NEW_RUNS_PER_IP: ${{ vars.AGENT_MAX_NEW_RUNS_PER_IP || '8' }}
+  AGENT_NEW_RUNS_WINDOW_MINUTES: ${{ vars.AGENT_NEW_RUNS_WINDOW_MINUTES || '360' }}
 
 jobs:
   deploy:
@@ -149,7 +156,7 @@ jobs:
       #
       # The variables are joined with | because WEB_ORIGINS may hold a comma.
       # They replace all existing ones, so a value set by hand in the console is
-      # gone after this step. Limits not named here use the defaults in
+      # gone after this step. Settings not named here use the defaults in
       # apps/api/src/config/env.schema.ts.
       - name: Deploy to Cloud Run
         env:
@@ -161,6 +168,8 @@ jobs:
           ENV_VARS+="|AGENT_MODE=live|DEMO_MODE=true|DEMO_ENDPOINTS=false|DEMO_AS_OF=2027-01-04"
           ENV_VARS+="|GEMINI_MODEL=gemini-3.5-flash-lite|GEMINI_FALLBACK_MODEL=gemini-3.5-flash-lite"
           ENV_VARS+="|GEMINI_TIMEOUT_MS=20000|TRUST_PROXY_HOPS=1"
+          ENV_VARS+="|AGENT_MAX_CONCURRENT_RUNS=${AGENT_MAX_CONCURRENT_RUNS}|AGENT_MAX_NEW_RUNS=${AGENT_MAX_NEW_RUNS}"
+          ENV_VARS+="|AGENT_MAX_NEW_RUNS_PER_IP=${AGENT_MAX_NEW_RUNS_PER_IP}|AGENT_NEW_RUNS_WINDOW_MINUTES=${AGENT_NEW_RUNS_WINDOW_MINUTES}"
           gcloud run deploy "${SERVICE}" \
             --image "${IMAGE}" \
             --region "${REGION}" \
@@ -181,11 +190,22 @@ jobs:
       # /health answers 200 with the database down, and an old revision answers it
       # just as well, so both are read from the body. The login proves the seed and
       # the signing key; its answer holds a token and is thrown away.
+      #
+      # A 403 comes from Google and not from the API, whose /health never answers
+      # one. When an organization policy forbids public services, gcloud only warns
+      # and the step above stays green, so this is the first place it shows. It is
+      # tried again like the rest: access takes a moment to open.
       - name: Smoke test
         run: |
           URL="$(gcloud run services describe "${SERVICE}" --region "${REGION}" --format 'value(status.url)')"
           for attempt in 1 2 3 4 5 6; do
-            health="$(curl --silent --show-error --max-time 20 "${URL}/api/v1/health" || true)"
+            status="$(curl --silent --show-error --max-time 20 --output health.json --write-out '%{http_code}' "${URL}/api/v1/health" || true)"
+            if [ "${status}" = '403' ]; then
+              echo "percobaan ${attempt}: Google menolak pengunjung tanpa login (403)"
+              sleep 10
+              continue
+            fi
+            health="$(cat health.json 2>/dev/null || true)"
             echo "${health}"
             if jq -e --arg sha "${GITHUB_SHA}" '.status == "ok" and .version == $sha' <<< "${health}" > /dev/null 2>&1; then
               login="$(curl --silent --max-time 20 --output /dev/null --write-out '%{http_code}' \
@@ -199,5 +219,9 @@ jobs:
             echo "percobaan ${attempt} belum lolos"
             sleep 10
           done
+          if [ "${status}" = '403' ]; then
+            echo "::error title=API tidak bisa diakses publik::Service sudah terpasang, tetapi Google menolak semua pengunjung (403). Biasanya kebijakan organisasi melarang allUsers. Jalan keluarnya di docs/DEPLOY_RUNBOOK.md langkah 9."
+            exit 1
+          fi
           echo "::error title=Smoke test gagal::Harus status ok, versi ${GITHUB_SHA}, dan login demo 200. Kalau versinya masih yang lama sesudah rollback, jalankan update-traffic --to-latest (docs/DEPLOY_RUNBOOK.md)."
           exit 1
