@@ -19,23 +19,24 @@ export interface RunAdmissionLimits {
   /** Runs that may start within any one window. */
   maxNewRuns: number;
   newRunsWindowMs: number;
-  /** The longest one run may work, which is what tells a live row from a dead one. */
-  maxRunMs: number;
 }
 
-/** What is left to a run past its time limit: one last tool call and its rows. */
-export const DEAD_RUN_GRACE_MS = 60_000;
+/** How often the process working on a run says so on its row. */
+export const RUN_HEARTBEAT_MS = 10_000;
+/** How long a row may go without that before nobody is taken to be behind it. */
+export const RUN_LEASE_MS = 45_000;
 
 /**
  * Before this instant, a run still marked as working is not.
  *
  * A process that is killed leaves its rows `PLANNING` or `RUNNING` for ever.
  * Counted as they stand, two of them would close the demo until somebody edited
- * the database. A live run writes its row when it starts and when it is resumed,
- * and stops itself `maxRunMs` later, so a row older than that has nobody on it.
+ * the database. A live process renews the row every `RUN_HEARTBEAT_MS`, so one
+ * that missed four in a row is gone, or frozen. A frozen one that comes back
+ * finds its next step already written and lets go (`RunTakenOverError`).
  */
-export function aliveSince(now: Date, limits: RunAdmissionLimits): Date {
-  return new Date(now.getTime() - limits.maxRunMs - DEAD_RUN_GRACE_MS);
+export function aliveSince(now: Date): Date {
+  return new Date(now.getTime() - RUN_LEASE_MS);
 }
 
 export function windowStart(now: Date, limits: RunAdmissionLimits): Date {
@@ -75,6 +76,19 @@ export function describeMinutes(ms: number): string {
     ...(hours > 0 ? [`${String(hours)} jam`] : []),
     ...(minutes > 0 ? [`${String(minutes)} menit`] : []),
   ].join(' ');
+}
+
+/**
+ * Another process carried this run on, so this one may not write to it any more.
+ *
+ * `AgentStep.sequence` is the fence: it is unique per run, and whoever takes a
+ * run over starts by writing the next one.
+ */
+export class RunTakenOverError extends Error {
+  public constructor(runId: string) {
+    super(`Run ${runId} sudah dilanjutkan proses lain.`);
+    this.name = 'RunTakenOverError';
+  }
 }
 
 /** Raised inside the transaction that would have written the run. */

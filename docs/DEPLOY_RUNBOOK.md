@@ -402,7 +402,7 @@ gcloud run services update-traffic "$SERVICE" --region "$REGION" --to-latest
 
 ## 13. Selama demo publik
 
-**Deploy, mulai ulang, dan ganti env sama-sama membuat instance baru dan memutus run yang sedang jalan.** Run itu dilanjutkan saat panelnya dibuka lagi, tetapi bisa menunggu sampai 6 menit. Lakukan saat sepi.
+**Deploy, mulai ulang, dan ganti env sama-sama membuat instance baru dan memutus run yang sedang jalan.** Run itu dilanjutkan saat panelnya dibuka lagi, tetapi bisa menunggu sekitar satu menit. Lakukan saat sepi.
 
 Hentikan deploy otomatis sesudah versi final terpasang, supaya merge yang tidak sengaja tidak memutus juri:
 

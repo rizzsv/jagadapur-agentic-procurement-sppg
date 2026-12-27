@@ -5,6 +5,7 @@ import {
   RequestApprovalResultSchema,
   type AgentEvent,
   type AgentPlan,
+  type ApprovalPayload,
   type RunStopCode,
   type ToolName,
 } from '@dapurjaga/shared';
@@ -45,8 +46,9 @@ import {
   type ToolObservation,
 } from '../domain/observation.js';
 import { rebuildConversation, type StoredStep } from '../domain/resume.js';
+import { RUN_HEARTBEAT_MS, RunTakenOverError } from '../domain/run-admission.js';
 import { scopeArgsToRun, type ScopedArgs } from '../domain/run-dates.js';
-import { composeRunSummary, type RunFacts } from '../domain/run-summary.js';
+import { composeRunSummary, readUsedApproval, type RunFacts } from '../domain/run-summary.js';
 import { transition } from '../domain/run-state.js';
 import {
   describeCompliance,
@@ -57,7 +59,10 @@ import {
   rulesPassed,
 } from '../domain/sourcing-progress.js';
 import { functionCallNames, isEmptyTurn, unrunCallNames } from '../domain/turn-sequence.js';
-import { AgentRunRepository } from '../infrastructure/agent-run.repository.js';
+import {
+  AgentRunRepository,
+  type RecordStepInput,
+} from '../infrastructure/agent-run.repository.js';
 import { AgentRuntime } from '../infrastructure/agent-runtime.js';
 import { INTERRUPTED_AFTER_MS } from '../infrastructure/process-pulse.js';
 import {
@@ -114,7 +119,12 @@ export interface ResumeInput extends RunInput {
 /** A run whose process stopped under it, with the last gate a human decided, if any. */
 export interface RecoverInput extends RunInput {
   status: 'PLANNING' | 'RUNNING';
-  approval: ResumeInput['approval'] | null;
+  approval:
+    | (ResumeInput['approval'] & {
+        /** What was signed, when the run had already acted on it. */
+        usedPayload?: ApprovalPayload | null;
+      })
+    | null;
 }
 
 /** Where the run got to, for the caller that started it. */
@@ -133,6 +143,9 @@ const PAYMENT_POLL_MS = 100;
 const DECISION_KIND = 'KEPUTUSAN_APPROVAL';
 const RECOVERY_KIND = 'DILANJUTKAN';
 const CONTINUE_PROMPT = 'Lanjutkan dari langkah terakhir.';
+
+/** What the panel says when the fault is ours: the row and the log keep the cause. */
+const SERVER_FAULT = 'Run gagal karena gangguan di server. Mulai run baru untuk mencoba lagi.';
 
 /** How long a shutdown waits for the runs in hand to be let go of. */
 const SHUTDOWN_WAIT_MS = 5_000;
@@ -230,11 +243,23 @@ export class Orchestrator implements OnModuleDestroy {
   ): Promise<RunOutcome> {
     const session = new RunSession(input, this.runtime.clock());
     session.lostMsAtStart = this.runtime.pulse.lostMs();
-    const outcome = work(session).catch((error: unknown) => this.fail(session, error, emit));
+    const outcome = work(session)
+      .catch((error: unknown) => this.fail(session, error, emit))
+      .catch((error: unknown) => this.yieldRun(session, error));
     this.driving.set(input.runId, outcome);
+    const heartbeat = setInterval(() => {
+      if (this.isInterrupted(session)) {
+        return; // About to let go: nothing to keep.
+      }
+      this.runs.renewRun(input.runId).catch((error: unknown) => {
+        this.logger.warn(`Run ${input.runId} gagal memperbarui tandanya: ${String(error)}`);
+      });
+    }, RUN_HEARTBEAT_MS);
+    heartbeat.unref();
     try {
       return await outcome;
     } finally {
+      clearInterval(heartbeat);
       this.driving.delete(input.runId);
     }
   }
@@ -276,7 +301,7 @@ export class Orchestrator implements OnModuleDestroy {
       const turn = await this.turn(session, tools);
       const parsed = parseAgentPlan(turn.text ?? '');
 
-      await this.runs.recordStep({
+      await this.record(session, {
         agentRunId: session.runId,
         sequence: session.nextSequence(),
         type: 'PLAN',
@@ -336,7 +361,9 @@ export class Orchestrator implements OnModuleDestroy {
       }
       const breach = findLimitBreach(session.progress(this.runtime.clock()), this.runtime.limits);
       if (breach !== null) {
-        return this.stop(session, { reason: breach.reason, code: null }, emit);
+        return session.isDelivered
+          ? this.finish(session, null, emit)
+          : this.stop(session, { reason: breach.reason, code: null }, emit);
       }
 
       const turn = await this.turn(session, tools);
@@ -395,6 +422,10 @@ export class Orchestrator implements OnModuleDestroy {
    * new decision. A tool call the process did not live to record is simply asked
    * for again: a tool that writes does so in one transaction, and one that uses up
    * an approval cannot use it twice. A plan that was not accepted yet is made anew.
+   *
+   * With the approval already used, what it allowed is in the outbox and the run
+   * is closed without a model turn. Asked again, the tool would refuse, and a
+   * purchase that went out would end as `STOPPED`.
    */
   public async recover(input: RecoverInput, emit: Emit): Promise<RunOutcome> {
     return this.drive(input, emit, async (session) => {
@@ -404,6 +435,14 @@ export class Orchestrator implements OnModuleDestroy {
         session.continueSequence(stored.length);
       } else {
         this.replay(session, stored);
+      }
+      const { approval } = input;
+      const delivered = readUsedApproval(approval?.usedPayload);
+      if (approval !== null && delivered !== null) {
+        session.decideGate(approval);
+        session.facts = { ...session.facts, ...delivered };
+        await this.note(session, RECOVERY_KIND, null);
+        return this.finish(session, null, emit);
       }
       if (stored.filter((step) => isKind(step, RECOVERY_KIND)).length >= MAX_RECOVERIES) {
         const reason = `Run terputus lebih dari ${String(MAX_RECOVERIES)} kali dan tidak dilanjutkan lagi. Mulai run baru.`;
@@ -415,7 +454,6 @@ export class Orchestrator implements OnModuleDestroy {
         return this.begin(session, emit);
       }
 
-      const { approval } = input;
       if (approval !== null) {
         session.decideGate(approval);
         if (!wasTold(stored, approval.approvalId)) {
@@ -478,15 +516,25 @@ export class Orchestrator implements OnModuleDestroy {
    */
   private async letGo(session: RunSession): Promise<RunOutcome> {
     this.logger.warn(`Run ${session.runId} terputus; dilanjutkan saat stream-nya dibuka lagi.`);
-    await this.runs.releaseRun(session.runId).catch((error: unknown) => {
-      // The row then looks abandoned by itself a few minutes from now.
+    await this.runs.releaseRun(session.runId, session.knownSteps).catch((error: unknown) => {
+      // The row then looks abandoned by itself in under a minute.
       this.logger.error(`Run ${session.runId} tidak bisa dilepas: ${String(error)}`);
     });
-    return {
-      status: 'INTERRUPTED',
-      summary: 'Run terputus dan menunggu dilanjutkan.',
-      toolCallCount: session.toolCallCount,
-    };
+    return interrupted(session);
+  }
+
+  /** Leaves a run to the process that carried it on; any other error goes up. */
+  private yieldRun(session: RunSession, error: unknown): RunOutcome {
+    if (!(error instanceof RunTakenOverError)) {
+      throw error;
+    }
+    this.logger.warn(`${error.message} Proses ini berhenti mengerjakannya.`);
+    return interrupted(session);
+  }
+
+  private async record(session: RunSession, step: RecordStepInput): Promise<void> {
+    await this.runs.recordStep(step);
+    session.knownSteps = step.sequence + 1;
   }
 
   /**
@@ -539,7 +587,7 @@ export class Orchestrator implements OnModuleDestroy {
       errorMessage: observation.ok ? null : readMessage(observation),
     };
 
-    await this.runs.recordStep({
+    await this.record(session, {
       agentRunId: session.runId,
       sequence,
       type: 'TOOL_CALL',
@@ -804,7 +852,7 @@ export class Orchestrator implements OnModuleDestroy {
   }
 
   private async note(session: RunSession, kind: string, content: LlmContent | null): Promise<void> {
-    await this.runs.recordStep({
+    await this.record(session, {
       agentRunId: session.runId,
       sequence: session.nextSequence(),
       type: 'OBSERVATION',
@@ -845,7 +893,11 @@ export class Orchestrator implements OnModuleDestroy {
     } else {
       await this.recordModelMessage(session, turn);
     }
+    return this.finish(session, text, emit);
+  }
 
+  /** Closes a run whose work is done, with the model's closing words if it had any. */
+  private async finish(session: RunSession, text: string | null, emit: Emit): Promise<RunOutcome> {
     const summary = composeRunSummary(text, await this.withPaymentOutcomes(session));
     await this.runs.finishRun({
       sppgId: session.ctx.sppgId,
@@ -857,6 +909,7 @@ export class Orchestrator implements OnModuleDestroy {
       errorCode: null,
       errorMessage: null,
       finishedAt: this.runtime.clock(),
+      knownSteps: session.knownSteps,
     });
     emit({
       event: 'run.completed',
@@ -903,6 +956,7 @@ export class Orchestrator implements OnModuleDestroy {
       errorCode: cause.code,
       errorMessage: null,
       finishedAt: this.runtime.clock(),
+      knownSteps: session.knownSteps,
     });
     emit({
       event: 'run.stopped',
@@ -916,8 +970,17 @@ export class Orchestrator implements OnModuleDestroy {
   }
 
   private async fail(session: RunSession, error: unknown, emit: Emit): Promise<RunOutcome> {
+    if (error instanceof RunTakenOverError) {
+      throw error;
+    }
     if (this.isInterrupted(session)) {
       return this.letGo(session);
+    }
+    if (session.isDelivered) {
+      this.logger.warn(
+        `Run ${session.runId} ditutup tanpa kata penutup dari model: ${String(error)}`,
+      );
+      return this.finish(session, null, emit);
     }
     if (error instanceof RunStopError) {
       return this.stop(session, { reason: error.message, code: error.code }, emit);
@@ -968,13 +1031,14 @@ export class Orchestrator implements OnModuleDestroy {
       errorCode: code,
       errorMessage: message,
       finishedAt: this.runtime.clock(),
+      knownSteps: session.knownSteps,
     });
     emit({
       event: 'run.failed',
       runId: session.runId,
       at: this.now(),
       errorCode: code,
-      errorMessage: ourMessage,
+      errorMessage: error instanceof LlmError ? ourMessage : SERVER_FAULT,
       toolCallCount: session.toolCallCount,
     });
     return { status: 'FAILED', summary: message, toolCallCount: session.toolCallCount };
@@ -1025,7 +1089,7 @@ export class Orchestrator implements OnModuleDestroy {
   }
 
   private async recordModelMessage(session: RunSession, turn: LlmTurnResult): Promise<void> {
-    await this.runs.recordStep({
+    await this.record(session, {
       agentRunId: session.runId,
       sequence: session.nextSequence(),
       type: 'MODEL_MESSAGE',
@@ -1049,6 +1113,14 @@ export class Orchestrator implements OnModuleDestroy {
   private now(): string {
     return this.runtime.clock().toISOString();
   }
+}
+
+function interrupted(session: RunSession): RunOutcome {
+  return {
+    status: 'INTERRUPTED',
+    summary: 'Run terputus dan menunggu dilanjutkan.',
+    toolCallCount: session.toolCallCount,
+  };
 }
 
 /**

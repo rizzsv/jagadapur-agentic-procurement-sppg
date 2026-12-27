@@ -71,6 +71,9 @@ export class RunSession {
   /** What the process had lost when this work began (`ProcessPulse`). */
   public lostMsAtStart = 0;
 
+  /** Steps of this run known to be in the database (`RunTakenOverError`). */
+  public knownSteps = 0;
+
   private sequence = 0;
   private readonly failures = new Map<ToolName, number>();
 
@@ -105,6 +108,7 @@ export class RunSession {
   /** Numbers new steps after the ones an interrupted attempt already stored. */
   public continueSequence(next: number): void {
     this.sequence = next;
+    this.knownSteps = next;
   }
 
   public startActing(plan: AgentPlan): void {
@@ -126,7 +130,7 @@ export class RunSession {
   ): void {
     this.history.push(...replayed.history);
     this.toolCallCount = replayed.toolCallCount;
-    this.sequence = replayed.nextSequence;
+    this.continueSequence(replayed.nextSequence);
     this.acting = true;
 
     for (const { toolName, args, result, isError } of steps) {
@@ -148,6 +152,14 @@ export class RunSession {
   /** The phase the run works in once its plan is accepted. */
   public get phase(): AgentPhase {
     return workingPhase({ gate: this.gate, goal: this.goal });
+  }
+
+  /**
+   * Whether what was approved is in the outbox. Only the closing words are left
+   * then, so nothing that goes wrong may end the run as if it had not happened.
+   */
+  public get isDelivered(): boolean {
+    return this.facts.queued !== null || this.facts.payments !== null;
   }
 
   /** Takes in what a human decided about the pending gate. */

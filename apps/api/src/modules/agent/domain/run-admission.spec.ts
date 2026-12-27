@@ -3,6 +3,8 @@ import { describe, expect, it } from '@jest/globals';
 import {
   aliveSince,
   findAdmissionRefusal,
+  RUN_HEARTBEAT_MS,
+  RUN_LEASE_MS,
   windowStart,
   type RunAdmissionLimits,
 } from './run-admission.js';
@@ -12,7 +14,6 @@ const LIMITS: RunAdmissionLimits = {
   maxConcurrentRuns: 2,
   maxNewRuns: 3,
   newRunsWindowMs: 6 * 3_600_000,
-  maxRunMs: 300_000,
 };
 
 const minutesAgo = (minutes: number): Date => new Date(NOW.getTime() - minutes * 60_000);
@@ -52,7 +53,8 @@ describe('findAdmissionRefusal', () => {
 });
 
 describe('aliveSince', () => {
-  it('should leave a run its whole time limit and a minute before calling it dead', () => {
-    expect(aliveSince(NOW, LIMITS)).toEqual(minutesAgo(6));
+  it('should forgive a few missed heartbeats before calling a run dead', () => {
+    expect(aliveSince(NOW)).toEqual(new Date(NOW.getTime() - RUN_LEASE_MS));
+    expect(RUN_LEASE_MS).toBeGreaterThan(4 * RUN_HEARTBEAT_MS);
   });
 });

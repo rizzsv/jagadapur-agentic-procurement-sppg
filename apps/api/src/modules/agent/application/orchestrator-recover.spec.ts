@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import { MAX_RECOVERIES } from '../domain/limits.js';
 import { LlmError } from '../domain/llm-port.js';
+import { RunTakenOverError } from '../domain/run-admission.js';
 
 import {
   buildHarness,
@@ -155,6 +156,90 @@ describe('orkestrator: run yang terputus', () => {
       expect(turns).toBe(MAX_RECOVERIES);
     },
   );
+
+  const G1_USED = {
+    gate: 'G1',
+    approvalId: 'approval-1',
+    approved: true,
+    reason: null,
+    rejectionCount: 0,
+    usedPayload: {
+      gate: 'G1' as const,
+      periodId: 'period-1',
+      runId: 'run-test-1',
+      ruleConfigVersion: 1,
+      orderCount: 15,
+      grandTotalRupiah: '25776112',
+      complianceVerdict: 'PASS' as const,
+      failedRuleCodes: [],
+      orders: [],
+    },
+  };
+
+  it('menutup COMPLETED tanpa model kalau persetujuannya sudah terpakai, walau sering terputus', async () => {
+    const harness = buildHarness({ turns: [] });
+    for (let cut = 0; cut <= MAX_RECOVERIES; cut += 1) {
+      harness.steps.push({
+        sequence: cut,
+        type: 'OBSERVATION',
+        toolName: null,
+        args: null,
+        result: { jenis: 'DILANJUTKAN' },
+        modelContent: null,
+        isError: false,
+        errorCode: null,
+        model: null,
+        startedAt: null,
+        modelDurationMs: null,
+        quotaWaitMs: null,
+        audit: null,
+      });
+    }
+
+    const outcome = await harness.orchestrator.recover(
+      { ...harness.input, status: 'RUNNING', approval: G1_USED },
+      emitTo(harness),
+    );
+
+    expect(outcome.status).toBe('COMPLETED');
+    expect(outcome.summary).toContain('15 PO masuk antrean kirim ke pemasok, total Rp25.776.112');
+    expect(harness.finished).toMatchObject({ status: 'COMPLETED', phase: 'EXECUTE' });
+    expect(harness.llm.requests).toHaveLength(0);
+    expect(harness.toolCalls).toHaveLength(0);
+  });
+
+  it('tidak menggagalkan run yang PO-nya sudah diantrekan saat model tidak menjawab lagi', async () => {
+    const harness = buildHarness({
+      turns: [textTurn(VALID_PLAN), callTurn('send_purchase_orders')],
+      declared: ['send_purchase_orders'],
+      tools: {
+        send_purchase_orders: ok({
+          queuedCount: 1,
+          totalRupiah: '1000',
+          orders: [{ poId: 'po-1', number: 'PO-1', supplierCode: 'SUP-1', totalRupiah: '1000' }],
+        }),
+      },
+    });
+
+    // The script is empty after the call, which the fake model answers with an error.
+    const outcome = await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    expect(outcome.status).toBe('COMPLETED');
+    expect(outcome.summary).toContain('1 PO masuk antrean kirim ke pemasok');
+    expect(eventNames(harness)).not.toContain('run.failed');
+  });
+
+  it('meninggalkan run yang sudah dilanjutkan proses lain, tanpa menutup atau melepasnya', async () => {
+    const harness = buildHarness({ turns: [textTurn(VALID_PLAN)] });
+    const { runs } = harness.orchestrator as unknown as { runs: { recordStep: unknown } };
+    runs.recordStep = () => Promise.reject(new RunTakenOverError(harness.input.runId));
+
+    const outcome = await harness.orchestrator.run(harness.input, emitTo(harness));
+
+    expect(outcome.status).toBe('INTERRUPTED');
+    expect(harness.finished).toBeNull();
+    expect(harness.released).toBe(false);
+  });
 
   it('memberi tahu keputusan yang belum sempat disampaikan, dan hanya sekali', async () => {
     const approval = {
