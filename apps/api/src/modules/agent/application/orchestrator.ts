@@ -514,7 +514,7 @@ export class Orchestrator implements OnModuleDestroy {
   private async letGo(session: RunSession): Promise<RunOutcome> {
     this.logger.warn(`Run ${session.runId} terputus; dilanjutkan saat stream-nya dibuka lagi.`);
     await this.runs.releaseRun(session.runId, session.knownSteps).catch((error: unknown) => {
-      // The row then looks abandoned by itself a few minutes from now.
+      // The row then looks abandoned by itself in under a minute.
       this.logger.error(`Run ${session.runId} tidak bisa dilepas: ${String(error)}`);
     });
     return interrupted(session);

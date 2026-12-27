@@ -391,6 +391,7 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
       approved: true,
       reason: null,
       rejectionCount: 0,
+      usedPayload: null,
     });
   });
 
