@@ -28,6 +28,8 @@ const RETENTION_MS = 10 * 60 * 1_000;
 @Injectable()
 export class AgentEventBus {
   private readonly streams = new Map<string, ReplaySubject<AgentEvent>>();
+  /** When each stream last had something to say, or else when it was opened. */
+  private readonly activeAt = new Map<string, number>();
 
   // `@Optional()`: a constructor parameter with a default value is still in
   // the decorator's `design:paramtypes`, so without this Nest tries to resolve
@@ -44,6 +46,7 @@ export class AgentEventBus {
   public emit(event: AgentEvent): void {
     const checked = AgentEventSchema.parse(event);
     const stream = this.streamFor(checked.runId);
+    this.activeAt.set(checked.runId, Date.now());
     stream.next(checked);
 
     if (isTerminalAgentEvent(checked)) {
@@ -52,6 +55,7 @@ export class AgentEventBus {
       stream.complete();
       this.clearTimer(() => {
         this.streams.delete(checked.runId);
+        this.activeAt.delete(checked.runId);
       }, RETENTION_MS);
     }
   }
@@ -61,6 +65,11 @@ export class AgentEventBus {
     return this.streamFor(runId).asObservable();
   }
 
+  /** How long this run has had nothing to say, across every panel watching it. */
+  public quietMs(runId: string): number {
+    return Date.now() - (this.activeAt.get(runId) ?? Date.now());
+  }
+
   private streamFor(runId: string): ReplaySubject<AgentEvent> {
     const existing = this.streams.get(runId);
     if (existing !== undefined) {
@@ -68,6 +77,7 @@ export class AgentEventBus {
     }
     const created = new ReplaySubject<AgentEvent>(REPLAY_BUFFER);
     this.streams.set(runId, created);
+    this.activeAt.set(runId, Date.now());
     return created;
   }
 }

@@ -92,7 +92,7 @@ describe('run demo dengan DEMO_AS_OF', () => {
       body: { decision: 'APPROVE', payloadHash },
     });
 
-    app.get(AgentResumeService, { strict: false }).ensureResumed(runId);
+    await app.get(AgentResumeService, { strict: false }).ensureResumed(runId);
 
     // Closing while orders are still going out: what is in hand finishes, the
     // rest waits, and the next process sends it.

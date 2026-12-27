@@ -68,6 +68,8 @@ export class RunSession {
   public reminderCount = 0;
   /** Set once the primary model has failed in this run (KAN-28 decision 7). */
   public useFallback = false;
+  /** What the process had lost when this work began (`ProcessPulse`). */
+  public lostMsAtStart = 0;
 
   private sequence = 0;
   private readonly failures = new Map<ToolName, number>();
@@ -98,6 +100,11 @@ export class RunSession {
     const next = this.sequence;
     this.sequence += 1;
     return next;
+  }
+
+  /** Numbers new steps after the ones an interrupted attempt already stored. */
+  public continueSequence(next: number): void {
+    this.sequence = next;
   }
 
   public startActing(plan: AgentPlan): void {

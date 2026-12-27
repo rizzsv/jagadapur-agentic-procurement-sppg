@@ -190,10 +190,12 @@ export class ApprovalRepository {
    * and asked again has two, and the observation must carry the latest answer.
    * `PENDING` is excluded: there is nothing to tell the model yet, and resuming
    * on a half-signed G4 would let the agent act on one of two approvals.
+   * `CONSUMED` is an approval the run already acted on: one cut off after that
+   * must still know that it was approved.
    */
   public async findLatestDecidedForRun(runId: string): Promise<ApprovalRow | null> {
     return this.prisma.approval.findFirst({
-      where: { runId, status: { in: ['APPROVED', 'REJECTED'] } },
+      where: { runId, status: { in: ['APPROVED', 'CONSUMED', 'REJECTED'] } },
       orderBy: [{ decidedAt: 'desc' }, { id: 'desc' }],
       select: APPROVAL_SELECT,
     });

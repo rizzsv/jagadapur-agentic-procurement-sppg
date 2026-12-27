@@ -193,7 +193,9 @@ Kirim `payloadHash` yang ditampilkan bersama keputusan.
 
 Semua uang adalah **string digit rupiah** dan semua kuantitas string 3 desimal — format, jangan hitung di kartu. Skemanya ada di `@dapurjaga/shared`: `ApprovalDetailSchema`, `ApprovalListSchema`, `ApprovalDecisionRequestSchema`, `ApprovalDecisionResponseSchema`.
 
-**Jawaban keputusan** (`POST /approvals/:id/decision`) mengembalikan `{ approvalId, status, decidedAt, awaitingRoles, runStatus }`. `awaitingRoles` kosong berarti sudah lengkap; untuk G4 ia masih memuat peran kedua. `runStatus` `RESUMABLE` berarti agen akan melanjutkan begitu stream dibuka lagi.
+**Jawaban keputusan** (`POST /approvals/:id/decision`) mengembalikan `{ approvalId, status, decidedAt, awaitingRoles, runStatus }`. `awaitingRoles` kosong berarti sudah lengkap; untuk G4 ia masih memuat peran kedua. `runStatus` `RESUMABLE` berarti agen akan melanjutkan begitu stream dibuka lagi. Stream yang masih terbuka juga cukup: server mengeceknya tiap 5 detik.
+
+**Stream bisa berakhir tanpa event penutup** saat run menunggu persetujuan lebih dari 5 menit, supaya tab yang ditinggal tidak menahan server gratisnya. Itu bukan error: tampilkan status menunggu, dan buka stream lagi saat pengguna kembali atau `runStatus` berubah menjadi `RESUMABLE`.
 
 **Penolakan yang harus ditampilkan apa adanya** (BACKEND.md §3): 403 `SELF_APPROVAL_FORBIDDEN` dan `APPROVAL_ROLE_FORBIDDEN`, 409 `APPROVAL_ALREADY_DECIDED` dan `APPROVAL_CONSUMED`, 410 `APPROVAL_EXPIRED`, 422 `APPROVAL_HASH_MISMATCH` ("muat ulang kartu"), 400 `VALIDATION_ERROR` untuk `REJECT` tanpa alasan.
 

@@ -68,6 +68,16 @@ export interface StopTargetRow {
   sppgId: string;
 }
 
+/** Where a run stands, and how it ended if it did. */
+export interface StreamStateRow {
+  status: AgentRunStatus;
+  phase: AgentPhase;
+  toolCallCount: number;
+  stoppedReason: string | null;
+  errorCode: string | null;
+  finishedAt: Date | null;
+}
+
 export interface ResumeTargetRow {
   runId: string;
   status: AgentRunStatus;
@@ -79,6 +89,8 @@ export interface ResumeTargetRow {
   ruleConfigVersion: number;
   /** The run's own clock, so a resumed run reads the same day it planned for. */
   startedAt: Date;
+  /** When somebody last wrote the row, which tells a live run from an orphan. */
+  updatedAt: Date;
 }
 
 export interface RecordStepInput {
@@ -440,6 +452,7 @@ export class AgentRunRepository implements RecordingSource {
         periodId: true,
         ruleConfigVersion: true,
         startedAt: true,
+        updatedAt: true,
         period: { select: { sppgId: true, sppg: { select: { name: true } } } },
       },
     });
@@ -458,7 +471,49 @@ export class AgentRunRepository implements RecordingSource {
       periodId: run.periodId,
       ruleConfigVersion: run.ruleConfigVersion,
       startedAt: run.startedAt,
+      updatedAt: run.updatedAt,
     };
+  }
+
+  /**
+   * Takes a run to carry on, or says that somebody else just did.
+   *
+   * One conditional update, so of two processes that saw the same row only one
+   * gets it. It also renews `updatedAt`, which is what marks the run as live.
+   */
+  public async claimRun(seen: {
+    runId: string;
+    status: AgentRunStatus;
+    updatedAt: Date;
+  }): Promise<boolean> {
+    const { count } = await this.prisma.agentRun.updateMany({
+      where: { id: seen.runId, status: seen.status, updatedAt: seen.updatedAt },
+      data: { updatedAt: new Date() },
+    });
+    return count === 1;
+  }
+
+  /** Lets go of an interrupted run, so the next open stream may take it at once. */
+  public async releaseRun(runId: string): Promise<void> {
+    await this.prisma.agentRun.updateMany({
+      where: { id: runId, status: { in: ['PLANNING', 'RUNNING'] } },
+      data: { updatedAt: new Date(0) },
+    });
+  }
+
+  /** What the stream needs to know when it opens, and every few seconds after. */
+  public async findStreamState(runId: string): Promise<StreamStateRow | null> {
+    return this.prisma.agentRun.findUnique({
+      where: { id: runId },
+      select: {
+        status: true,
+        phase: true,
+        toolCallCount: true,
+        stoppedReason: true,
+        errorCode: true,
+        finishedAt: true,
+      },
+    });
   }
 
   /**
