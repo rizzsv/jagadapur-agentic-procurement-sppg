@@ -11,6 +11,7 @@ import {
   aliveSince,
   findAdmissionRefusal,
   RunNotAdmittedError,
+  RunTakenOverError,
   windowStart,
   type RunAdmissionLimits,
 } from '../domain/run-admission.js';
@@ -147,6 +148,11 @@ export interface FinishRunInput {
   errorCode: string | null;
   errorMessage: string | null;
   finishedAt: Date;
+  /**
+   * How many steps the loop knows of. More than that in the database means
+   * another process carried the run on, and the ending is no longer this one's.
+   */
+  knownSteps?: number;
 }
 
 @Injectable()
@@ -311,6 +317,14 @@ export class AgentRunRepository implements RecordingSource {
    */
   public async finishRun(input: FinishRunInput): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
+      if (input.knownSteps !== undefined) {
+        const newer = await tx.agentStep.count({
+          where: { agentRunId: input.runId, sequence: { gte: input.knownSteps } },
+        });
+        if (newer > 0) {
+          throw new RunTakenOverError(input.runId);
+        }
+      }
       await tx.agentRun.update({
         where: { id: input.runId },
         data: {
@@ -356,8 +370,23 @@ export class AgentRunRepository implements RecordingSource {
    * chain here: that task adds a `beforeHash`/`afterHash` pair and an
    * `AuditEvent`, and it should be one function to change and not a search
    * through the orchestrator.
+   *
+   * Throws `RunTakenOverError` when this turn is already there: another process
+   * has carried the run on.
    */
   public async recordStep(input: RecordStepInput): Promise<void> {
+    try {
+      await this.writeStep(input);
+    } catch (error) {
+      const { agentRunId, sequence } = input;
+      const taken = await this.prisma.agentStep
+        .count({ where: { agentRunId, sequence } })
+        .catch(() => 0);
+      throw taken > 0 ? new RunTakenOverError(agentRunId) : error;
+    }
+  }
+
+  private async writeStep(input: RecordStepInput): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
       const step = await tx.agentStep.create({
         data: {
@@ -479,7 +508,8 @@ export class AgentRunRepository implements RecordingSource {
    * Takes a run to carry on, or says that somebody else just did.
    *
    * One conditional update, so of two processes that saw the same row only one
-   * gets it. It also renews `updatedAt`, which is what marks the run as live.
+   * gets it. It also renews `updatedAt`, which is what marks the run as live, and
+   * leaves `RESUMABLE` behind, or the next process to look would claim it again.
    */
   public async claimRun(seen: {
     runId: string;
@@ -488,16 +518,39 @@ export class AgentRunRepository implements RecordingSource {
   }): Promise<boolean> {
     const { count } = await this.prisma.agentRun.updateMany({
       where: { id: seen.runId, status: seen.status, updatedAt: seen.updatedAt },
-      data: { updatedAt: new Date() },
+      data: {
+        updatedAt: new Date(),
+        ...(seen.status === 'RESUMABLE' ? { status: 'RUNNING' as const } : {}),
+      },
     });
     return count === 1;
   }
 
-  /** Lets go of an interrupted run, so the next open stream may take it at once. */
-  public async releaseRun(runId: string): Promise<void> {
+  /** The heartbeat of a run being worked on. A released run stays released. */
+  public async renewRun(runId: string): Promise<void> {
     await this.prisma.agentRun.updateMany({
-      where: { id: runId, status: { in: ['PLANNING', 'RUNNING'] } },
-      data: { updatedAt: new Date(0) },
+      where: {
+        id: runId,
+        status: { in: ['PLANNING', 'RUNNING'] },
+        updatedAt: { gt: RELEASED_AT },
+      },
+      data: { updatedAt: new Date() },
+    });
+  }
+
+  /**
+   * Lets go of an interrupted run, so the next open stream may take it at once.
+   *
+   * Not when somebody already did: `knownSteps` is how far this process got.
+   */
+  public async releaseRun(runId: string, knownSteps: number): Promise<void> {
+    await this.prisma.agentRun.updateMany({
+      where: {
+        id: runId,
+        status: { in: ['PLANNING', 'RUNNING'] },
+        steps: { none: { sequence: { gte: knownSteps } } },
+      },
+      data: { updatedAt: RELEASED_AT },
     });
   }
 
@@ -673,6 +726,9 @@ export class AgentRunRepository implements RecordingSource {
   }
 }
 
+/** The `updatedAt` of a run its process let go of. */
+const RELEASED_AT = new Date(0);
+
 /** `pg_advisory_xact_lock` key for starting a run. Any constant nobody else uses. */
 const RUN_ADMISSION_LOCK = 7_270_104;
 
@@ -691,7 +747,7 @@ async function assertAdmitted(
   const activeRuns = await tx.agentRun.count({
     where: {
       status: { in: ['PLANNING', 'RUNNING'] },
-      updatedAt: { gt: aliveSince(now, limits) },
+      updatedAt: { gt: aliveSince(now) },
     },
   });
   const recent = await tx.agentRun.findMany({

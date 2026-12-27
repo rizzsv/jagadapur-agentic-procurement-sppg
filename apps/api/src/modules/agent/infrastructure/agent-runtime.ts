@@ -60,7 +60,6 @@ export class AgentRuntime {
       maxConcurrentRuns: this.config.env.AGENT_MAX_CONCURRENT_RUNS,
       maxNewRuns: this.config.env.AGENT_MAX_NEW_RUNS,
       newRunsWindowMs: this.config.env.AGENT_NEW_RUNS_WINDOW_MINUTES * 60_000,
-      maxRunMs: this.limits.maxRunMs,
     };
   }
 

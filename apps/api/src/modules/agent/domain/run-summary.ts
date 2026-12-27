@@ -17,6 +17,7 @@ import {
   formatRupiah,
   SchedulePaymentResultSchema,
   SendPurchaseOrdersResultSchema,
+  type ApprovalPayload,
   type SchedulePaymentResult,
 } from '@dapurjaga/shared';
 
@@ -88,6 +89,38 @@ export function readQueuedOrders(result: unknown): RunFacts['queued'] {
 export function readQueuedPayments(result: unknown): RunFacts['payments'] {
   const parsed = SchedulePaymentResultSchema.safeParse(result);
   return parsed.success ? { queued: parsed.data, outcomes: [] } : null;
+}
+
+/**
+ * What a used approval put in the outbox, or null for a gate that sends nothing.
+ *
+ * The approval is used up in the transaction that queues, so its signed payload
+ * says what was queued even when the process died before recording the call.
+ */
+export function readUsedApproval(
+  payload: ApprovalPayload | null | undefined,
+): Partial<RunFacts> | null {
+  if (payload?.gate === 'G1') {
+    return {
+      queued: { orderCount: payload.orderCount, totalRupiah: BigInt(payload.grandTotalRupiah) },
+    };
+  }
+  if (payload?.gate === 'G4') {
+    const { invoiceCount, totalRupiah, scheduledFor, invoices } = payload;
+    const payments = invoices.map(({ invoiceId, number, supplierCode, amountRupiah }) => ({
+      invoiceId,
+      invoiceNumber: number,
+      supplierCode,
+      amountRupiah,
+    }));
+    return {
+      payments: {
+        queued: { queuedCount: invoiceCount, totalRupiah, scheduledFor, payments },
+        outcomes: [],
+      },
+    };
+  }
+  return null;
 }
 
 /** "Terkirim" and its like, unless the sentence says it has not happened. */

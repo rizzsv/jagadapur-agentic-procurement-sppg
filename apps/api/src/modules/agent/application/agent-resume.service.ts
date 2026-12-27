@@ -119,13 +119,13 @@ export class AgentResumeService {
     });
   }
 
-  /** `RESUMABLE`, or marked as working for longer than any run is allowed to. */
+  /** `RESUMABLE`, or marked as working while nobody has renewed the row. */
   private isWaitingForUs({ status, updatedAt }: ResumeTargetRow): boolean {
     if (status === 'RESUMABLE') {
       return true;
     }
     const working = status === 'PLANNING' || status === 'RUNNING';
-    return working && updatedAt <= aliveSince(new Date(), this.support.run.runtime.admission);
+    return working && updatedAt <= aliveSince(new Date());
   }
 }
 
