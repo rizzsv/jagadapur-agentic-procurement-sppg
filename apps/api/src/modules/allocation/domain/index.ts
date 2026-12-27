@@ -9,4 +9,5 @@
 
 export { allocate } from './allocate.js';
 export { toAllocationParams } from './params.js';
+export { screenOffers } from './screening.js';
 export type * from './types.js';

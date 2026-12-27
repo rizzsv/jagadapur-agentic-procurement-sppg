@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import {
+  G2PriceComparisonRecordSchema,
   PurchaseOrderLinesSchema,
   RuleCodeSchema,
   RuleResultSchema,
   ComplianceVerdictSchema,
   type ComplianceVerdict,
+  type G2PriceComparisonRecord,
   type RuleCode,
   type RuleResult,
 } from '@dapurjaga/shared';
@@ -35,6 +37,8 @@ export interface ComplianceSnapshot {
   checkedAt: Date | null;
   /** The findings behind `failedRuleCodes`, for a gate whose payload lists them. */
   findings: RuleResult[];
+  /** The prices behind the R1 findings. Empty on checks that predate them. */
+  priceComparisons: G2PriceComparisonRecord[];
   /** The audit sequence number of the check, for a payload built against it. */
   seq: number | null;
   draftHash?: string | undefined;
@@ -62,6 +66,7 @@ const ComplianceEventDataSchema = z.looseObject({
    * rather than a card built from a guess.
    */
   findings: z.array(RuleResultSchema).default([]),
+  priceComparisons: z.array(G2PriceComparisonRecordSchema).default([]),
 });
 
 @Injectable()
@@ -301,13 +306,21 @@ export class ApprovalSourceRepository {
           failedRuleCodes: parsed.data.failedRules,
           checkedAt: row.occurredAt,
           findings: parsed.data.findings,
+          priceComparisons: parsed.data.priceComparisons,
           seq: row.seq,
           draftHash: parsed.data.draftHash,
         };
       }
     }
 
-    return { verdict: null, failedRuleCodes: [], checkedAt: null, findings: [], seq: null };
+    return {
+      verdict: null,
+      failedRuleCodes: [],
+      checkedAt: null,
+      findings: [],
+      priceComparisons: [],
+      seq: null,
+    };
   }
 }
 

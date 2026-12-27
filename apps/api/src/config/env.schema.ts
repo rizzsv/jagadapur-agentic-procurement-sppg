@@ -131,7 +131,8 @@ export const EnvSchema = z
      *
      * `low` by default, because the PRD asks for menu→G1 inside five minutes
      * and a run has eight turns to make. Raise it when a run needs to reason
-     * harder and the clock allows; `minimal` is the floor the model accepts.
+     * harder and the clock allows. `gemini-3.8-flash` takes `low`, `medium` and
+     * `high` only; `minimal` is for the lite models.
      */
     GEMINI_THINKING_LEVEL: z.enum(['minimal', 'low', 'medium', 'high', 'xhigh']).default('low'),
 

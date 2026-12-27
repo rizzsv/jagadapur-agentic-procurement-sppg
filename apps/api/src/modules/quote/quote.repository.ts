@@ -54,8 +54,6 @@ export interface RfqClaimRequest {
   supplierCode: string;
   /** The run's `asOf`: when the suppliers were asked, on the run's own day. */
   askedAt: Date;
-  /** When the audit event says it happened, which is always real time. */
-  occurredAt: Date;
   items: readonly { ingredientId: string; unit: Unit }[];
 }
 
@@ -147,7 +145,7 @@ export class QuoteRepository {
 
         await this.audit.record(tx, {
           sppgId: request.sppgId,
-          occurredAt: request.occurredAt,
+          occurredAt: this.audit.now(),
           actorType: 'AGENT',
           actorId: null,
           actorRole: null,
@@ -233,7 +231,7 @@ export class QuoteRepository {
 
       await this.audit.record(tx, {
         sppgId: request.sppgId,
-        occurredAt: request.occurredAt,
+        occurredAt: this.audit.now(),
         actorType: 'AGENT',
         actorId: null,
         actorRole: null,

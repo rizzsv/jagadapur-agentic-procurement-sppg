@@ -10,8 +10,10 @@ import {
   type ToolFunctionDeclaration,
   type CheckComplianceArgs,
   type ComplianceSummary,
+  type G2PriceComparisonRecord,
   type GoodsReceiptLine,
   type PurchaseOrderLine,
+  type RuleResult,
 } from '@dapurjaga/shared';
 
 import {
@@ -27,14 +29,19 @@ import type { RuleParams } from '../rules/domain/rule-params.js';
 import { RulesService, type ReferencePriceLookup } from '../rules/rules.service.js';
 
 import { draftHash } from '../../common/hashing/draft-hash.js';
-import { ComplianceRepository, type ComplianceMenuDayRow } from './compliance.repository.js';
+import {
+  ComplianceRepository,
+  type ComplianceMenuDayRow,
+  type CompliancePurchaseOrderRow,
+} from './compliance.repository.js';
 import {
   defineTool,
   runFromRegistry,
   type ToolOutcome,
   type ToolRegistryEntry,
 } from './tool-registry.js';
-import { recordedAtOf, type ToolContext } from './domain/context.js';
+import type { ToolContext } from './domain/context.js';
+import { comparePrices, isPriceToWaive } from './domain/price-comparison.js';
 import { ToolError } from './domain/errors.js';
 import { MenuItemsSchema, type MenuItem } from './domain/menu-item.js';
 import { toServiceDate } from './domain/result.js';
@@ -122,16 +129,40 @@ export class ComplianceService {
       sppgId: ctx.sppgId,
       periodId: ctx.periodId,
       runId: ctx.runId,
-      occurredAt: recordedAtOf(ctx),
       phase: args.phase,
       verdict: summary.verdict,
       resultCount: summary.resultCount,
       failedRules: [...new Set(findings.map((finding) => finding.rule))].sort(),
       ruleConfigVersion: ctx.ruleConfigVersion,
       findings,
+      priceComparisons:
+        'orders' in loaded
+          ? await this.comparePrices(findings, {
+              orders: loaded.orders,
+              params: config.params,
+              ctx,
+            })
+          : [],
       ...('draftHash' in loaded ? { draftHash: loaded.draftHash } : {}),
     });
     return summary;
+  }
+
+  /** Read only when there is a price to waive, which most checks have not. */
+  private async comparePrices(
+    findings: readonly RuleResult[],
+    request: {
+      orders: readonly CompliancePurchaseOrderRow[];
+      params: RuleParams;
+      ctx: ToolContext;
+    },
+  ): Promise<G2PriceComparisonRecord[]> {
+    if (!findings.some(isPriceToWaive)) {
+      return [];
+    }
+    const { orders, params, ctx } = request;
+    const stock = await this.repository.findOfferStock(ctx.periodId);
+    return comparePrices({ findings, orders, params, asOf: ctx.asOf, ...stock });
   }
 
   // ------------------------------------------------------------ SOURCE
@@ -140,7 +171,11 @@ export class ComplianceService {
     args: CheckComplianceArgs,
     ctx: ToolContext,
     params: RuleParams,
-  ): Promise<{ input: ComplianceInput; draftHash: string }> {
+  ): Promise<{
+    input: ComplianceInput;
+    draftHash: string;
+    orders: CompliancePurchaseOrderRow[];
+  }> {
     const priceZone = await this.repository.findPriceZone(ctx.sppgId);
     if (priceZone === null) {
       throw new ToolError('PERIOD_NOT_FOUND', `Dapur ${ctx.sppgId} tidak ada`);
@@ -173,6 +208,7 @@ export class ComplianceService {
     const hash = draftHash(orders);
     return {
       draftHash: hash,
+      orders,
       input: {
         phase: 'SOURCE',
         poDrafts,

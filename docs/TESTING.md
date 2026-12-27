@@ -128,6 +128,8 @@ G4 diuji di `modules/outbox/payment.int-spec.ts` dan lewat API di `test/payment-
 - R4 menangkap varian nama listing ("MinyaKita 1L", "minyak goreng minyakita", "LPG-3KG").
 - Pencocokan label memakai **kata utuh**, bukan substring: "bayam" tidak pernah cocok dengan "ayam" dan "abaikan" tidak pernah cocok dengan "ikan", sementara "ayam" tetap cocok sebagai kata pertama (AYAM-KARKAS), kata terakhir (TELUR-AYAM), dan di tengah nama listing.
 - R1 tanpa harga acuan → WARN `NO_REFERENCE_PRICE`, bukan PASS.
+- Kartu G2 (`price-comparison.spec.ts`): selisih rupiah, persen, dan total dari temuan; penawaran lebih murah hanya yang sah dan masih bersisa. Payload dari pemeriksaan tanpa `priceComparisons` tetap menghasilkan hash lama, dan G2-nya tetap berlaku (`approval-gate.int-spec.ts`).
+- Waktu audit: pemeriksaan ulang sesudah G2 tercatat sesudah keputusannya, dan itu juga `checkedAt` kartu G1 (`approval-api.int-spec.ts`).
 - Pengecualian G2 hanya menandai `excepted`, tidak menghapus hasil, tidak merembet ke subjek tetangga, dan tidak berlaku untuk aturan dengan `exceptionAllowed: false`.
 - Determinisme: input sama dengan urutan baris diacak → array hasil identik, urutan dan isi.
 - Tiap verdict punya test: PASS, PASS_WITH_WARNINGS, NEEDS_EXCEPTION, BLOCKED, NOTHING_TO_CHECK — dan BLOCKED mengalahkan NEEDS_EXCEPTION.

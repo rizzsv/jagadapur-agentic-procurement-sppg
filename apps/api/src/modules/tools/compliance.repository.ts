@@ -6,6 +6,7 @@ import {
   RuleCodeSchema,
   RuleSubjectSchema,
   type ApprovedException,
+  type G2PriceComparisonRecord,
   type GoodsReceiptLine,
   type PurchaseOrderLine,
 } from '@dapurjaga/shared';
@@ -19,6 +20,8 @@ import { buildG2Payload } from '../approval/domain/g2-payload.js';
 import type { ToolContext } from './domain/context.js';
 import { AuditService } from '../audit/application/audit.service.js';
 import type { AuditDataValue } from '../audit/domain/event.js';
+import type { PriceComparisonInput } from './domain/price-comparison.js';
+import { ToolsRepository } from './tools.repository.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 /**
@@ -41,7 +44,6 @@ export interface ComplianceAuditInput {
   sppgId: string;
   periodId: string;
   runId: string | null;
-  occurredAt: Date;
   phase: string;
   draftHash?: string;
   verdict: string;
@@ -59,11 +61,15 @@ export interface ComplianceAuditInput {
    * for a reason nobody could explain, or worse, pass for a different finding.
    */
   findings: readonly RuleResult[];
+  /** The prices behind the R1 findings a G2 may waive, for its card. */
+  priceComparisons: readonly G2PriceComparisonRecord[];
 }
 
 export interface CompliancePurchaseOrderRow {
   id: string;
   supplierId: string;
+  supplierCode: string;
+  supplierName: string;
   supplierIsLocal: boolean;
   totalRupiah: bigint;
   lines: PurchaseOrderLine[];
@@ -120,7 +126,7 @@ export class ComplianceRepository {
   public async recordChecked(input: ComplianceAuditInput): Promise<void> {
     await this.audit.recordAlone({
       sppgId: input.sppgId,
-      occurredAt: input.occurredAt,
+      occurredAt: this.audit.now(),
       actorType: 'AGENT',
       actorId: null,
       actorRole: null,
@@ -139,6 +145,9 @@ export class ComplianceRepository {
         failedRules: [...input.failedRules],
         ruleConfigVersion: input.ruleConfigVersion,
         findings: input.findings as unknown as AuditDataValue[],
+        ...(input.priceComparisons.length === 0
+          ? {}
+          : { priceComparisons: input.priceComparisons as unknown as AuditDataValue[] }),
       },
     });
   }
@@ -163,17 +172,47 @@ export class ComplianceRepository {
         supplierId: true,
         totalRupiah: true,
         lines: true,
-        supplier: { select: { isLocal: true } },
+        supplier: { select: { code: true, name: true, isLocal: true } },
       },
     });
 
     return rows.map((row) => ({
       id: row.id,
       supplierId: row.supplierId,
+      supplierCode: row.supplier.code,
+      supplierName: row.supplier.name,
       supplierIsLocal: row.supplier.isLocal,
       totalRupiah: row.totalRupiah,
       lines: PurchaseOrderLinesSchema.parse(row.lines),
     }));
+  }
+
+  /**
+   * The period's quotes, and what its orders already take from each supplier.
+   *
+   * Every order but a cancelled one counts, so an offer is never said to have
+   * more left than the supplier can still deliver.
+   */
+  public async findOfferStock(
+    periodId: string,
+  ): Promise<Pick<PriceComparisonInput, 'quotes' | 'orderedLines'>> {
+    const [quotes, orders] = await Promise.all([
+      new ToolsRepository(this.prisma).findQuotes(periodId, undefined),
+      this.prisma.purchaseOrder.findMany({
+        where: { periodId, status: { not: 'CANCELLED' } },
+        select: { supplierId: true, lines: true },
+      }),
+    ]);
+    return {
+      quotes,
+      orderedLines: orders.flatMap(({ supplierId, lines }) =>
+        PurchaseOrderLinesSchema.parse(lines).map(({ ingredientId, quantity }) => ({
+          supplierId,
+          ingredientId,
+          quantity,
+        })),
+      ),
+    };
   }
 
   /** The period's menu days, for R5, R6 and R10. */
@@ -326,6 +365,7 @@ export class ComplianceRepository {
         verdict: check.verdict,
         reason: parsed.data.exceptions[0]?.requestedReason ?? '',
         findings: check.findings.filter((f) => !f.excepted),
+        priceComparisons: check.priceComparisons,
       });
       if (hashPayload(payload) !== row.payloadHash) continue;
       for (const { rule, subject, finding } of payload.exceptions)

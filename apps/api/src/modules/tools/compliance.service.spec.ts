@@ -107,6 +107,7 @@ function fakeRepository(data: FakeData): ComplianceRepository {
       Promise.resolve(new Map(ids.map((id) => [id, id.replace('ing-', 'KODE-')]))),
     findPriceZone: () => Promise.resolve(data.priceZone === undefined ? 1 : data.priceZone),
     findLocalSupplierIds: () => Promise.resolve(['sup-lokal-1']),
+    findOfferStock: () => Promise.resolve({ quotes: [], orderedLines: [] }),
     findSourceExceptions: () => Promise.resolve([]),
     findApprovedExceptions: () => Promise.resolve([]),
     // The trail is recorded by the repository (T-34); whether the event is

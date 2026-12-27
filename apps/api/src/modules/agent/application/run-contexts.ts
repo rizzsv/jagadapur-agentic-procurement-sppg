@@ -11,12 +11,11 @@ interface RunScope {
 }
 
 /**
- * The two times a run lives in, decided in one place (KAN-45).
+ * The day a run works on, decided in one place (KAN-45).
  *
  * `asOf` is the day in the demo's world: which day the RFQ goes out on, and so
- * what the suppliers answer. `recordedAt` is the real moment the run started,
- * which is what its audit events carry. Without `DEMO_AS_OF` they are the same
- * instant.
+ * what the suppliers answer. Without `DEMO_AS_OF` it is the moment the run
+ * started. It is not when the work happens: audit events read the real clock.
  */
 @Injectable()
 export class RunContexts {
@@ -33,7 +32,6 @@ export class RunContexts {
       sppgId: scope.sppgId,
       periodId: scope.periodId,
       asOf,
-      recordedAt: startedAt,
       ruleConfigVersion: version,
     };
   }
@@ -46,7 +44,6 @@ export class RunContexts {
       sppgId: run.sppgId,
       periodId: run.periodId,
       asOf: this.demoClock.at(run.startedAt),
-      recordedAt: run.startedAt,
       ruleConfigVersion: run.ruleConfigVersion,
       runId: run.runId,
     };

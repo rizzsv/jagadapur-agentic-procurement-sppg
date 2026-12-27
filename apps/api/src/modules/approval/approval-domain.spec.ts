@@ -1,7 +1,9 @@
 import {
   APPROVAL_TTL_HOURS,
   requiredRolesFor,
+  G2ApprovalPayloadSchema,
   type ApprovalStatus,
+  type G2PriceComparison,
   type RuleResult,
 } from '@dapurjaga/shared';
 
@@ -353,6 +355,43 @@ describe('muatan G2', () => {
 
   it('menolak himpunan kosong', () => {
     expect(() => buildG2Payload({ ...INPUT, findings: [] })).toThrow(/Tidak ada temuan/);
+  });
+
+  it('menandatangani selisih harga hitungan kode, terpisah dari alasan agen', () => {
+    const subject = { poDraftId: 'po-1', lineId: 'l1', ingredientCode: 'BERAS-PREMIUM' };
+    const comparison: G2PriceComparison = {
+      supplierCode: 'SUP-MAHAL',
+      supplierName: 'Pemasok mahal',
+      supplierIsLocal: true,
+      quantity: '562.970',
+      unit: 'KG',
+      unitPriceRupiah: '18178',
+      referencePriceRupiah: '14900',
+      referencePriceKind: 'HET',
+      excessRupiah: '3278',
+      excessBasisPoints: '2200',
+      excessTotalRupiah: '1845416',
+      cheaperOffers: [],
+    };
+    const input = { ...INPUT, findings: [finding({ subject })], reason: 'Sedikit di atas HET.' };
+    const built = buildG2Payload({
+      ...input,
+      priceComparisons: [{ poDraftId: 'po-1', lineId: 'l1', comparison }],
+    });
+
+    expect(built.payload.exceptions[0]).toMatchObject({
+      requestedReason: 'Sedikit di atas HET.',
+      priceComparison: comparison,
+    });
+    expect(built.summary).toBe(
+      'G2 · Pengecualian 1 temuan (R1), selisih harga terbesar Rp3.278 (22%)',
+    );
+    expect(G2ApprovalPayloadSchema.parse(built.payload)).toEqual(built.payload);
+
+    // Pemeriksaan dari sebelum field ini ada harus menghasilkan byte yang sama.
+    const legacy = buildG2Payload(input);
+    expect(legacy.payload.exceptions[0]).not.toHaveProperty('priceComparison');
+    expect(hashPayload(legacy.payload)).not.toBe(hashPayload(built.payload));
   });
 
   it('memberi hash berbeda ketika temuannya berbeda', () => {

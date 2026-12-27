@@ -15,6 +15,8 @@ import {
   ApprovalDetailSchema,
   ApprovalListSchema,
   DemoLoginResponseSchema,
+  PurchaseOrderLinesSchema,
+  type G2PayloadException,
   type UserRole,
 } from '@dapurjaga/shared';
 
@@ -379,6 +381,72 @@ describe('endpoint /approvals (T-38)', () => {
   });
 });
 
+/**
+ * Every step carries the moment it happened, not the moment the run started:
+ * the live smoke had a re-check recorded ten minutes before the G2 it followed.
+ */
+async function expectWorkTimes(
+  prisma: PrismaClient,
+  runId: string,
+  beforeDecision: Date,
+): Promise<void> {
+  const run = await prisma.agentRun.findUniqueOrThrow({ where: { id: runId } });
+  const events = await prisma.auditEvent.findMany({
+    where: {
+      runId,
+      action: { in: ['RFQ_DISPATCHED', 'PO_DRAFTS_CREATED', 'COMPLIANCE_CHECKED'] },
+    },
+    orderBy: { seq: 'asc' },
+  });
+  expect(new Set(events.map((event) => event.action)).size).toBe(3);
+  const atRunStart = events.filter((event) => event.occurredAt <= run.startedAt);
+  expect(atRunStart.map((event) => event.action)).toEqual([]);
+
+  const checks = events.filter((event) => event.action === 'COMPLIANCE_CHECKED');
+  expect(Number(checks[0]?.occurredAt)).toBeLessThanOrEqual(Number(beforeDecision));
+  for (const recheck of checks.slice(1)) {
+    expect(Number(recheck.occurredAt)).toBeGreaterThanOrEqual(Number(beforeDecision));
+  }
+}
+
+/** The card's figures against the stored finding, quotes and orders. */
+async function expectPriceComparison(
+  prisma: PrismaClient,
+  { facts, priceComparison }: G2PayloadException,
+): Promise<void> {
+  const excess = Number(facts.unitPriceRupiah) - 14_900;
+  expect(priceComparison).toMatchObject({
+    unitPriceRupiah: facts.unitPriceRupiah,
+    excessRupiah: String(excess),
+    excessBasisPoints: String(Math.round((excess * 10_000) / 14_900)),
+  });
+  const quotes = await prisma.quote.findMany({
+    where: {
+      status: 'RECEIVED',
+      ingredient: { code: 'BERAS-PREMIUM' },
+      period: { sequence: ACTIVE_PERIOD_SEQUENCE },
+    },
+    include: { supplier: true },
+  });
+  const orders = await prisma.purchaseOrder.findMany({
+    where: { period: { sequence: ACTIVE_PERIOD_SEQUENCE }, status: { not: 'CANCELLED' } },
+  });
+  const left = quotes.flatMap((quote) => {
+    const ordered = orders
+      .filter((order) => order.supplierId === quote.supplierId)
+      .flatMap((order) => PurchaseOrderLinesSchema.parse(order.lines))
+      .filter((line) => line.ingredientId === quote.ingredientId)
+      .reduce((total, line) => total + Number(line.quantity), 0);
+    const remaining = Number(quote.quantityAvailable) - ordered;
+    return Number(quote.unitPriceRupiah) < Number(facts.unitPriceRupiah) && remaining > 0.0005
+      ? [`${quote.supplier.code} ${remaining.toFixed(3)}`]
+      : [];
+  });
+  expect(
+    priceComparison?.cheaperOffers.map((o) => `${o.supplierCode} ${o.remainingQuantity}`).sort(),
+  ).toEqual(left.sort());
+}
+
 describe('T-42 G2 melalui API dan stream', () => {
   it.each(['APPROVE', 'REJECT'])('R1 BLOCK → G2 %s', async (decision) => {
     const prisma = createTestPrisma();
@@ -429,6 +497,7 @@ describe('T-42 G2 melalui API dan stream', () => {
         });
         expect(Number(e.facts.unitPriceRupiah)).toBeGreaterThan(14900);
         expect(e.requestedReason).toBe(g2.agentReason);
+        await expectPriceComparison(prisma, e);
       }
       expect(g2.status).toBe('PENDING');
       expect(await prisma.outboxMessage.count()).toBe(0);
@@ -437,6 +506,7 @@ describe('T-42 G2 melalui API dan stream', () => {
         payloadHash: g2.payloadHash,
         reason: 'Uji penawaran beras di atas HAP',
       };
+      const beforeDecision = new Date();
       expect((await post(wrong, path + '/decision', body)).status).toBe(403);
       expect((await post(head, path + '/decision', body)).status).toBe(201);
       expect((await post(head, path + '/decision', body)).status).toBe(409);
@@ -467,10 +537,18 @@ describe('T-42 G2 melalui API dan stream', () => {
       for (const e of payload.exceptions)
         expect(latest.findings).toContainEqual({ ...e.finding, excepted: approved });
       expect((await detail()).context.complianceVerdict).toBe('NEEDS_EXCEPTION');
+      await expectWorkTimes(prisma, runId, beforeDecision);
       const cards = await prisma.approval.findMany({ where: { runId } });
       expect(cards).toHaveLength(approved ? 2 : 1);
       const g1 = cards.find((c) => c.gate === 'G1');
-      if (approved) expect(g1?.status).toBe('PENDING');
+      if (approved) {
+        expect(g1?.status).toBe('PENDING');
+        const recheckedAt = checks[1]?.occurredAt.toISOString();
+        const card = await call(app, '/api/v1/approvals/' + String(g1?.id), {
+          headers: bearer(head),
+        });
+        expect(ApprovalDetailSchema.parse(card.body).context.checkedAt).toBe(recheckedAt);
+      }
       const outbox = await prisma.outboxMessage.count();
       expect(await prisma.purchaseOrder.count({ where: { status: 'SENT' } })).toBe(sentBefore);
       expect(outbox).toBe(0);

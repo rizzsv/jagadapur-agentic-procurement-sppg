@@ -125,7 +125,7 @@ Wajib memuat, urut dari atas:
 1. Gerbang + judul aksi ("G1 · Kirim 15 PO, total Rp27.612.000").
 2. **Akibat kalau disetujui** (satu kalimat).
 3. Ringkasan isi (tabel singkat; detail bisa dibuka).
-4. Aturan gagal + alasan agen (G2) / selisih per baris (G3) / rekening tujuan & status cocok (G4: `payload.invoices[].bankAccountLast4` dan `accountMatches`; `payment` tetap `null` sampai dijadwalkan, dan hanya `SENT` yang berarti diterima simulator).
+4. Aturan gagal + alasan agen (G2; tampilkan selisih dari `exceptions[].priceComparison`, bukan dari kalimat `requestedReason`: `excessRupiah` per satuan, `excessBasisPoints` lewat `formatBasisPoints`, `excessTotalRupiah`, dan `cheaperOffers` dengan sisa jumlahnya; beri tanda kalau `aboveReference`. Field ini opsional: approval lama dan aturan selain R1 tidak memilikinya) / selisih per baris (G3) / rekening tujuan & status cocok (G4: `payload.invoices[].bankAccountLast4` dan `accountMatches`; `payment` tetap `null` sampai dijadwalkan, dan hanya `SENT` yang berarti diterima simulator).
 5. Sidik hash pendek (8 karakter) + waktu kedaluwarsa.
 6. Tombol **Setujui** dan **Tolak** (tolak wajib alasan). Konfirmasi sekali lagi untuk G4.
 
