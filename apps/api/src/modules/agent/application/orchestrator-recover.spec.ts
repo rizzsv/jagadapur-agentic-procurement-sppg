@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
+import { MAX_RECOVERIES } from '../domain/limits.js';
 import { LlmError } from '../domain/llm-port.js';
 
 import {
@@ -125,8 +126,35 @@ describe('orkestrator: run yang terputus', () => {
     );
 
     expect(harness.savedPlan).not.toBeNull();
-    expect(harness.steps[1]?.sequence).toBe(1);
+    expect(harness.steps.map((step) => step.sequence).slice(0, 3)).toEqual([0, 1, 2]);
   });
+
+  it.each(['PLANNING', 'RUNNING'] as const)(
+    'berhenti melanjutkan run %s yang terus diputus, tanpa memanggil model lagi',
+    async (status) => {
+      const harness = buildHarness({
+        turns: [],
+        llm: {
+          generate: () => {
+            turns += 1;
+            harness.lostMs += FROZEN_MS;
+            return Promise.reject(new LlmError('SERVER_ERROR', 'Koneksi terputus.'));
+          },
+        },
+      });
+      let turns = 0;
+      const input = { ...harness.input, status, approval: null };
+
+      for (let cut = 0; cut < MAX_RECOVERIES; cut += 1) {
+        const { status: outcome } = await harness.orchestrator.recover(input, emitTo(harness));
+        expect(outcome).toBe('INTERRUPTED');
+      }
+      const last = await harness.orchestrator.recover(input, emitTo(harness));
+
+      expect(last.status).toBe('STOPPED');
+      expect(turns).toBe(MAX_RECOVERIES);
+    },
+  );
 
   it('memberi tahu keputusan yang belum sempat disampaikan, dan hanya sekali', async () => {
     const approval = {

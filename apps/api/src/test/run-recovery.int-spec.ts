@@ -123,8 +123,8 @@ describe('run yang prosesnya mati di tengah jalan', () => {
     await until(completed, 1);
     second.unsubscribe();
 
-    // Told to go on, and said its closing words again. No tool ran.
-    expect(await prisma.agentStep.count({ where: { agentRunId: runId } })).toBe(steps + 2);
+    // Noted as cut off, told to go on, said its closing words again. No tool ran.
+    expect(await prisma.agentStep.count({ where: { agentRunId: runId } })).toBe(steps + 3);
     expect(await prisma.approval.count({ where: { runId } })).toBe(1);
     expect(await prisma.outboxMessage.count()).toBe(GOLDEN.drafts);
   });

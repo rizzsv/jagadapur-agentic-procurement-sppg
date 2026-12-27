@@ -57,6 +57,14 @@ export const MAX_CLOSING_REMINDERS = 2;
 export const MAX_REPAIR_ROUNDS = 2;
 /** Most times a gate may be asked for again after a rejection (US-2, KAN-28). */
 export const MAX_REPLANS_AFTER_REJECTION = 2;
+/**
+ * Most times a run may be carried on after its process was cut off.
+ *
+ * Closing the panel is enough to cut a run off, and each return pays for a model
+ * turn again. Without this, one admitted run would buy as many as somebody cares
+ * to reopen.
+ */
+export const MAX_RECOVERIES = 10;
 /** Most times the planning turn may be asked again for a valid plan. */
 export const MAX_PLAN_RETRIES = 2;
 /** Most times one model call is retried after 429 or 5xx, per model. */

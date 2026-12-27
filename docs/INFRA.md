@@ -235,7 +235,7 @@ Variable `API_ALWAYS_ON=true` mengganti dua baris pertama dengan `--min 1 --no-c
 | Login | – | Aman selama `JWT_SECRET` tidak diganti |
 
 - **Kapan run yatim diambil.** Langsung, kalau prosesnya sempat melepasnya (dibekukan lalu hidup lagi, atau SIGTERM). Kalau mati mendadak, sesudah 6 menit tanpa tulisan (`AGENT_MAX_RUN_SECONDS` + 60 detik), supaya dua proses tidak mengerjakan run yang sama. Instance yang mati karena sepi selalu sudah lewat 6 menit. Panel yang terbuka mengeceknya tiap 5 detik.
-- **Setiap lanjutan mendapat lima menit baru**, seperti sesudah persetujuan. Batas 40 tool call tetap untuk seluruh run.
+- **Setiap lanjutan mendapat lima menit baru**, seperti sesudah persetujuan. Batas 40 tool call tetap untuk seluruh run, dan run yang terputus lebih dari 10 kali dihentikan, supaya membuka-tutup panel tidak membeli giliran Gemini tanpa batas.
 - **Batas yang tersisa.** Proses yang mati dalam hitungan milidetik antara menandai pemasok sudah ditanyai dan menyimpan jawabannya membuat pemasok itu dianggap diam di hari demo itu. Mati tepat sesudah PO atau pembayaran masuk antrean tetapi sebelum langkahnya tercatat membuat run berakhir `STOPPED`, walau PO atau pembayarannya tetap terkirim satu kali. Tidak ada yang ganda di kedua kasus.
 
 Diuji 27 Des di mesin lokal dengan mode `manual`: panel ditutup di tengah run, proses dibekukan 12 detik atau dimatikan `kill -9`, lalu panel dibuka lagi. Keduanya sampai G1 dengan 15 PO, Rp25.776.112, dan tiap tool sekali. Umur baris run dimajukan 16 menit untuk meniru instance yang mati karena sepi. Dimatikan lagi sesudah G1 disetujui: tepat 15 pesan dan 15 `PO_SENT`. **Belum dicoba di Cloud Run:** seberapa jauh CPU dibatasi, dan apakah koneksi ke Neon dan Gemini selamat sesudah dibekukan.

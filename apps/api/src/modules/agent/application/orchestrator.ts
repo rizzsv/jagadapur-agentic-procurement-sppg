@@ -18,6 +18,7 @@ import {
   MAX_ARGUMENT_RETRIES_PER_STEP,
   MAX_CLOSING_REMINDERS,
   MAX_PLAN_RETRIES,
+  MAX_RECOVERIES,
   MAX_REPLANS_AFTER_REJECTION,
 } from '../domain/limits.js';
 import {
@@ -66,7 +67,7 @@ import {
   PROMPT_VERSION,
 } from '../prompts/system.js';
 
-import { REMINDER_KIND, RunSession, type RunInput } from './run-session.js';
+import { isKind, REMINDER_KIND, RunSession, type RunInput } from './run-session.js';
 
 /**
  * The agent loop (T-32, AI_AGENT.md §2).
@@ -130,6 +131,7 @@ const PAYMENT_POLL_MS = 100;
 
 /** How a stored decision is recognised, and what a run cut off mid-turn is told. */
 const DECISION_KIND = 'KEPUTUSAN_APPROVAL';
+const RECOVERY_KIND = 'DILANJUTKAN';
 const CONTINUE_PROMPT = 'Lanjutkan dari langkah terakhir.';
 
 /** How long a shutdown waits for the runs in hand to be let go of. */
@@ -377,7 +379,7 @@ export class Orchestrator implements OnModuleDestroy {
    */
   public async resume(input: ResumeInput, emit: Emit): Promise<RunOutcome> {
     return this.drive(input, emit, async (session) => {
-      await this.replay(session);
+      this.replay(session, await this.runs.findStepsForResume(input.runId));
       session.decideGate(input.approval);
 
       await this.runs.setStatus(session.runId, transition('RESUMABLE', 'RUNNING'), session.phase);
@@ -396,12 +398,23 @@ export class Orchestrator implements OnModuleDestroy {
    */
   public async recover(input: RecoverInput, emit: Emit): Promise<RunOutcome> {
     return this.drive(input, emit, async (session) => {
-      if (input.status === 'PLANNING') {
-        session.continueSequence((await this.runs.findStepsForResume(input.runId)).length);
+      const stored = await this.runs.findStepsForResume(input.runId);
+      const planning = input.status === 'PLANNING';
+      if (planning) {
+        session.continueSequence(stored.length);
+      } else {
+        this.replay(session, stored);
+      }
+      if (stored.filter((step) => isKind(step, RECOVERY_KIND)).length >= MAX_RECOVERIES) {
+        const reason = `Run terputus lebih dari ${String(MAX_RECOVERIES)} kali dan tidak dilanjutkan lagi. Mulai run baru.`;
+        return this.stop(session, { reason, code: null }, emit);
+      }
+      // For the count only: the model is not told, so its conversation is unchanged.
+      await this.note(session, RECOVERY_KIND, null);
+      if (planning) {
         return this.begin(session, emit);
       }
 
-      const stored = await this.replay(session);
       const { approval } = input;
       if (approval !== null) {
         session.decideGate(approval);
@@ -419,10 +432,8 @@ export class Orchestrator implements OnModuleDestroy {
     });
   }
 
-  private async replay(session: RunSession): Promise<StoredStep[]> {
-    const stored = await this.runs.findStepsForResume(session.runId);
+  private replay(session: RunSession, stored: readonly StoredStep[]): void {
     session.restore(rebuildConversation(stored), stored, this.runtime);
-    return stored;
   }
 
   /** Works on after a decision, unless the decision itself ends the run. */
@@ -789,6 +800,10 @@ export class Orchestrator implements OnModuleDestroy {
    */
   private async tell(session: RunSession, kind: string, content: LlmContent): Promise<void> {
     session.push(content);
+    await this.note(session, kind, content);
+  }
+
+  private async note(session: RunSession, kind: string, content: LlmContent | null): Promise<void> {
     await this.runs.recordStep({
       agentRunId: session.runId,
       sequence: session.nextSequence(),

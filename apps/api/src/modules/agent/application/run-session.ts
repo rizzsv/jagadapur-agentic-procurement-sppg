@@ -137,7 +137,7 @@ export class RunSession {
     const turns = steps.filter((step) => MODEL_STEP_TYPES.includes(step.type));
     this.turnCount = turns.length;
     this.model = turns.at(-1)?.model ?? '';
-    this.reminderCount = steps.filter((step) => isReminder(step)).length;
+    this.reminderCount = steps.filter((step) => isKind(step, REMINDER_KIND)).length;
     this.useFallback = steps.some((step) => isFallbackModel(step.model ?? null, models));
   }
 
@@ -224,14 +224,15 @@ export class RunSession {
   }
 }
 
-function isReminder(step: StoredStep): boolean {
+/** Whether a stored step is this kind of note from the orchestrator. */
+export function isKind(step: StoredStep, kind: string): boolean {
   const { result } = step;
   return (
     step.type === 'OBSERVATION' &&
     typeof result === 'object' &&
     result !== null &&
     'jenis' in result &&
-    result.jenis === REMINDER_KIND
+    result.jenis === kind
   );
 }
 
