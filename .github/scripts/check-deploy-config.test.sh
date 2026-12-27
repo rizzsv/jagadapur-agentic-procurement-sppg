@@ -51,6 +51,9 @@ expect 'batas run diisi' 0 'lengkap' AGENT_MAX_NEW_RUNS=40 AGENT_MAX_NEW_RUNS_PE
 expect 'batas run bukan angka' 1 'AGENT_MAX_NEW_RUNS: harus bilangan bulat 1 sampai 500' AGENT_MAX_NEW_RUNS='dua puluh'
 expect 'batas run di luar rentang' 1 'AGENT_MAX_CONCURRENT_RUNS: harus' AGENT_MAX_CONCURRENT_RUNS=21
 expect 'batas run nol' 1 'AGENT_MAX_NEW_RUNS_PER_IP: harus' AGENT_MAX_NEW_RUNS_PER_IP=0
+expect 'selalu menyala' 0 'lengkap' API_ALWAYS_ON=true
+expect 'selalu menyala dimatikan' 0 'lengkap' API_ALWAYS_ON=false
+expect 'selalu menyala salah tulis' 1 'API_ALWAYS_ON: harus true atau false' API_ALWAYS_ON=ya
 expect 'semua masalah sekaligus' 1 'DIRECT_DATABASE_URL: kosong' GCP_PROJECT_ID= DIRECT_DATABASE_URL=
 
 exit "${failed}"

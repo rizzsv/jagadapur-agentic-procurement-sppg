@@ -25,16 +25,28 @@ Huruf besar seperti `GANTI_PROJECT_ID` adalah teks contoh. Jangan pernah menempe
 
 ## Perkiraan biaya
 
+Servernya dirancang muat di jatah gratis: Cloud Run mati saat tidak ada orang, dan Neon ikut tidur. **Tidak ada yang otomatis berhenti di batas gratis Cloud Run.** Lewat dari situ, pemakaiannya ditagih.
+
 | Layanan | Biaya |
 |---|---|
-| 💰 Cloud Run, 1 vCPU + 512 MiB menyala terus | ±US$1,64 per hari di harga dasar. Singapura Tier 2, jadi lebih mahal. Ada jatah gratis bulanan 240.000 vCPU-detik (±2,8 hari) |
-| 💰 Gemini, `gemini-3.5-flash-lite` | ±US$0,05 per run belanja satu hari. Terburuk 80 run sehari: ±US$4, atau ±US$10 kalau semuanya belanja satu periode penuh (INFRA.md §8) |
-| 💰 Neon | Free hanya cukup 16–17 hari menyala terus. Launch US$0,106 per CU-jam, ±US$0,64 per hari pada 0,25 CU |
-| 💰 Artifact Registry | US$0,10 per GB per bulan di atas 0,5 GB gratis. Satu image ±550 MB sebelum dikompres |
+| Cloud Run | Gratis sampai ±36 jam aktif per bulan (perkiraan, lihat di bawah). Lewat dari itu ±US$0,09–0,13 per jam aktif |
+| Neon Free | US$0. Kalau 100 CU-jam habis, database **berhenti** sampai bulan berikutnya, bukan ditagih |
+| 💰 Gemini, `gemini-3.5-flash-lite` | **Tetap berbayar.** ±US$0,05 per run belanja satu hari. Terburuk 80 run sehari: ±US$4, atau ±US$10 kalau semuanya belanja satu periode penuh (INFRA.md §8) |
+| 💰 Artifact Registry | 0,5 GB pertama gratis, lalu US$0,10 per GB per bulan. Dengan pembersihan di langkah 2, beberapa sen |
+| 💰 Trafik keluar Cloud Run | Jatah gratis 1 GiB hanya untuk Amerika Utara. Yang dikirim di sini teks, jadi beberapa sen |
 | Secret Manager | Gratis sampai 6 versi aktif |
 | GitHub Actions, Vercel Hobby | Gratis |
 
-Terburuk sekitar US$6–12 per hari di harga dasar, jadi 16 hari (4–19 Januari) bisa US$100–200. Tanpa penyalahgunaan sekitar US$2,30 per hari ditambah US$0,05 per run. Keduanya melewati target NFR-8 (±US$30). Cek [kalkulator harga](https://cloud.google.com/products/calculator) untuk angka Singapura sebelum mulai.
+**Kenapa 36 jam dan bukan 50.** Google memberi 180.000 vCPU-detik per bulan per akun billing, yaitu 50 jam, tetapi menghitungnya sebagai potongan senilai harga Tier 1. Singapura Tier 2. Halaman harganya tidak menampilkan angka Tier 2; 36 jam memakai kelipatan 1,4 yang **belum dikonfirmasi**. Cek di [kalkulator harga](https://cloud.google.com/products/calculator).
+
+"Aktif" berarti ada minimal satu panel atau request terbuka. Dua orang bersamaan tetap satu jam. Satu kunjungan sampai G1 memakan ±10 menit, termasuk 5 menit panel yang ditinggal:
+
+| Rentang | Aktif per hari supaya tetap gratis | Kira-kira |
+|---|---|---|
+| 3–19 Januari (17 hari) | ±2,1 jam | 12 kunjungan bergantian |
+| 3–30 Januari (28 hari) | ±1,3 jam | 7 kunjungan bergantian |
+
+Terburuk, kalau selalu ada yang membuka: ±US$2–3 per hari untuk Cloud Run. Akun billing dengan kartu tetap wajib, walau tagihannya nol.
 
 ## 0. Siapkan terminal
 
@@ -58,7 +70,7 @@ export RUNTIME="dapurjaga-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
 
 Jangan ganti `REGION`, `SERVICE`, nama repository `dapurjaga`, nama ketiga secret, atau `dapurjaga-runtime`: `deploy.yml` memakai nama yang sama. Buka terminal baru? Jalankan blok ini lagi.
 
-## 1. 💰 Project, billing, dan API
+## 1. Project, billing, dan API
 
 ```bash
 gcloud auth login
@@ -77,20 +89,21 @@ export PROJECT_NUMBER="$(gcloud projects describe "$PROJECT_ID" --format='value(
 echo "$PROJECT_NUMBER"
 ```
 
-**Pasang peringatan anggaran sekarang.** Mata uangnya harus sama dengan akun billing (`IDR` kalau akunnya rupiah), dan `percent` adalah pecahan: `0.5` berarti 50%.
+**Pasang peringatan anggaran sekarang.** Email pertama datang di 10%, jadi biaya server yang tidak sengaja cepat ketahuan. Mata uangnya harus sama dengan akun billing (`IDR` kalau akunnya rupiah), dan `percent` adalah pecahan: `0.5` berarti 50%.
 
 ```bash
 gcloud billing budgets create \
   --billing-account="$BILLING_ACCOUNT" \
   --display-name="DapurJaga" \
-  --budget-amount=30USD \
+  --budget-amount=10USD \
   --filter-projects="projects/${PROJECT_ID}" \
+  --threshold-rule=percent=0.1 \
   --threshold-rule=percent=0.5 \
   --threshold-rule=percent=0.9 \
   --threshold-rule=percent=1.0,basis=forecasted-spend
 ```
 
-Anggaran hanya mengirim email. Ia **tidak menghentikan** pemakaian.
+Angkanya sudah dipotong jatah gratis. Biaya Gemini ikut terhitung hanya kalau kuncinya dibuat di project ini. Anggaran hanya mengirim email. Ia **tidak menghentikan** pemakaian.
 
 ## 2. Artifact Registry
 
@@ -100,13 +113,26 @@ gcloud artifacts repositories create dapurjaga \
   --description="Image backend DapurJaga"
 ```
 
-## 3. 💰 Neon, database baru khusus demo
+Setiap deploy menambah satu image. Simpan dua yang terbaru saja, supaya rollback masih bisa dan penyimpanannya tidak menumpuk:
+
+```bash
+cat > /tmp/bersihkan-image.json <<'JSON'
+[
+  {"name": "simpan-dua", "action": {"type": "Keep"}, "mostRecentVersions": {"keepCount": 2}},
+  {"name": "hapus-lama", "action": {"type": "Delete"}, "condition": {"tagState": "any", "olderThan": "1d"}}
+]
+JSON
+gcloud artifacts repositories set-cleanup-policies dapurjaga \
+  --location="$REGION" --policy=/tmp/bersihkan-image.json --no-dry-run
+```
+
+## 3. Neon, database baru khusus demo
 
 Di [console.neon.tech](https://console.neon.tech), buat **project baru**. Jangan pakai project `jagadapur` yang sudah ada.
 
 1. Region **AWS Asia Pacific 1 (Singapore)**, Postgres **17**, nama database `dapurjaga`.
 2. Di setelan compute, kunci ukurannya di **0,25 CU** (minimum = maksimum), supaya CU-jam tidak melonjak.
-3. Pilih plan. API membaca database tiap 30 detik, jadi compute tidak pernah tidur: 6 CU-jam per hari. **Free (100 CU-jam per bulan) habis sebelum 19 Januari kalau menyala sejak 1 Januari.** Pakai Launch untuk bulan itu, atau siap berpindah sebelum habis.
+3. Pilih plan **Free**. 100 CU-jam per bulan cukup untuk 400 jam menyala pada 0,25 CU. Neon tidur 5 menit sesudah API berhenti membaca database, jadi 36 jam aktif memakan ±10–25 CU-jam. **Selama API selalu menyala (langkah 13), Neon tidak tidur: 6 CU-jam per hari.**
 4. Buka **Connect** dan catat dua connection string:
 
 | Jenis | Ciri host | Dipakai |
@@ -215,7 +241,7 @@ Batas run punya default, jadi tidak perlu diisi. Untuk menggantinya, lihat langk
 
 `WEB_ORIGINS` sekarang masih berisi teks contoh, jadi langkah ini wajib. Formatnya `https://domain` **tanpa** garis miring di ujung; lebih dari satu dipisah koma.
 
-## 9. 💰🧪 Deploy pertama
+## 9. 🧪 Deploy pertama
 
 ```bash
 gh workflow run deploy.yml --repo "$GITHUB_REPO" --ref main
@@ -368,7 +394,7 @@ gcloud run services update-traffic "$SERVICE" --region "$REGION" --to-latest
 
 ## 13. Selama demo publik
 
-**Deploy, mulai ulang, dan ganti env sama-sama membuat instance baru dan memutus run yang sedang jalan.** Lakukan saat sepi.
+**Deploy, mulai ulang, dan ganti env sama-sama membuat instance baru dan memutus run yang sedang jalan.** Run itu dilanjutkan saat panelnya dibuka lagi, tetapi bisa menunggu sampai 6 menit. Lakukan saat sepi.
 
 Hentikan deploy otomatis sesudah versi final terpasang, supaya merge yang tidak sengaja tidak memutus juri:
 
@@ -394,7 +420,42 @@ gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars=AGENT
 
 Cara yang sama untuk `AGENT_MAX_NEW_RUNS_PER_IP`, misalnya saat banyak juri memakai satu Wi-Fi, `AGENT_MAX_CONCURRENT_RUNS`, dan `AGENT_NEW_RUNS_WINDOW_MINUTES`. Menaikkan batas global menaikkan biaya terburuk sebanding: 40 run per 6 jam berarti dua kali angka di atas. Kembali ke default di deploy berikutnya: `gh variable delete NAMA_VARIABLE --repo "$GITHUB_REPO"`.
 
-Cek harian: `/health`, CU-jam di dashboard Neon, biaya di Billing, dan Error Reporting.
+### Cek jatah gratis, setiap hari
+
+| Apa | Di mana | Bertindak kalau |
+|---|---|---|
+| Jam aktif Cloud Run | Console → Cloud Run → `dapurjaga-api` → **Metrics** → *Billable container instance time*, rentang sejak tanggal 1 | Lewat 25 jam sebelum 19 Januari |
+| Biaya sungguhan | Billing → **Reports**, kelompokkan per SKU | Ada SKU Cloud Run yang tidak nol sesudah potongan |
+| Neon | Dashboard project → **Usage**, CU-jam bulan ini | Lewat 70 |
+| Error | Error Reporting dan `/health` | Ada yang baru |
+
+Jatah Cloud Run dihitung per akun billing, jadi project lain di akun yang sama ikut memakannya. Hitungannya kembali nol setiap awal bulan.
+
+**Kalau hampir habis:** biarkan dan bayar ±US$0,09–0,13 per jam aktif, atau hentikan sementara (langkah 14). Jangan memasang pemantau yang memanggil `/health` terus-menerus: setiap panggilan membangunkan API dan Neon.
+
+### Juri membuka saat API tidur
+
+Pembuka pertama sesudah ±15 menit sepi menunggu API dan Neon bangun. Di mesin lokal API siap dalam ±1 detik; di Cloud Run **belum pernah diukur**, siapkan sampai 10 detik. Sebelum presentasi, buka `$API_URL/api/v1/health` satu menit sebelumnya dan biarkan satu panel run terbuka.
+
+Selama panel run terbuka, agen bekerja. Kalau panel ditutup, run berhenti di tempat dan lanjut saat dibuka lagi. Sesudah 5 menit menunggu persetujuan, stream menutup diri supaya tab yang lupa ditutup tidak menghabiskan jatah.
+
+### 💰 Selalu menyala, untuk hari penjurian atau final
+
+Tanpa cold start, dan run jalan terus walau panelnya ditutup. ±US$1,64 per hari di harga dasar, Singapura lebih mahal, dan Neon ikut menyala terus (6 CU-jam per hari). Nyalakan malam sebelumnya, saat tidak ada run:
+
+```bash
+gh variable set API_ALWAYS_ON --repo "$GITHUB_REPO" --body true     # bertahan di deploy berikutnya
+gcloud run services update "$SERVICE" --region "$REGION" --min=1 --no-cpu-throttling
+```
+
+Kembali ke jatah gratis sesudahnya. **Jangan lupa, ini yang menagih setiap jam:**
+
+```bash
+gh variable delete API_ALWAYS_ON --repo "$GITHUB_REPO"
+gcloud run services update "$SERVICE" --region "$REGION" --min=0 --cpu-throttling
+```
+
+Cek mana yang aktif dengan perintah `gcloud run services describe` di langkah 10: `cpu-throttling: 'false'` berarti selalu menyala. Setelan ini tidak mengubah kode, tetapi sesudah submit baca INFRA.md §6 dulu.
 
 ## 14. Mematikan sesudah 19 Januari
 
@@ -405,10 +466,10 @@ INFRA.md §5 menyarankan aplikasi tetap aktif sampai awarding 30 Januari. Putusk
 ```bash
 gh workflow disable deploy.yml --repo "$GITHUB_REPO"
 gcloud run services update "$SERVICE" --region "$REGION" --scaling=0
-gcloud run services update "$SERVICE" --region "$REGION" --scaling=auto --min=1 --max=1   # menyalakan lagi
+gcloud run services update "$SERVICE" --region "$REGION" --scaling=auto --min=0 --max=1   # menyalakan lagi
 ```
 
-Sesudah itu Neon tertidur sendiri dalam 5 menit. Kalau memakai Launch, turunkan ke Free supaya tagihan berhenti.
+Sesudah itu Neon tertidur sendiri dalam 5 menit.
 
 **⚠️ Hapus permanen.** Simpan dulu cadangan database kalau datanya masih dibutuhkan untuk laporan.
 
