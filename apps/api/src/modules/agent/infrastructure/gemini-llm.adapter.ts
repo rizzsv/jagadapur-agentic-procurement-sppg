@@ -57,7 +57,9 @@ import {
  *  - **A minute's tokens are budgeted before they are sent.** A turn that would
  *    take a model over `GEMINI_INPUT_TPM_BUDGET` waits for room first. The
  *    window is the one thing this adapter remembers, because the quota belongs
- *    to the key and every run spends the same one (KAN-24).
+ *    to the project and every run spends the same one (KAN-24). Requests are
+ *    counted the same way, against `GEMINI_RPM_BUDGET`: Google counts a refused
+ *    request towards the day's quota too, so asking early costs a real turn.
  *  - **A per-minute 429 is waited out, three times a turn at most.** The primary
  *    gets one of those: the fallback has a quota of its own, and asking it
  *    beats waiting a second minute (KAN-43, KAN-24).
@@ -302,17 +304,21 @@ export class GeminiLlmAdapter implements LlmPort {
    * below the real quota, and a refusal costs less than a certain timeout.
    */
   private async waitForRoom(model: string, tokens: number, turn: TurnClock): Promise<void> {
-    const budget = this.config.env.GEMINI_INPUT_TPM_BUDGET;
+    const { GEMINI_INPUT_TPM_BUDGET: budget, GEMINI_RPM_BUDGET: requests } = this.config.env;
     for (;;) {
       const now = this.now();
-      const wait = this.windowOf(model).waitForRoomMs(tokens, budget, now);
+      const forTokens = this.windowOf(model).waitForRoomMs(tokens, budget, now);
+      const forSlot = this.windowOf(model).waitForSlotMs(requests, now);
+      const wait = Math.max(forTokens, forSlot);
       if (wait === 0 || wait >= turn.deadline - now) {
         return;
       }
       await this.pause(
         turn,
         wait,
-        `Anggaran ${String(budget)} token per menit untuk model ${model} hampir habis`,
+        forSlot > forTokens
+          ? `Anggaran ${String(requests)} permintaan per menit untuk model ${model} habis`
+          : `Anggaran ${String(budget)} token per menit untuk model ${model} hampir habis`,
       );
     }
   }

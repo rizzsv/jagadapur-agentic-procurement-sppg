@@ -25,13 +25,13 @@ Huruf besar seperti `GANTI_PROJECT_ID` adalah teks contoh. Jangan pernah menempe
 
 ## Perkiraan biaya
 
-Servernya dirancang muat di jatah gratis: Cloud Run mati saat tidak ada orang, dan Neon ikut tidur. **Tidak ada yang otomatis berhenti di batas gratis Cloud Run.** Lewat dari situ, pemakaiannya ditagih.
+Server dan Gemini dirancang muat di jatah gratis: Cloud Run mati saat tidak ada orang, dan Neon ikut tidur. **Tidak ada yang otomatis berhenti di batas gratis Cloud Run.** Lewat dari situ, pemakaiannya ditagih.
 
 | Layanan | Biaya |
 |---|---|
 | Cloud Run | Gratis sampai ±36 jam aktif per bulan (perkiraan, lihat di bawah). Lewat dari itu ±US$0,09–0,13 per jam aktif |
 | Neon Free | US$0. Kalau 100 CU-jam habis, database **berhenti** sampai bulan berikutnya, bukan ditagih |
-| 💰 Gemini, `gemini-3.5-flash-lite` | **Tetap berbayar.** ±US$0,05 per run belanja satu hari. Terburuk 80 run sehari: ±US$4, atau ±US$10 kalau semuanya belanja satu periode penuh (INFRA.md §8) |
+| Gemini free tier | US$0. Kalau kuota harian habis, run live **gagal** sampai sekitar 15.00 WIB, bukan ditagih (INFRA.md §8) |
 | 💰 Artifact Registry | 0,5 GB pertama gratis, lalu US$0,10 per GB per bulan. Dengan pembersihan di langkah 2, beberapa sen |
 | 💰 Trafik keluar Cloud Run | Jatah gratis 1 GiB hanya untuk Amerika Utara. Yang dikirim di sini teks, jadi beberapa sen |
 | Secret Manager | Gratis sampai 6 versi aktif |
@@ -103,7 +103,7 @@ gcloud billing budgets create \
   --threshold-rule=percent=1.0,basis=forecasted-spend
 ```
 
-Angkanya sudah dipotong jatah gratis. Biaya Gemini ikut terhitung hanya kalau kuncinya dibuat di project ini. Anggaran hanya mengirim email. Ia **tidak menghentikan** pemakaian.
+Angkanya sudah dipotong jatah gratis. Anggaran hanya mengirim email. Ia **tidak menghentikan** pemakaian.
 
 ## 2. Artifact Registry
 
@@ -158,7 +158,15 @@ printf '%s' "$VALUE" | gcloud secrets create dapurjaga-gemini-api-key --replicat
 unset VALUE
 ```
 
-Kunci Gemini dibuat di [Google AI Studio](https://aistudio.google.com/apikey). Billing-nya harus aktif: kuota gratis tidak cukup untuk demo publik. Teks contoh yang diawali `PLACEHOLDER` atau `GANTI` membuat API menolak start.
+**Kunci Gemini harus dari project lain.** Semua project yang tertaut billing mewarisi paket akun billing itu, dan Cloud Run wajib tertaut billing. Kunci yang dibuat di `$PROJECT_ID` bisa menjadi berbayar.
+
+1. Di [Google AI Studio](https://aistudio.google.com/apikey), buat kunci di **project baru**, misalnya `dapurjaga-gemini`. Jangan pilih `$PROJECT_ID` dan jangan tautkan billing ke sana.
+2. Buka [Projects](https://aistudio.google.com/projects). Kolom **Billing Tier** untuk project itu harus gratis.
+3. Buka [Rate limit](https://aistudio.google.com/rate-limit) dan catat angka `gemini-3.5-flash-lite`. Repo ini menganggap 15 permintaan per menit dan 500 per hari, dan itu **belum dikonfirmasi**. Kalau angkanya lebih kecil, turunkan batas di langkah 13 sebelum deploy.
+
+Kuota dihitung per project, jadi jangan pakai kunci dari project yang juga dipakai untuk uji coba tim. Isi prompt di free tier boleh dipakai Google untuk memperbaiki produknya: **hanya data sintetis** (INFRA.md §8).
+
+Teks contoh yang diawali `PLACEHOLDER` atau `GANTI` membuat API menolak start.
 
 ## 5. Service account
 
@@ -342,9 +350,9 @@ done; echo
 
 Log error: `gcloud run services logs read "$SERVICE" --region "$REGION" --limit 50`
 
-## 11. 💰🧪 Uji sampai G1
+## 11. 🧪 Uji sampai G1
 
-Memanggil Gemini sungguhan, ±US$0,05. Run penuh dengan model lite sebagai model utama belum pernah dicoba.
+Memanggil Gemini sungguhan, ±11 permintaan dari kuota harian. Run penuh dengan model lite sebagai model utama belum pernah dicoba.
 
 **Lewat aplikasi:** masuk sebagai Rina (Pengawas Keuangan), mulai run dengan tujuan `Siapkan belanja untuk 4 Januari 2027.`, dan tunggu sampai meminta persetujuan G1. Lalu masuk sebagai Dimas (Kepala SPPG) dan setujui.
 
@@ -407,18 +415,19 @@ Env yang diganti dengan perintah di bawah berlaku sampai deploy berikutnya, yang
 | Perlu | Perintah |
 |---|---|
 | Mulai ulang | `gcloud run services update "$SERVICE" --region "$REGION" --update-labels=restart="$(date +%s)"` |
-| Hentikan biaya Gemini, aplikasi tetap hidup | `gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars=AGENT_MODE=manual` |
+| Kuota harian Gemini habis: jalan tanpa Gemini, tetap sampai G1 | `gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars=AGENT_MODE=manual` |
 | Kembali ke `gemini-3.8-flash` | `gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars=GEMINI_MODEL=gemini-3.8-flash,GEMINI_TIMEOUT_MS=45000` (cadangan tetap lite) |
+| Pakai Gemini lagi sesudah 15.00 WIB | `gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars=AGENT_MODE=live` |
 | Kunci Gemini bocor | Cabut di AI Studio, buat baru, `gcloud secrets versions add dapurjaga-gemini-api-key --data-file=-` seperti langkah 4, lalu **Mulai ulang** |
 
 **Mengubah batas run.** Cek dulu ke aturan lomba kalau sudah submit (INFRA.md §6). Isi variable GitHub supaya nilainya bertahan di deploy berikutnya, lalu terapkan langsung tanpa deploy:
 
 ```bash
-gh variable set AGENT_MAX_NEW_RUNS --repo "$GITHUB_REPO" --body 40
-gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars=AGENT_MAX_NEW_RUNS=40
+gh variable set AGENT_MAX_NEW_RUNS --repo "$GITHUB_REPO" --body 6
+gcloud run services update "$SERVICE" --region "$REGION" --update-env-vars=AGENT_MAX_NEW_RUNS=6
 ```
 
-Cara yang sama untuk `AGENT_MAX_NEW_RUNS_PER_IP`, misalnya saat banyak juri memakai satu Wi-Fi, `AGENT_MAX_CONCURRENT_RUNS`, dan `AGENT_NEW_RUNS_WINDOW_MINUTES`. Menaikkan batas global menaikkan biaya terburuk sebanding: 40 run per 6 jam berarti dua kali angka di atas. Kembali ke default di deploy berikutnya: `gh variable delete NAMA_VARIABLE --repo "$GITHUB_REPO"`.
+Cara yang sama untuk `AGENT_MAX_NEW_RUNS_PER_IP`, misalnya saat banyak juri memakai satu Wi-Fi, `AGENT_MAX_CONCURRENT_RUNS`, `AGENT_NEW_RUNS_WINDOW_MINUTES`, dan `GEMINI_RPM_BUDGET`. Default 10 run per 6 jam berarti paling banyak 40 sehari, dan 500 permintaan cukup untuk 26 sampai 45 run. Menaikkannya membuat kuota harian lebih cepat habis. Kembali ke default di deploy berikutnya: `gh variable delete NAMA_VARIABLE --repo "$GITHUB_REPO"`.
 
 ### Cek jatah gratis, setiap hari
 
@@ -426,6 +435,7 @@ Cara yang sama untuk `AGENT_MAX_NEW_RUNS_PER_IP`, misalnya saat banyak juri mema
 |---|---|---|
 | Jam aktif Cloud Run | Console → Cloud Run → `dapurjaga-api` → **Metrics** → *Billable container instance time*, rentang sejak tanggal 1 | Lewat 25 jam sebelum 19 Januari |
 | Biaya sungguhan | Billing → **Reports**, kelompokkan per SKU | Ada SKU Cloud Run yang tidak nol sesudah potongan |
+| Kuota Gemini | [AI Studio](https://aistudio.google.com/rate-limit), pilih project kuncinya | Lewat 400 permintaan sebelum malam |
 | Neon | Dashboard project → **Usage**, CU-jam bulan ini | Lewat 70 |
 | Error | Error Reporting dan `/health` | Ada yang baru |
 

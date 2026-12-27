@@ -25,6 +25,18 @@ describe('jendela token per menit', () => {
     expect(window.waitForRoomMs(100_000, BUDGET, 25_000)).toBe(45_000);
   });
 
+  it('menahan permintaan yang melewati jumlah per menit, sampai yang terlama keluar', () => {
+    const window = new TokenWindow();
+    window.add(1, 0);
+    window.add(1, 10_000);
+    expect(window.waitForSlotMs(3, 20_000)).toBe(0);
+
+    window.add(1, 20_000);
+    expect(window.waitForSlotMs(3, 25_000)).toBe(35_000);
+    expect(window.waitForSlotMs(2, 25_000)).toBe(45_000);
+    expect(window.waitForSlotMs(3, TOKEN_WINDOW_MS)).toBe(0);
+  });
+
   it('melupakan giliran yang umurnya sudah satu menit', () => {
     const window = new TokenWindow();
     window.add(BUDGET, 0);

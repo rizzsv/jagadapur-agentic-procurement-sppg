@@ -33,9 +33,10 @@ env:
   # repository variable of the same name, so it outlives the next deploy. The
   # defaults are those of apps/api/src/config/env.schema.ts.
   AGENT_MAX_CONCURRENT_RUNS: ${{ vars.AGENT_MAX_CONCURRENT_RUNS || '2' }}
-  AGENT_MAX_NEW_RUNS: ${{ vars.AGENT_MAX_NEW_RUNS || '20' }}
-  AGENT_MAX_NEW_RUNS_PER_IP: ${{ vars.AGENT_MAX_NEW_RUNS_PER_IP || '8' }}
+  AGENT_MAX_NEW_RUNS: ${{ vars.AGENT_MAX_NEW_RUNS || '10' }}
+  AGENT_MAX_NEW_RUNS_PER_IP: ${{ vars.AGENT_MAX_NEW_RUNS_PER_IP || '4' }}
   AGENT_NEW_RUNS_WINDOW_MINUTES: ${{ vars.AGENT_NEW_RUNS_WINDOW_MINUTES || '360' }}
+  GEMINI_RPM_BUDGET: ${{ vars.GEMINI_RPM_BUDGET || '12' }}
 
   # 'true' keeps one instance on around the clock, and is paid for by the hour. For
   # a judging day only: docs/DEPLOY_RUNBOOK.md, step 13.
@@ -175,7 +176,7 @@ jobs:
           ENV_VARS="NODE_ENV=production|COMMIT_SHA=${GITHUB_SHA}|WEB_ORIGINS=${WEB_ORIGINS}"
           ENV_VARS+="|AGENT_MODE=live|DEMO_MODE=true|DEMO_ENDPOINTS=false|DEMO_AS_OF=2027-01-04"
           ENV_VARS+="|GEMINI_MODEL=gemini-3.5-flash-lite|GEMINI_FALLBACK_MODEL=gemini-3.5-flash-lite"
-          ENV_VARS+="|GEMINI_TIMEOUT_MS=20000|TRUST_PROXY_HOPS=1"
+          ENV_VARS+="|GEMINI_TIMEOUT_MS=20000|GEMINI_RPM_BUDGET=${GEMINI_RPM_BUDGET}|TRUST_PROXY_HOPS=1"
           ENV_VARS+="|AGENT_MAX_CONCURRENT_RUNS=${AGENT_MAX_CONCURRENT_RUNS}|AGENT_MAX_NEW_RUNS=${AGENT_MAX_NEW_RUNS}"
           ENV_VARS+="|AGENT_MAX_NEW_RUNS_PER_IP=${AGENT_MAX_NEW_RUNS_PER_IP}|AGENT_NEW_RUNS_WINDOW_MINUTES=${AGENT_NEW_RUNS_WINDOW_MINUTES}"
           if [ "${API_ALWAYS_ON}" = 'true' ]; then

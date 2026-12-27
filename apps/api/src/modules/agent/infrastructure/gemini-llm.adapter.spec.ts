@@ -54,6 +54,7 @@ function envWith(overrides: Partial<Env> = {}): ConfigService {
     GEMINI_THINKING_LEVEL: 'low',
     GEMINI_TIMEOUT_MS: 45_000,
     GEMINI_INPUT_TPM_BUDGET: 200_000,
+    GEMINI_RPM_BUDGET: 12,
     AGENT_MODE: 'live',
     ...overrides,
   } as Env);
@@ -592,6 +593,19 @@ describe('GeminiLlmAdapter menjaga anggaran token per menit (KAN-24)', () => {
     expect(adapter.asked).toHaveLength(3);
   });
 
+  it('menahan permintaan di atas jatah per menit sebelum ditolak, untuk semua run bersama', async () => {
+    const adapter = new ClockedGemini(envWith({ GEMINI_RPM_BUDGET: 3 }), () => answer('ok'));
+
+    // Two runs side by side: the adapter is one, and so is the quota.
+    for (const runId of ['run-a', 'run-b', 'run-a', 'run-b']) {
+      await adapter.generate({ ...REQUEST, run: { ...REQUEST.run, runId } });
+      adapter.advance(1_000);
+    }
+
+    expect(adapter.slept).toEqual([57_000]);
+    expect(adapter.asked).toHaveLength(4);
+  });
+
   it('menghitung tiap model sendiri, karena kuotanya juga per model', async () => {
     const adapter = budgeted();
 
@@ -750,7 +764,7 @@ describe('GeminiLlmAdapter saat kuota habis (KAN-43)', () => {
     );
     await expect(daily.generate(REQUEST)).rejects.toMatchObject({
       message: expect.stringContaining(
-        'Belum menunggu kuota sama sekali; yang habis kuota harian.',
+        'yang habis kuota harian Gemini untuk semua pengunjung demo ini. Kuota kembali tengah malam waktu Pasifik (sekitar 15.00 WIB); mulai run baru sesudah itu.',
       ) as unknown as string,
     });
     expect(daily.asked).toHaveLength(1);

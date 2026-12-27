@@ -117,14 +117,14 @@ export const EnvSchema = z
     AGENT_MAX_RUN_SECONDS: z.coerce.number().int().min(10).max(1_800).default(300),
 
     /**
-     * How many runs may start and work. Anybody may start one and each costs
-     * money, so twenty per window for all visitors together caps what a day of
-     * abuse can spend (INFRA.md §8, `run-admission.ts`), and eight per address
-     * keep one visitor from using up all twenty.
+     * How many runs may start and work. Anybody may start one and all of them
+     * share one daily Gemini quota, so ten per window for all visitors together
+     * spread it over the day (INFRA.md §8, `run-admission.ts`), and four per
+     * address keep one visitor from using up all ten.
      */
     AGENT_MAX_CONCURRENT_RUNS: z.coerce.number().int().min(1).max(20).default(2),
-    AGENT_MAX_NEW_RUNS: z.coerce.number().int().min(1).max(500).default(20),
-    AGENT_MAX_NEW_RUNS_PER_IP: z.coerce.number().int().min(1).max(500).default(8),
+    AGENT_MAX_NEW_RUNS: z.coerce.number().int().min(1).max(500).default(10),
+    AGENT_MAX_NEW_RUNS_PER_IP: z.coerce.number().int().min(1).max(500).default(4),
     AGENT_NEW_RUNS_WINDOW_MINUTES: z.coerce.number().int().min(1).max(1_440).default(360),
     GEMINI_MODEL: z.string().min(1).default('gemini-3.8-flash'),
     GEMINI_FALLBACK_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
@@ -169,6 +169,12 @@ export const EnvSchema = z
      * an estimate until the model reports it.
      */
     GEMINI_INPUT_TPM_BUDGET: z.coerce.number().int().min(1_000).default(200_000),
+    /**
+     * Requests one model may be sent per minute, by every run together. Below the
+     * 15 the free tier is said to allow, because a request that is refused still
+     * counts towards the day's quota (INFRA.md §8).
+     */
+    GEMINI_RPM_BUDGET: z.coerce.number().int().min(1).max(10_000).default(12),
 
     /**
      * Demo logins one address may make per minute. A room of judges behind one

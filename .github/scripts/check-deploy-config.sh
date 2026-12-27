@@ -73,6 +73,7 @@ optional_number AGENT_MAX_CONCURRENT_RUNS 1 20
 optional_number AGENT_MAX_NEW_RUNS 1 500
 optional_number AGENT_MAX_NEW_RUNS_PER_IP 1 500
 optional_number AGENT_NEW_RUNS_WINDOW_MINUTES 1 1440
+optional_number GEMINI_RPM_BUDGET 1 10000
 
 # Anything but these two would quietly choose the free setting, or the paid one.
 if [[ ! "${API_ALWAYS_ON:-false}" =~ ^(true|false)$ ]]; then

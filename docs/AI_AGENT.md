@@ -251,6 +251,7 @@ Prompt disimpan di `apps/api/src/modules/agent/prompts/*.ts`, diberi versi (`PRO
 - **Thought signature:** simpan objek `content` respons model **utuh** di AgentStep dan kirim balik apa adanya. Menyusun ulang dari teks → error 400, terutama saat resume setelah approval.
 - Suhu ±0,2 **[Asumsi]**; seed tetap bila didukung.
 - **Token per menit dianggarkan sebelum dikirim (KAN-24).** Adapter mencatat token input 60 detik terakhir per model. Giliran yang akan melewati `GEMINI_INPUT_TPM_BUDGET` (default 200.000, di bawah kuota gratis 250.000) menunggu sampai muat, kecuali tenggat run lebih dekat. Ukurannya perkiraan karakter/4 sampai model melaporkan angka aslinya, yang di run live sampai 1,5 kali perkiraan. Jendelanya milik adapter, bukan run, karena semua run memakai kuota yang sama.
+- **Permintaan per menit ikut dianggarkan.** `GEMINI_RPM_BUDGET` (default 12) menahan permintaan berikutnya dari semua run sampai ada tempat. Permintaan yang ditolak tetap memakan kuota harian, jadi menunggu dulu lebih murah.
 - **429 kuota per menit ditunggu (KAN-43, KAN-24).** Kalau 429 membawa `retryDelay` atau menyebut kuota per menit, adapter menunggu yang lebih lama antara `retryDelay` dan waktu sampai jendela tokennya kosong (maks. 60 detik sekali tunggu, dan hanya kalau lebih pendek dari sisa waktu run), lalu mencoba model yang sama lagi. Paling banyak 3 kali per giliran: model utama satu kali lalu pindah ke cadangan, karena kuota cadangan terpisah, dan sisanya untuk cadangan. Pesan gagalnya menyebut berapa kali dan berapa lama sudah menunggu. Kuota harian langsung ke cadangan: Google menyertakan `retryDelay` di sana juga, tapi menunggunya tidak mengisi apa-apa. Yang dibaca adalah `quotaId` dan `retryDelay` di badan error, bukan kalimatnya.
 - 429 tanpa keterangan kuota dan `5xx`: langsung ke model cadangan (backoff eksponensial di sana). Kalau itu pun gagal, pakai mode `manual` atau `replay` (§8).
 - **Model cadangan harus beda.** Kalau `GEMINI_FALLBACK_MODEL` sama dengan `GEMINI_MODEL`, aplikasi memberi WARN sekali saat start dan adapter tidak berpura-pura pindah: tunggu kuota maks. 3 kali, coba ulang untuk `5xx`, lalu gagal dengan alasan model itu.
@@ -300,7 +301,7 @@ Semuanya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteru
 
 ## 10. Biaya
 
-±$0,21/run (3.8 Flash, harga mulai 1 Jan 2027) dan ±$0,05/run (3.5 Flash-Lite) **[Hitung, asumsi 12 call, 120k input + 3,6k output token]**. Pasang budget alert begitu billing aktif. Free tier ±20 request/hari tidak cukup untuk uji.
+±$0,21/run (3.8 Flash, harga mulai 1 Jan 2027) dan ±$0,05/run (3.5 Flash-Lite) **[Hitung, asumsi 12 call, 120k input + 3,6k output token]**. Itu harga paket berbayar. Demo memakai free tier: US$0, dengan kuota harian (INFRA.md §8). Jatah gratis 3.8 Flash pernah tercatat ±20 permintaan per hari, tidak cukup untuk uji.
 
 Token masuk per giliran, perkiraan karakter/4 dari model bernaskah (KAN-43). Angka Gemini yang sebenarnya sekitar 1,2–1,4 kali lipatnya, dibandingkan dengan smoke 25 Desember.
 

@@ -1,6 +1,6 @@
 # Infrastruktur, deploy, dan operasional
 
-> PIC: Valeant (backend, DB, secret), Jonathan (Vercel). Langkah deploy dari nol: [DEPLOY_RUNBOOK.md](DEPLOY_RUNBOOK.md). Servernya memakai jatah gratis; yang pasti berbayar hanya Gemini (§8).
+> PIC: Valeant (backend, DB, secret), Jonathan (Vercel). Langkah deploy dari nol: [DEPLOY_RUNBOOK.md](DEPLOY_RUNBOOK.md). Server dan Gemini memakai jatah gratis; batasnya di §8.
 
 ## 1. Topologi
 
@@ -10,7 +10,7 @@
 | Backend | Cloud Run (request-based) | `asia-southeast1` | nol sampai satu instance, CPU hanya selama ada request, timeout 3.600 dtk (§10) |
 | DB | Neon (Postgres 17), project khusus demo | Singapura | Free: 1 GB, 100 CU-jam/bln (§8) |
 | Secret | Secret Manager | – | maks. 6 versi aktif (free) |
-| LLM | Gemini API (billing aktif) | – | budget alert wajib |
+| LLM | Gemini API, free tier | – | project sendiri, terpisah dari Cloud Run dan tanpa billing (§8) |
 | Queue | **Tergantung ADR-004**: tidak ada (A) atau Upstash Redis (B) | – | – |
 | Log | Cloud Logging + Error Reporting | – | log JSON |
 | Repo + CI | GitHub (publik) + GitHub Actions | – | – |
@@ -32,9 +32,10 @@
 | `AGENT_MAX_TOOL_CALLS` | api | tidak | `40` — batas panggilan tool per run |
 | `AGENT_MAX_RUN_SECONDS` | api | tidak | `300` — batas waktu per run |
 | `AGENT_MAX_CONCURRENT_RUNS` | api | tidak | `2` — run yang boleh bekerja bersamaan, untuk semua pengunjung |
-| `AGENT_MAX_NEW_RUNS` | api | tidak | `20` — run baru per jendela, untuk semua pengunjung |
-| `AGENT_MAX_NEW_RUNS_PER_IP` | api | tidak | `8` — run baru per jendela dari satu alamat IP (IPv6: satu jaringan /64). Dihitung di memori |
+| `AGENT_MAX_NEW_RUNS` | api | tidak | `10` — run baru per jendela, untuk semua pengunjung |
+| `AGENT_MAX_NEW_RUNS_PER_IP` | api | tidak | `4` — run baru per jendela dari satu alamat IP (IPv6: satu jaringan /64). Dihitung di memori |
 | `AGENT_NEW_RUNS_WINDOW_MINUTES` | api | tidak | `360` — panjang jendela itu, maksimal 1.440 |
+| `GEMINI_RPM_BUDGET` | api | tidak | `12` — permintaan ke satu model per menit, untuk semua run. Yang melewatinya menunggu dulu. Di bawah 15 yang belum dikonfirmasi (§8) |
 | `DEMO_LOGIN_MAX_PER_MINUTE` | api | tidak | `30` — login demo per alamat IP per menit |
 | `TRUST_PROXY_HOPS` | api | tidak | `0`; `deploy.yml` mengirim `1` untuk Cloud Run. Jumlah proxy tepercaya di depan API, dihitung dari kanan `X-Forwarded-For` |
 | `JWT_SECRET` | api | ya | ≥ 32 karakter. **Wajib di production**; di luar production boleh kosong dan API memakai kunci pengembangan yang bukan rahasia, sambil memperingatkan di log saat boot |
@@ -136,14 +137,15 @@ Auth GitHub → GCP: Workload Identity Federation **[Usulan]**; jangan simpan JS
 
 ### Setelan operasional
 
-Empat batas run ini mengatur pemakaian, bukan cara agen bekerja. Owner mengubahnya lewat **variable GitHub opsional** bernama sama, yang dikirim `deploy.yml` di setiap deploy. Tanpa variable, default di tabel yang dipakai.
+Batas ini mengatur pemakaian, bukan cara agen bekerja. Owner mengubahnya lewat **variable GitHub opsional** bernama sama, yang dikirim `deploy.yml` di setiap deploy. Tanpa variable, default di tabel yang dipakai.
 
 | Variable | Default | Rentang |
 |---|---|---|
 | `AGENT_MAX_CONCURRENT_RUNS` | `2` | 1–20 |
-| `AGENT_MAX_NEW_RUNS` | `20` | 1–500 |
-| `AGENT_MAX_NEW_RUNS_PER_IP` | `8` | 1–500 |
+| `AGENT_MAX_NEW_RUNS` | `10` | 1–500 |
+| `AGENT_MAX_NEW_RUNS_PER_IP` | `4` | 1–500 |
 | `AGENT_NEW_RUNS_WINDOW_MINUTES` | `360` | 1–1.440 |
+| `GEMINI_RPM_BUDGET` | `12` | 1–10.000 |
 
 Nilai di luar rentang menghentikan deploy sebelum apa pun dibangun. Tetapkan nilainya sebelum submit. Perintahnya di DEPLOY_RUNBOOK.md §13.
 
@@ -155,7 +157,7 @@ Satu variable lagi, `API_ALWAYS_ON` (`true` / `false`, default `false`), memilih
 - Log JSON: `traceId`, `runId`, `route`, `status`, `latencyMs`.
 - Error Reporting aktif; cek setiap hari selama jendela juri.
 - AgentStep/AuditEvent = sumber kebenaran untuk perilaku agen.
-- Budget alert GCP (mis. 50% / 90% dari anggaran yang disepakati tim).
+- Budget alert GCP untuk Cloud Run, mulai dari 10% (DEPLOY_RUNBOOK.md §1).
 
 ## 8. Aturan hemat kuota
 
@@ -164,14 +166,27 @@ Satu variable lagi, `API_ALWAYS_ON` (`true` / `false`, default `false`), memilih
 - Satu run live di mesin sendiri: `pnpm --filter @dapurjaga/api agent:smoke`. Tanpa `GEMINI_API_KEY` atau `DATABASE_URL` skripnya melewati dirinya sendiri dengan pesan, bukan stack trace. CI tidak pernah memanggil Gemini.
 - Batas tool call per run, dan batas run untuk semua pengunjung (§2).
 
-**Biaya terburuk Gemini.** Default 20 run per 6 jam berarti paling banyak 80 run sehari, dan hanya kalau orang terus menghabiskan kuotanya. Kalau disalahgunakan, turunkan (DEPLOY_RUNBOOK.md §13).
+**Gemini free tier: US$0, dan yang bisa habis kuotanya.** Kuota dihitung per project, bukan per kunci, dan kembali tengah malam waktu Pasifik (15.00 WIB di bulan Januari). Permintaan yang dijawab error, termasuk 429, **tetap memakan kuota** ([dokumentasi billing](https://aistudio.google.com/docs/billing)).
 
-| 80 run sehari, semuanya | `gemini-3.5-flash-lite` | `gemini-3.8-flash` |
-|---|---|---|
-| belanja satu hari (AI_AGENT.md §10) | ±US$4 per hari | ±US$17 per hari |
-| belanja satu periode penuh, 2–2,5 kali token | ±US$10 per hari | ±US$42 per hari |
+Angka untuk `gemini-3.5-flash-lite` **belum dikonfirmasi**: sumber pihak ketiga menyebut 15 permintaan per menit, 250.000 token input per menit, dan 500 permintaan per hari. Google hanya menampilkannya di [AI Studio](https://aistudio.google.com/rate-limit). Owner harus mengeceknya di sana.
 
-Ini perkiraan, bukan plafon: persetujuan yang ditolak membuat run menyusun ulang dan menambah giliran, sampai 40 tool call per run.
+| Isi run | Permintaan sampai G1 | Sampai selesai | Run per hari dari 500 |
+|---|---|---|---|
+| Belanja satu hari (golden run) | 9 | 11 | 45 |
+| Satu periode penuh, satu putaran perbaikan | 17 | 19 | 26 |
+
+Hitungan itu dari run bernaskah di tes, tanpa coba-ulang; run live dengan model lite belum pernah diukur. Satu giliran yang gagal bisa memakai sampai tiga permintaan.
+
+- **Default 10 run per 6 jam, paling banyak 40 sehari.** Cukup kalau rata-ratanya paling banyak 12 permintaan per run, yaitu kebanyakan belanja satu hari. Kalau mau tetap cukup walau semuanya satu periode penuh, pakai **6** (24 run × 19 = 456).
+- **Per menit.** Dua run bersamaan bisa melewati 15 permintaan. Karena itu adapter menahan permintaan ke-13 sampai ada tempat (`GEMINI_RPM_BUDGET`), bukan menunggu ditolak. Kalau 429 per menit tetap datang, ia ditunggu paling lama 60 detik, tiga kali per giliran.
+- **Kuota harian habis.** Run langsung `FAILED` dengan pesan yang menyebut kapan kuota kembali; tidak ada yang macet atau menunggu. Run yang G1-nya sudah disetujui tetapi PO-nya belum masuk antrean ikut gagal, dan harus diulang dari awal.
+- **Tidak ada cadangan** saat kuota harian habis, karena model utama dan cadangannya sama. Saran: pakai `AGENT_MODE=manual` sampai kuota kembali. Model kedua hanya berguna kalau AI Studio menunjukkan jatah hariannya sendiri yang cukup, dan itu keputusan owner. `gemini-3.8-flash` bukan pilihan bagus: lambat, dan jatah gratisnya pernah tercatat ±20 permintaan per hari (AI_AGENT.md §10).
+
+**Project kunci Gemini harus terpisah dari project Cloud Run.** Cloud Run wajib tertaut billing, dan Google menulis bahwa semua project yang tertaut mewarisi paket akun billing itu, begitu pula kuncinya. Kunci di project yang sama bisa menjadi berbayar.
+
+**Isi prompt dipakai Google.** Untuk layanan gratis, [syarat Gemini API](https://aistudio.google.com/docs/terms) menyebut konten yang dikirim dan jawabannya dipakai "to provide, improve, and develop Google products", dan "human reviewers may read, annotate, and process your API input and output". Kata mereka: "Do not submit sensitive, confidential, or personal information to the Unpaid Services." Jadi **hanya data sintetis**. Tujuan run diketik pengunjung dan ikut terkirim, jadi jangan mengetik data asli di sana. Syarat yang sama mewajibkan layanan berbayar kalau aplikasinya ditawarkan ke pengguna di EEA, Swiss, atau Inggris.
+
+**Catatan kalau nanti naik ke paket berbayar** (perkiraan, 80 run sehari): model lite ±US$0,05 per run belanja satu hari, jadi ±US$4 per hari, atau ±US$10 kalau semuanya satu periode penuh. `gemini-3.8-flash` ±US$17 dan ±US$42.
 
 **Cloud Run ditagih selama ada request yang terbuka.** Jatah gratisnya 180.000 vCPU-detik (50 jam pada 1 vCPU) dan 360.000 GiB-detik per bulan per akun billing, berupa potongan senilai harga Tier 1. Singapura termasuk, tetapi Tier 2, jadi jam gratisnya lebih sedikit: ±36 jam kalau harganya 1,4 kali Tier 1 (belum dikonfirmasi; halaman harga tidak menampilkannya). Perkiraan per hari ada di DEPLOY_RUNBOOK.md.
 
@@ -197,7 +212,8 @@ Render lebih pasti nol rupiah, tetapi juri menunggu satu menit dan agennya jauh 
 |---|---|
 | App lambat pertama kali dibuka | Cold start Cloud Run/Neon → panggil `/health`, tunggu, coba lagi |
 | Gemini 429 kuota per menit | Tidak perlu apa-apa: adapter menunggu (maks. 60 detik sekali tunggu, 3 kali per giliran) lalu mencoba lagi, dan pindah ke model cadangan kalau model utama masih 429. Lama tunggunya di log dan di `AgentStep.quotaWaitMs`. Kalau sering terjadi, turunkan `GEMINI_INPUT_TPM_BUDGET` |
-| Gemini 429 kuota harian, 5xx, atau masih gagal sesudah menunggu | Cek kuota & billing. Untuk demo: `AGENT_MODE=manual`, atau `replay` kalau ada run live yang mencapai G1 |
+| Run `FAILED`, pesannya "kuota harian Gemini … habis" | Semua run live gagal sampai sekitar 15.00 WIB. Sampai saat itu pakai `AGENT_MODE=manual` (DEPLOY_RUNBOOK.md §13): tetap sampai G1, tanpa Gemini |
+| Gemini 5xx, atau masih gagal sesudah menunggu | Cek kuota di AI Studio. Untuk demo: `AGENT_MODE=manual`, atau `replay` kalau ada run live yang mencapai G1 |
 | Replay berhenti `REPLAY_DIVERGED` | Data berubah sejak direkam. Pilih run lain lewat `REPLAY_SOURCE_RUN_ID`, atau pakai `manual` |
 | Data demo berantakan | `POST /demo/reset` atau `pnpm demo:reset` (TESTING.md §5). Jangan saat ada run yang masih jalan |
 | Angka demo beda dari Rp25.776.112, atau run berhenti di R5 / `INFEASIBLE` | Cek `DEMO_AS_OF=2027-01-04`. Baris pertama `agent:smoke` mencetak jam yang dipakai; di API, lihat `asOf` di dashboard |
