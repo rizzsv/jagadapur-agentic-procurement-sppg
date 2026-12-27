@@ -25,6 +25,29 @@ import { createDemoContext, DEMO_GOAL, runDemoGoal } from './demo-app.js';
 import { createTestPrisma, ensureInitialRuleConfig, resetDatabase } from './integration-db.js';
 
 const GOLDEN = { drafts: 15, totalRupiah: 25_776_112n };
+const NO_ORDERS = { orders: 0, suppliers: 0 };
+
+/** The two tools that send something out, and what each leaves behind. */
+const EFFECTS = [
+  {
+    gate: 'G4',
+    goal: `Bayar tagihan ${PAYABLE_INVOICES.matching.number}.`,
+    signers: ['KEPALA_SPPG', 'MITRA'],
+    tool: 'schedule_payment',
+    sentAction: 'PAYMENT_SENT',
+    messages: 1,
+    summary: `${PAYABLE_INVOICES.matching.number}: diterima simulator pembayaran.`,
+  },
+  {
+    gate: 'G1',
+    goal: DEMO_GOAL,
+    signers: ['KEPALA_SPPG'],
+    tool: 'send_purchase_orders',
+    sentAction: 'PO_SENT',
+    messages: GOLDEN.drafts,
+    summary: '15 PO masuk antrean kirim ke pemasok, total Rp25.776.112',
+  },
+] as const;
 
 describe('run yang prosesnya mati di tengah jalan', () => {
   let prisma: PrismaClient;
@@ -46,6 +69,7 @@ describe('run yang prosesnya mati di tengah jalan', () => {
   });
 
   afterEach(async () => {
+    await acceptOutbox();
     await app.close();
   });
 
@@ -133,26 +157,7 @@ describe('run yang prosesnya mati di tengah jalan', () => {
     expect(await prisma.outboxMessage.count()).toBe(GOLDEN.drafts);
   });
 
-  it.each([
-    {
-      gate: 'G4',
-      goal: `Bayar tagihan ${PAYABLE_INVOICES.matching.number}.`,
-      signers: ['KEPALA_SPPG', 'MITRA'],
-      tool: 'schedule_payment',
-      sentAction: 'PAYMENT_SENT',
-      messages: 1,
-      summary: `${PAYABLE_INVOICES.matching.number}: diterima simulator pembayaran.`,
-    },
-    {
-      gate: 'G1',
-      goal: DEMO_GOAL,
-      signers: ['KEPALA_SPPG'],
-      tool: 'send_purchase_orders',
-      sentAction: 'PO_SENT',
-      messages: GOLDEN.drafts,
-      summary: '15 PO masuk antrean kirim ke pemasok, total Rp25.776.112',
-    },
-  ] as const)(
+  it.each(EFFECTS)(
     'should end COMPLETED when killed right after $tool committed ($gate)',
     async ({ goal, signers, tool, sentAction, messages, summary }) => {
       const runId = await openGate(app, goal);
@@ -160,9 +165,12 @@ describe('run yang prosesnya mati di tengah jalan', () => {
       await dieAfterCommitOf(app, tool);
       const doomed = (await app.get(RunStreamService, { strict: false }).open(runId)).subscribe();
       await until(() => prisma.outboxMessage.count({ where: { status: 'PENDING' } }), messages);
+      // What the next process will find: spent, queued, and nothing sent yet.
       expect(await prisma.approval.findFirst({ where: { runId } })).toMatchObject({
         status: 'CONSUMED',
       });
+      expect(await prisma.outboxMessage.count({ where: { status: { not: 'PENDING' } } })).toBe(0);
+      expect(await prisma.auditEvent.count({ where: { action: sentAction } })).toBe(0);
       doomed.unsubscribe();
       await prisma.agentRun.update({ where: { id: runId }, data: { updatedAt: new Date(0) } });
 
@@ -182,12 +190,120 @@ describe('run yang prosesnya mati di tengah jalan', () => {
         const sent = await prisma.auditEvent.findMany({ where: { action: sentAction } });
         expect(sent).toHaveLength(messages);
         expect(new Set(sent.map((event) => event.entityId)).size).toBe(messages);
+        expect(await countOrderedSuppliers()).toEqual(
+          tool === 'send_purchase_orders' ? { orders: messages, suppliers: messages } : NO_ORDERS,
+        );
         expect(await prisma.approval.count({ where: { runId } })).toBe(1);
       } finally {
         await next.close();
       }
     },
   );
+
+  it.each(EFFECTS)(
+    'should undo $tool as a whole when the queue refuses it, and do it once on a new run ($gate)',
+    async ({ gate, goal, signers, tool, sentAction, messages }) => {
+      const runId = await openGate(app, goal);
+      await sign(app, runId, signers);
+      const before = await countWritten();
+      await refuseOutbox();
+
+      const events = await followToEnd(app, runId);
+
+      // Ended, and not as if it had gone out.
+      expect(events.map(({ event }) => event)).not.toContain('run.completed');
+      const failed = await prisma.agentRun.findUniqueOrThrow({ where: { id: runId } });
+      expect(failed).toMatchObject({ status: 'FAILED', errorCode: 'RUN_FAILED' });
+      expect(failed.finishedAt).not.toBeNull();
+      // The panel hears what to do, not what the database said.
+      expect(events.at(-1)).toMatchObject({
+        event: 'run.failed',
+        errorMessage: 'Run gagal karena gangguan di server. Mulai run baru untuk mencoba lagi.',
+      });
+      expect(failed.errorMessage).toContain('antrean uji menolak');
+      // Every write of the transaction is gone, the used approval included.
+      expect(await prisma.approval.findFirst({ where: { runId } })).toMatchObject({
+        status: 'APPROVED',
+        consumedAt: null,
+        consumedByTool: null,
+      });
+      expect(await countWritten()).toEqual(before);
+      expect(await prisma.outboxMessage.count()).toBe(0);
+      expect(
+        await prisma.auditEvent.count({
+          where: {
+            action: {
+              in: [
+                'APPROVAL_CONSUMED',
+                'PO_QUEUED',
+                'PAYMENT_QUEUED',
+                sentAction,
+                'AGENT_RUN_COMPLETED',
+              ],
+            },
+          },
+        }),
+      ).toBe(0);
+
+      // Once the database is well again the ended run stays ended, and a new run
+      // with its own signature is the way through.
+      await acceptOutbox();
+      expect((await followToEnd(app, runId)).at(-1)).toMatchObject({ event: 'run.failed' });
+      expect(await prisma.outboxMessage.count()).toBe(0);
+      const retryId = await openGate(app, goal);
+      await sign(app, retryId, signers);
+      expect((await followToEnd(app, retryId)).at(-1)).toMatchObject({ event: 'run.completed' });
+      await until(() => prisma.outboxMessage.count({ where: { status: 'SENT' } }), messages);
+      expect(await prisma.outboxMessage.count()).toBe(messages);
+      expect(await prisma.auditEvent.count({ where: { action: sentAction } })).toBe(messages);
+      expect(await countOrderedSuppliers()).toEqual(
+        tool === 'send_purchase_orders' ? { orders: messages, suppliers: messages } : NO_ORDERS,
+      );
+      expect(await prisma.approval.count({ where: { gate, status: 'CONSUMED' } })).toBe(1);
+    },
+  );
+
+  /** Fails the queue's insert after the row is written, as late as it can fail. */
+  async function refuseOutbox(): Promise<void> {
+    await prisma.$executeRawUnsafe(
+      `CREATE OR REPLACE FUNCTION uji_tolak_outbox() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN RAISE EXCEPTION 'antrean uji menolak'; END $$`,
+    );
+    await prisma.$executeRawUnsafe(
+      `CREATE TRIGGER uji_tolak_outbox AFTER INSERT ON "OutboxMessage"
+       FOR EACH ROW EXECUTE FUNCTION uji_tolak_outbox()`,
+    );
+  }
+
+  async function acceptOutbox(): Promise<void> {
+    await prisma.$executeRawUnsafe('DROP TRIGGER IF EXISTS uji_tolak_outbox ON "OutboxMessage"');
+    await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS uji_tolak_outbox()');
+  }
+
+  /** The rows the two tools change before they queue. */
+  async function countWritten() {
+    return {
+      drafts: await prisma.purchaseOrder.count({ where: { status: 'DRAFT' } }),
+      payments: await prisma.payment.count(),
+      paidInvoices: await prisma.invoice.count({ where: { status: 'PAID' } }),
+    };
+  }
+
+  /** Orders that went out, and to how many different suppliers. */
+  async function countOrderedSuppliers() {
+    const sent = await prisma.auditEvent.findMany({
+      where: { action: 'PO_SENT' },
+      select: { entityId: true },
+    });
+    const orders = await prisma.purchaseOrder.findMany({
+      where: { id: { in: sent.map(({ entityId }) => entityId) } },
+      select: { supplierId: true },
+    });
+    return {
+      orders: sent.length,
+      suppliers: new Set(orders.map(({ supplierId }) => supplierId)).size,
+    };
+  }
 
   it('should let one of two processes have a RESUMABLE run', async () => {
     const runId = await openGate(app, DEMO_GOAL);

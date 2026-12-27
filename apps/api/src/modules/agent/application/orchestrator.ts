@@ -144,6 +144,9 @@ const DECISION_KIND = 'KEPUTUSAN_APPROVAL';
 const RECOVERY_KIND = 'DILANJUTKAN';
 const CONTINUE_PROMPT = 'Lanjutkan dari langkah terakhir.';
 
+/** What the panel says when the fault is ours: the row and the log keep the cause. */
+const SERVER_FAULT = 'Run gagal karena gangguan di server. Mulai run baru untuk mencoba lagi.';
+
 /** How long a shutdown waits for the runs in hand to be let go of. */
 const SHUTDOWN_WAIT_MS = 5_000;
 
@@ -1035,7 +1038,7 @@ export class Orchestrator implements OnModuleDestroy {
       runId: session.runId,
       at: this.now(),
       errorCode: code,
-      errorMessage: ourMessage,
+      errorMessage: error instanceof LlmError ? ourMessage : SERVER_FAULT,
       toolCallCount: session.toolCallCount,
     });
     return { status: 'FAILED', summary: message, toolCallCount: session.toolCallCount };
