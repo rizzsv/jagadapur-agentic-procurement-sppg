@@ -33,8 +33,18 @@ export function readPaymentTargets(goal: string): string[] | null {
 
 export const isPaymentRun = (goal: string): boolean => readPaymentTargets(goal) !== null;
 
-export const UNNAMED_INVOICES =
+const UNNAMED_INVOICES =
   'Tujuan ini meminta pembayaran tanpa menyebut nomor tagihan. Mulai run baru dengan nomornya, misalnya "Bayar tagihan INV-…".';
+
+/**
+ * Why this goal cannot become a run at all, or null when the model may be asked.
+ *
+ * The one rule for both places that refuse: the API before it writes a run, so
+ * the refusal costs nobody a place, and the loop before its first turn.
+ */
+export function findGoalRefusal(goal: string): string | null {
+  return readPaymentTargets(goal)?.length === 0 ? UNNAMED_INVOICES : null;
+}
 
 const RequestArgsSchema = z.looseObject({
   gate: z.string(),

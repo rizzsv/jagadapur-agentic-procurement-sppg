@@ -395,7 +395,7 @@ export class ApprovalService {
     return {
       gate: approval.gate,
       approvalId: approval.id,
-      approved: approval.status === 'APPROVED',
+      approved: approval.status !== 'REJECTED',
       reason: rejection?.reason ?? null,
       rejectionCount: await this.approvals.countRejected(runId, approval.gate),
     };

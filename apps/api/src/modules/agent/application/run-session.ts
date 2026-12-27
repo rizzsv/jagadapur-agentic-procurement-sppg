@@ -68,6 +68,8 @@ export class RunSession {
   public reminderCount = 0;
   /** Set once the primary model has failed in this run (KAN-28 decision 7). */
   public useFallback = false;
+  /** What the process had lost when this work began (`ProcessPulse`). */
+  public lostMsAtStart = 0;
 
   private sequence = 0;
   private readonly failures = new Map<ToolName, number>();
@@ -100,6 +102,11 @@ export class RunSession {
     return next;
   }
 
+  /** Numbers new steps after the ones an interrupted attempt already stored. */
+  public continueSequence(next: number): void {
+    this.sequence = next;
+  }
+
   public startActing(plan: AgentPlan): void {
     this.plan = plan;
     this.acting = true;
@@ -130,7 +137,7 @@ export class RunSession {
     const turns = steps.filter((step) => MODEL_STEP_TYPES.includes(step.type));
     this.turnCount = turns.length;
     this.model = turns.at(-1)?.model ?? '';
-    this.reminderCount = steps.filter((step) => isReminder(step)).length;
+    this.reminderCount = steps.filter((step) => isKind(step, REMINDER_KIND)).length;
     this.useFallback = steps.some((step) => isFallbackModel(step.model ?? null, models));
   }
 
@@ -217,14 +224,15 @@ export class RunSession {
   }
 }
 
-function isReminder(step: StoredStep): boolean {
+/** Whether a stored step is this kind of note from the orchestrator. */
+export function isKind(step: StoredStep, kind: string): boolean {
   const { result } = step;
   return (
     step.type === 'OBSERVATION' &&
     typeof result === 'object' &&
     result !== null &&
     'jenis' in result &&
-    result.jenis === REMINDER_KIND
+    result.jenis === kind
   );
 }
 

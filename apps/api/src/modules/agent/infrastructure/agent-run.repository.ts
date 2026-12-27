@@ -7,6 +7,13 @@ import type { AuditRecordInput } from '../../audit/domain/event.js';
 import { hashEntity } from '../../audit/domain/hash.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { PaymentOutcome } from '../domain/payment-run.js';
+import {
+  aliveSince,
+  findAdmissionRefusal,
+  RunNotAdmittedError,
+  windowStart,
+  type RunAdmissionLimits,
+} from '../domain/run-admission.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 
 import type { RecordedStep, RecordingSource } from './recorded-llm.js';
@@ -61,6 +68,16 @@ export interface StopTargetRow {
   sppgId: string;
 }
 
+/** Where a run stands, and how it ended if it did. */
+export interface StreamStateRow {
+  status: AgentRunStatus;
+  phase: AgentPhase;
+  toolCallCount: number;
+  stoppedReason: string | null;
+  errorCode: string | null;
+  finishedAt: Date | null;
+}
+
 export interface ResumeTargetRow {
   runId: string;
   status: AgentRunStatus;
@@ -72,6 +89,8 @@ export interface ResumeTargetRow {
   ruleConfigVersion: number;
   /** The run's own clock, so a resumed run reads the same day it planned for. */
   startedAt: Date;
+  /** When somebody last wrote the row, which tells a live run from an orphan. */
+  updatedAt: Date;
 }
 
 export interface RecordStepInput {
@@ -182,9 +201,19 @@ export class AgentRunRepository implements RecordingSource {
    * user's own prose, it is already on `AgentRun.goal`, and copying it into the
    * trail would put free text — the one field an attacker controls — inside a
    * hash that the audit page then renders.
+   *
+   * With `limits`, the run is counted against everybody's before its row is
+   * written, and `RunNotAdmittedError` leaves nothing behind. `POST /agent-runs`
+   * always passes them.
    */
-  public async createRun(input: CreateRunInput): Promise<{ id: string }> {
+  public async createRun(
+    input: CreateRunInput,
+    limits?: RunAdmissionLimits,
+  ): Promise<{ id: string }> {
     return this.prisma.$transaction(async (tx) => {
+      if (limits !== undefined) {
+        await assertAdmitted(tx, limits, input.startedAt);
+      }
       const run = await tx.agentRun.create({
         data: {
           periodId: input.periodId,
@@ -423,6 +452,7 @@ export class AgentRunRepository implements RecordingSource {
         periodId: true,
         ruleConfigVersion: true,
         startedAt: true,
+        updatedAt: true,
         period: { select: { sppgId: true, sppg: { select: { name: true } } } },
       },
     });
@@ -441,7 +471,49 @@ export class AgentRunRepository implements RecordingSource {
       periodId: run.periodId,
       ruleConfigVersion: run.ruleConfigVersion,
       startedAt: run.startedAt,
+      updatedAt: run.updatedAt,
     };
+  }
+
+  /**
+   * Takes a run to carry on, or says that somebody else just did.
+   *
+   * One conditional update, so of two processes that saw the same row only one
+   * gets it. It also renews `updatedAt`, which is what marks the run as live.
+   */
+  public async claimRun(seen: {
+    runId: string;
+    status: AgentRunStatus;
+    updatedAt: Date;
+  }): Promise<boolean> {
+    const { count } = await this.prisma.agentRun.updateMany({
+      where: { id: seen.runId, status: seen.status, updatedAt: seen.updatedAt },
+      data: { updatedAt: new Date() },
+    });
+    return count === 1;
+  }
+
+  /** Lets go of an interrupted run, so the next open stream may take it at once. */
+  public async releaseRun(runId: string): Promise<void> {
+    await this.prisma.agentRun.updateMany({
+      where: { id: runId, status: { in: ['PLANNING', 'RUNNING'] } },
+      data: { updatedAt: new Date(0) },
+    });
+  }
+
+  /** What the stream needs to know when it opens, and every few seconds after. */
+  public async findStreamState(runId: string): Promise<StreamStateRow | null> {
+    return this.prisma.agentRun.findUnique({
+      where: { id: runId },
+      select: {
+        status: true,
+        phase: true,
+        toolCallCount: true,
+        stoppedReason: true,
+        errorCode: true,
+        finishedAt: true,
+      },
+    });
   }
 
   /**
@@ -598,6 +670,44 @@ export class AgentRunRepository implements RecordingSource {
         },
       },
     });
+  }
+}
+
+/** `pg_advisory_xact_lock` key for starting a run. Any constant nobody else uses. */
+const RUN_ADMISSION_LOCK = 7_270_104;
+
+/**
+ * Counts and refuses under a lock held until the new row commits.
+ *
+ * Without the lock, ten requests in the same millisecond would each count the
+ * runs before any of the others had written one, and all ten would start.
+ */
+async function assertAdmitted(
+  tx: Prisma.TransactionClient,
+  limits: RunAdmissionLimits,
+  now: Date,
+): Promise<void> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(${RUN_ADMISSION_LOCK}::bigint)`;
+  const activeRuns = await tx.agentRun.count({
+    where: {
+      status: { in: ['PLANNING', 'RUNNING'] },
+      updatedAt: { gt: aliveSince(now, limits) },
+    },
+  });
+  const recent = await tx.agentRun.findMany({
+    where: { startedAt: { gt: windowStart(now, limits) } },
+    orderBy: { startedAt: 'desc' },
+    take: limits.maxNewRuns,
+    select: { startedAt: true },
+  });
+
+  const refusal = findAdmissionRefusal(
+    { activeRuns, recentStarts: recent.map((run) => run.startedAt) },
+    limits,
+    now,
+  );
+  if (refusal !== null) {
+    throw new RunNotAdmittedError(refusal);
   }
 }
 

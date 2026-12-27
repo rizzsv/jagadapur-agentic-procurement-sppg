@@ -16,6 +16,7 @@ import { AgentRunSupport } from './application/agent-run-support.js';
 import { AgentRunService } from './application/agent-run.service.js';
 import { Orchestrator } from './application/orchestrator.js';
 import { RunContexts } from './application/run-contexts.js';
+import { RunStreamService } from './application/run-stream.service.js';
 import { AgentRunRepository } from './infrastructure/agent-run.repository.js';
 import { AgentRuntime, LLM_PORT } from './infrastructure/agent-runtime.js';
 import { createLlm } from './infrastructure/create-llm.js';
@@ -50,6 +51,7 @@ import { AgentRunController } from './presentation/agent-run.controller.js';
     AgentResumeSupport,
     AgentResumeService,
     AgentRunService,
+    RunStreamService,
     ActiveUserGuard,
   ],
   exports: [AgentRunService, Orchestrator, AgentEventsModule],

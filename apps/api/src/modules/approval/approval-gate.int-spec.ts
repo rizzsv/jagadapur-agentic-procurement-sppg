@@ -662,6 +662,7 @@ describe('gerbang persetujuan di atas Postgres (T-38)', () => {
         model: 'scripted',
         limits: { maxToolCalls: 40, maxRunMs: 300_000 },
         maxRepairRounds: 2,
+        pulse: { lostMs: () => 0 },
       } as unknown as AgentRuntime;
       return { orchestrator: new Orchestrator(runs, tools, runtime), llm };
     }

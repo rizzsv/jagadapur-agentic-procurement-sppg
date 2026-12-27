@@ -103,6 +103,11 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
+      # deploy.yml never runs on a pull request, so the check that guards it is
+      # tested here.
+      - name: Deploy configuration check
+        run: .github/scripts/check-deploy-config.test.sh
+
       # Validates schema syntax and relations only. It opens no connection, so
       # DATABASE_URL may be a placeholder and never a real credential.
       - name: Validate Prisma schema

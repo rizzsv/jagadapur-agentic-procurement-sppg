@@ -14,6 +14,7 @@
     "test:cov": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage",
     "test:int": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config jest.integration.mjs",
     "agent:smoke": "nest build && node dist/scripts/agent-smoke.js",
+    "db:seed-if-empty": "tsx src/scripts/seed-if-empty.ts",
     "demo:reset": "tsx src/scripts/demo-reset.ts",
     "prisma:validate": "prisma validate",
     "prisma:generate": "prisma generate",

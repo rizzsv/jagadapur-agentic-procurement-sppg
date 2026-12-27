@@ -384,15 +384,41 @@ describe('API untuk frontend (KAN-31)', () => {
       // streaming (ADR-005). This asserts the header path works end to end.
       app = await startApp();
       const token = await login(app, 'MITRA');
+      const period = await prisma.period.findFirstOrThrow({ where: { status: 'ACTIVE' } });
+      const user = await prisma.user.findFirstOrThrow({ where: { role: 'PENGAWAS_KEUANGAN' } });
+      const run = await prisma.agentRun.create({
+        data: {
+          periodId: period.id,
+          createdById: user.id,
+          goal: 'Siapkan belanja untuk 4 Januari 2027.',
+          status: 'WAITING_APPROVAL',
+          promptVersion: 'uji',
+          model: 'manual',
+          ruleConfigVersion: 1,
+        },
+      });
 
       const response = await fetch(
-        `http://127.0.0.1:${String(portOf(app))}/api/v1/agent-runs/tidak-ada/stream`,
+        `http://127.0.0.1:${String(portOf(app))}/api/v1/agent-runs/${run.id}/stream`,
         { headers: bearer(token) },
       );
 
       expect(response.status).toBe(200);
       expect(response.headers.get('content-type')).toContain('text/event-stream');
       await response.body?.cancel();
+      // The seed below this file's tests is shared, and it has no runs.
+      await prisma.agentRun.delete({ where: { id: run.id } });
+    });
+
+    it('should answer 404 on the stream of a run that does not exist', async () => {
+      app = await startApp();
+      const token = await login(app, 'MITRA');
+
+      const result = await call(app, '/api/v1/agent-runs/tidak-ada/stream', {
+        headers: bearer(token),
+      });
+
+      expect(result.status).toBe(404);
     });
 
     it('should answer 401 on the stream without a token', async () => {

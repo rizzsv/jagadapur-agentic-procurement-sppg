@@ -122,6 +122,10 @@ export interface Harness {
   input: RunInput;
   /** Milliseconds the fake clock advances per reading. */
   tickMs: number;
+  /** What the process reports as lost; raise it to freeze the run (`ProcessPulse`). */
+  lostMs: number;
+  /** Whether the run was let go of for another process to carry on. */
+  released: boolean;
 }
 
 export interface HarnessOptions {
@@ -162,6 +166,8 @@ export function buildHarness(options: HarnessOptions): Harness {
     finished: null,
     savedPlan: null,
     tickMs: options.tickMs ?? 0,
+    lostMs: 0,
+    released: false,
     input: {
       runId: RUN_ID,
       goal: 'Siapkan belanja untuk 4 Januari 2027.',
@@ -187,6 +193,10 @@ export function buildHarness(options: HarnessOptions): Harness {
     findStepsForResume: jest.fn(async (): Promise<StoredStep[]> => Promise.resolve([...steps])),
     setStatus: jest.fn(async () => Promise.resolve()),
     setModel: jest.fn(async () => Promise.resolve()),
+    releaseRun: jest.fn(async () => {
+      harness.released = true;
+      return Promise.resolve();
+    }),
     finishRun: jest.fn(async (input: Record<string, unknown>) => {
       harness.finished = {
         status: String(input.status),
@@ -246,6 +256,7 @@ export function buildHarness(options: HarnessOptions): Harness {
     fallbackModel: 'gemini-3.5-flash-lite',
     limits: options.limits ?? { maxToolCalls: 40, maxRunMs: 300_000 },
     maxRepairRounds: options.maxRepairRounds ?? MAX_REPAIR_ROUNDS,
+    pulse: { lostMs: () => harness.lostMs },
   } as unknown as AgentRuntime;
 
   harness.orchestrator = new Orchestrator(runs, registry, runtime);

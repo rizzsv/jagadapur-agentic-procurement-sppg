@@ -1,7 +1,7 @@
 /**
- * Input tokens sent to one model in the last minute (KAN-24).
+ * What was sent to one model in the last minute (KAN-24).
  *
- * The free tier counts input tokens per minute and per model. A 429 says the
+ * The free tier counts input tokens and requests per minute and per model. A 429 says the
  * count is already spent; this is what notices beforehand, so the turn waits
  * for room instead of being refused.
  *
@@ -38,6 +38,13 @@ export class TokenWindow {
       wait = spend.at + TOKEN_WINDOW_MS - now;
     }
     return wait;
+  }
+
+  /** How long until one more request stays within this many a minute. */
+  public waitForSlotMs(maxRequests: number, now: number): number {
+    const live = this.liveAt(now);
+    const leaving = live[live.length - maxRequests];
+    return leaving === undefined ? 0 : leaving.at + TOKEN_WINDOW_MS - now;
   }
 
   /** How long until nothing sent so far counts any more. */

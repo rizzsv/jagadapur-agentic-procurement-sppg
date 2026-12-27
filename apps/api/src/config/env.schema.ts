@@ -50,6 +50,11 @@ function unsetWhenEmpty<T extends z.ZodType>(schema: T) {
   return z.preprocess((value) => (value === '' ? undefined : value), schema);
 }
 
+/** Text a setup guide told somebody to replace. Only its start, so no real key matches. */
+function isPlaceholder(value: string | undefined): boolean {
+  return value !== undefined && /^(?:<|placeholder|ganti|isi_)/iu.test(value);
+}
+
 const optionalText = unsetWhenEmpty(z.string().min(1).optional());
 
 /**
@@ -110,6 +115,17 @@ export const EnvSchema = z
      */
     AGENT_MAX_TOOL_CALLS: z.coerce.number().int().min(1).max(200).default(40),
     AGENT_MAX_RUN_SECONDS: z.coerce.number().int().min(10).max(1_800).default(300),
+
+    /**
+     * How many runs may start and work. Anybody may start one and all of them
+     * share one daily Gemini quota, so ten per window for all visitors together
+     * spread it over the day (INFRA.md §8, `run-admission.ts`), and four per
+     * address keep one visitor from using up all ten.
+     */
+    AGENT_MAX_CONCURRENT_RUNS: z.coerce.number().int().min(1).max(20).default(2),
+    AGENT_MAX_NEW_RUNS: z.coerce.number().int().min(1).max(500).default(10),
+    AGENT_MAX_NEW_RUNS_PER_IP: z.coerce.number().int().min(1).max(500).default(4),
+    AGENT_NEW_RUNS_WINDOW_MINUTES: z.coerce.number().int().min(1).max(1_440).default(360),
     GEMINI_MODEL: z.string().min(1).default('gemini-3.8-flash'),
     GEMINI_FALLBACK_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
     /** Needed in `live` only: the other modes never build a Gemini client. */
@@ -154,6 +170,25 @@ export const EnvSchema = z
      * an estimate until the model reports it.
      */
     GEMINI_INPUT_TPM_BUDGET: z.coerce.number().int().min(1_000).default(200_000),
+    /**
+     * Requests one model may be sent per minute, by every run together. Below the
+     * 15 the free tier is said to allow, because a request that is refused still
+     * counts towards the day's quota (INFRA.md §8).
+     */
+    GEMINI_RPM_BUDGET: z.coerce.number().int().min(1).max(10_000).default(12),
+
+    /**
+     * Demo logins one address may make per minute. A room of judges behind one
+     * router shares an address, so this stops a script and not a crowd.
+     */
+    DEMO_LOGIN_MAX_PER_MINUTE: z.coerce.number().int().min(1).max(1_000).default(30),
+
+    /**
+     * Proxies in front of the API that append to `X-Forwarded-For`: 1 on Cloud
+     * Run, 0 where the browser connects directly. Zero by default, because
+     * trusting a proxy that is not there means trusting the caller's own header.
+     */
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
 
     /** At least 32 bytes of randomness (INFRA.md §2). */
     JWT_SECRET: z.string().min(32, 'JWT_SECRET minimal 32 karakter').optional(),
@@ -207,11 +242,26 @@ export const EnvSchema = z
         message: 'JWT_SECRET wajib di production',
       });
     }
+    // Long enough to pass the length check, and known to everybody.
+    if (env.JWT_SECRET === INSECURE_DEV_JWT_SECRET || isPlaceholder(env.JWT_SECRET)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JWT_SECRET'],
+        message: 'JWT_SECRET masih teks contoh atau kunci pengembangan',
+      });
+    }
     if (env.AGENT_MODE === 'live' && env.GEMINI_API_KEY === undefined) {
       ctx.addIssue({
         code: 'custom',
         path: ['GEMINI_API_KEY'],
         message: 'GEMINI_API_KEY wajib saat AGENT_MODE=live',
+      });
+    }
+    if (env.AGENT_MODE === 'live' && isPlaceholder(env.GEMINI_API_KEY)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GEMINI_API_KEY'],
+        message: 'GEMINI_API_KEY masih teks contoh',
       });
     }
   });

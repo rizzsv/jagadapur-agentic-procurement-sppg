@@ -75,6 +75,13 @@ export function quotaWaitMs(
   return wait < clock.remainingMs ? wait : null;
 }
 
+/**
+ * Said to whoever is watching the demo, so it names the way out. Google's day
+ * ends at midnight Pacific time.
+ */
+const DAILY_QUOTA_SPENT =
+  'yang habis kuota harian Gemini untuk semua pengunjung demo ini. Kuota kembali tengah malam waktu Pasifik (sekitar 15.00 WIB); mulai run baru sesudah itu.';
+
 /** What was tried before a quota ended the turn, for whoever reads the failure. */
 export function describeQuotaGiveUp(turn: {
   daily: boolean;
@@ -87,7 +94,7 @@ export function describeQuotaGiveUp(turn: {
       ? 'Belum menunggu kuota sama sekali'
       : `Sudah menunggu kuota ${String(turn.waitCount)} kali, total ${String(Math.ceil(turn.waitedMs / 1_000))} detik`;
   if (turn.daily) {
-    return `${waited}; yang habis kuota harian.`;
+    return `${waited}; ${DAILY_QUOTA_SPENT}`;
   }
   return turn.waitsSpent
     ? `${waited}; batas menunggu per giliran habis.`

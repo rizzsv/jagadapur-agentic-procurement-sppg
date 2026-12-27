@@ -176,7 +176,7 @@ Ringkas di sini, detail di `DECISIONS.md`.
 
 | Kualitas | Taktik |
 |---|---|
-| Keandalan demo | Seed tetap, `demo:reset`, mode rekaman, mode manual, min instance 1 di jendela juri |
+| Keandalan demo | Seed tetap, `demo:reset`, mode rekaman, mode manual, run yang dilanjutkan dari database kalau instance mati |
 | Keamanan aksi | Approval hash, maker-checker, executor-level gate, rekening di-hash |
 | Auditabilitas | AgentStep + AuditEvent append-only, replay |
 | Kemudahan dijelaskan | Satu bahasa (TS), satu DB, satu deployable backend |
@@ -186,5 +186,5 @@ Ringkas di sini, detail di `DECISIONS.md`.
 
 - Satu SPPG per instance data (multi-SPPG di roadmap).
 - Mock menggantikan pemasok/pembayaran/portal sungguhan.
-- Cloud Run request-based: tidak ada kerja latar tanpa request (lihat ADR-004).
+- Paling banyak satu instance Cloud Run, dan CPU-nya hanya ada selama ada request: run berhenti saat panel ditutup dan lanjut saat dibuka lagi (INFRA.md §10).
 - Neon free autosuspend 5 menit → cold start; dipanaskan via `/health` sebelum demo.

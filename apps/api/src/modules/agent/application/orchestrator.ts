@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import type { z } from 'zod';
 import {
   parseAgentPlan,
@@ -12,12 +12,13 @@ import {
 import type { AuditRecordInput } from '../../audit/domain/event.js';
 import { ToolRegistryService } from '../../tools/tool-registry.service.js';
 import { findOpenWork } from '../domain/closing.js';
-import { findGateMisuse, readPaymentTargets, UNNAMED_INVOICES } from '../domain/payment-run.js';
+import { findGateMisuse, findGoalRefusal } from '../domain/payment-run.js';
 import {
   findLimitBreach,
   MAX_ARGUMENT_RETRIES_PER_STEP,
   MAX_CLOSING_REMINDERS,
   MAX_PLAN_RETRIES,
+  MAX_RECOVERIES,
   MAX_REPLANS_AFTER_REJECTION,
 } from '../domain/limits.js';
 import {
@@ -43,7 +44,7 @@ import {
   toUserTextContent,
   type ToolObservation,
 } from '../domain/observation.js';
-import { rebuildConversation } from '../domain/resume.js';
+import { rebuildConversation, type StoredStep } from '../domain/resume.js';
 import { scopeArgsToRun, type ScopedArgs } from '../domain/run-dates.js';
 import { composeRunSummary, type RunFacts } from '../domain/run-summary.js';
 import { transition } from '../domain/run-state.js';
@@ -58,6 +59,7 @@ import {
 import { functionCallNames, isEmptyTurn, unrunCallNames } from '../domain/turn-sequence.js';
 import { AgentRunRepository } from '../infrastructure/agent-run.repository.js';
 import { AgentRuntime } from '../infrastructure/agent-runtime.js';
+import { INTERRUPTED_AFTER_MS } from '../infrastructure/process-pulse.js';
 import {
   buildPlanRetryPrompt,
   FINAL_SUMMARY_PROMPT,
@@ -65,7 +67,7 @@ import {
   PROMPT_VERSION,
 } from '../prompts/system.js';
 
-import { REMINDER_KIND, RunSession, type RunInput } from './run-session.js';
+import { isKind, REMINDER_KIND, RunSession, type RunInput } from './run-session.js';
 
 /**
  * The agent loop (T-32, AI_AGENT.md §2).
@@ -109,9 +111,16 @@ export interface ResumeInput extends RunInput {
   };
 }
 
+/** A run whose process stopped under it, with the last gate a human decided, if any. */
+export interface RecoverInput extends RunInput {
+  status: 'PLANNING' | 'RUNNING';
+  approval: ResumeInput['approval'] | null;
+}
+
 /** Where the run got to, for the caller that started it. */
 export interface RunOutcome {
-  status: 'COMPLETED' | 'FAILED' | 'STOPPED' | 'WAITING_APPROVAL';
+  /** `INTERRUPTED`: this process let go of it, and the next open stream carries it on. */
+  status: 'COMPLETED' | 'FAILED' | 'STOPPED' | 'WAITING_APPROVAL' | 'INTERRUPTED';
   summary: string;
   toolCallCount: number;
 }
@@ -119,6 +128,14 @@ export interface RunOutcome {
 /** How long a closing payment run waits for its payments: three seconds. */
 const PAYMENT_POLLS = 30;
 const PAYMENT_POLL_MS = 100;
+
+/** How a stored decision is recognised, and what a run cut off mid-turn is told. */
+const DECISION_KIND = 'KEPUTUSAN_APPROVAL';
+const RECOVERY_KIND = 'DILANJUTKAN';
+const CONTINUE_PROMPT = 'Lanjutkan dari langkah terakhir.';
+
+/** How long a shutdown waits for the runs in hand to be let go of. */
+const SHUTDOWN_WAIT_MS = 5_000;
 
 type Emit = (event: AgentEvent) => void;
 
@@ -153,9 +170,19 @@ function turnCost(turn: LlmTurnResult, session: RunSession) {
   };
 }
 
+/** Whether the model already heard about this decision before the run was cut off. */
+function wasTold(steps: readonly StoredStep[], approvalId: string): boolean {
+  return steps.some(
+    ({ type, modelContent }) =>
+      type === 'OBSERVATION' && JSON.stringify(modelContent).includes(approvalId),
+  );
+}
+
 @Injectable()
-export class Orchestrator {
+export class Orchestrator implements OnModuleDestroy {
   private readonly logger = new Logger(Orchestrator.name);
+  /** Runs this process is working on right now. */
+  private readonly driving = new Map<string, Promise<RunOutcome>>();
 
   public constructor(
     private readonly runs: AgentRunRepository,
@@ -172,27 +199,64 @@ export class Orchestrator {
    * leave a run `RUNNING` for ever with nobody to tell.
    */
   public async run(input: RunInput, emit: Emit): Promise<RunOutcome> {
+    return this.drive(input, emit, (session) => this.begin(session, emit));
+  }
+
+  /** Whether this process is working on the run, as against only its row saying so. */
+  public isDriving(runId: string): boolean {
+    return this.driving.has(runId);
+  }
+
+  /**
+   * Lets every run go at its next step, while the database is still connected.
+   *
+   * Bounded, because Cloud Run kills the process ten seconds after `SIGTERM`. A
+   * run that does not make it, one waiting on the model, is taken over later.
+   */
+  public async onModuleDestroy(): Promise<void> {
+    this.runtime.pulse.stop();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SHUTDOWN_WAIT_MS);
+    });
+    await Promise.race([Promise.allSettled(this.driving.values()), deadline]);
+    clearTimeout(timer);
+  }
+
+  private async drive(
+    input: RunInput,
+    emit: Emit,
+    work: (session: RunSession) => Promise<RunOutcome>,
+  ): Promise<RunOutcome> {
     const session = new RunSession(input, this.runtime.clock());
+    session.lostMsAtStart = this.runtime.pulse.lostMs();
+    const outcome = work(session).catch((error: unknown) => this.fail(session, error, emit));
+    this.driving.set(input.runId, outcome);
     try {
-      if (readPaymentTargets(input.goal)?.length === 0) {
-        return await this.stop(session, { reason: UNNAMED_INVOICES, code: null }, emit);
-      }
-      const plan = await this.plan(session, emit);
-      await this.runs.setStatus(session.runId, transition('PLANNING', 'RUNNING'), session.phase);
-      session.startActing(plan);
-      // The turn that made the first live run possible at all.
-      //
-      // `plan()` leaves the history ending with the model's own plan text, and
-      // the next request would have been sent exactly like that: no new user
-      // turn, nothing to answer. Gemini replies `400`, the run fails with
-      // `INVALID_REQUEST` after two minutes of planning, and no test noticed
-      // for weeks because `ScriptedLlm` answered anyway (KAN-21, AI_AGENT.md
-      // §6). The replay in `rebuildConversation` puts the same turn back.
-      session.push(planAcceptedTurn());
-      return await this.act(session, emit);
-    } catch (error) {
-      return this.fail(session, error, emit);
+      return await outcome;
+    } finally {
+      this.driving.delete(input.runId);
     }
+  }
+
+  private async begin(session: RunSession, emit: Emit): Promise<RunOutcome> {
+    const refusal = findGoalRefusal(session.goal);
+    if (refusal !== null) {
+      return await this.stop(session, { reason: refusal, code: null }, emit);
+    }
+    const plan = await this.plan(session, emit);
+    await this.runs.setStatus(session.runId, transition('PLANNING', 'RUNNING'), session.phase);
+    session.startActing(plan);
+    // The turn that made the first live run possible at all.
+    //
+    // `plan()` leaves the history ending with the model's own plan text, and
+    // the next request would have been sent exactly like that: no new user
+    // turn, nothing to answer. Gemini replies `400`, the run fails with
+    // `INVALID_REQUEST` after two minutes of planning, and no test noticed
+    // for weeks because `ScriptedLlm` answered anyway (KAN-21, AI_AGENT.md
+    // §6). The replay in `rebuildConversation` puts the same turn back.
+    session.push(planAcceptedTurn());
+    return this.act(session, emit);
   }
 
   // ----------------------------------------------------------- planning
@@ -267,6 +331,9 @@ export class Orchestrator {
     const allowed = new Set(tools.map((tool) => tool.name));
 
     for (;;) {
+      if (this.isInterrupted(session)) {
+        return this.letGo(session);
+      }
       const breach = findLimitBreach(session.progress(this.runtime.clock()), this.runtime.limits);
       if (breach !== null) {
         return this.stop(session, { reason: breach.reason, code: null }, emit);
@@ -311,42 +378,115 @@ export class Orchestrator {
    * third refusal ends the run without another model turn (KAN-28 decision 5).
    */
   public async resume(input: ResumeInput, emit: Emit): Promise<RunOutcome> {
-    const session = new RunSession(input, this.runtime.clock());
-    try {
-      const stored = await this.runs.findStepsForResume(input.runId);
-      const replayed = rebuildConversation(stored);
-      session.restore(replayed, stored, this.runtime);
+    return this.drive(input, emit, async (session) => {
+      this.replay(session, await this.runs.findStepsForResume(input.runId));
       session.decideGate(input.approval);
 
       await this.runs.setStatus(session.runId, transition('RESUMABLE', 'RUNNING'), session.phase);
-      await this.tell(session, 'KEPUTUSAN_APPROVAL', approvalDecisionObservation(input.approval));
+      await this.tell(session, DECISION_KIND, approvalDecisionObservation(input.approval));
+      return this.actOnDecision(session, input.approval, emit);
+    });
+  }
 
-      const { approved, gate, rejectionCount } = input.approval;
-      if (!approved && gate === 'G4') {
-        // Shopping can be planned again; the same bill cannot be asked twice.
-        return await this.stop(
-          session,
-          {
-            code: 'APPROVAL_REJECTED',
-            reason: 'G4 ditolak. Tidak ada pembayaran yang dijadwalkan.',
-          },
-          emit,
-        );
+  /**
+   * Carries on a run whose process was killed or frozen in the middle of it.
+   *
+   * Everything that was finished is in `AgentStep`, so this is a resume without a
+   * new decision. A tool call the process did not live to record is simply asked
+   * for again: a tool that writes does so in one transaction, and one that uses up
+   * an approval cannot use it twice. A plan that was not accepted yet is made anew.
+   */
+  public async recover(input: RecoverInput, emit: Emit): Promise<RunOutcome> {
+    return this.drive(input, emit, async (session) => {
+      const stored = await this.runs.findStepsForResume(input.runId);
+      const planning = input.status === 'PLANNING';
+      if (planning) {
+        session.continueSequence(stored.length);
+      } else {
+        this.replay(session, stored);
       }
-      if (!approved && rejectionCount > MAX_REPLANS_AFTER_REJECTION) {
-        return await this.stop(
-          session,
-          {
-            code: 'APPROVAL_REJECTED',
-            reason: `${gate} ditolak ${String(rejectionCount)} kali; batas ${String(MAX_REPLANS_AFTER_REJECTION)} pengajuan ulang per run sudah habis.`,
-          },
-          emit,
-        );
+      if (stored.filter((step) => isKind(step, RECOVERY_KIND)).length >= MAX_RECOVERIES) {
+        const reason = `Run terputus lebih dari ${String(MAX_RECOVERIES)} kali dan tidak dilanjutkan lagi. Mulai run baru.`;
+        return this.stop(session, { reason, code: null }, emit);
       }
-      return await this.act(session, emit);
-    } catch (error) {
-      return this.fail(session, error, emit);
+      // For the count only: the model is not told, so its conversation is unchanged.
+      await this.note(session, RECOVERY_KIND, null);
+      if (planning) {
+        return this.begin(session, emit);
+      }
+
+      const { approval } = input;
+      if (approval !== null) {
+        session.decideGate(approval);
+        if (!wasTold(stored, approval.approvalId)) {
+          await this.tell(session, DECISION_KIND, approvalDecisionObservation(approval));
+        }
+      }
+      if (session.history.at(-1)?.role === 'model') {
+        // Gemini refuses a conversation with nothing in it to answer.
+        await this.tell(session, 'LANJUTKAN', toUserTextContent(CONTINUE_PROMPT));
+      }
+      return approval === null
+        ? this.act(session, emit)
+        : this.actOnDecision(session, approval, emit);
+    });
+  }
+
+  private replay(session: RunSession, stored: readonly StoredStep[]): void {
+    session.restore(rebuildConversation(stored), stored, this.runtime);
+  }
+
+  /** Works on after a decision, unless the decision itself ends the run. */
+  private async actOnDecision(
+    session: RunSession,
+    { approved, gate, rejectionCount }: ResumeInput['approval'],
+    emit: Emit,
+  ): Promise<RunOutcome> {
+    if (!approved && gate === 'G4') {
+      // Shopping can be planned again; the same bill cannot be asked twice.
+      return await this.stop(
+        session,
+        {
+          code: 'APPROVAL_REJECTED',
+          reason: 'G4 ditolak. Tidak ada pembayaran yang dijadwalkan.',
+        },
+        emit,
+      );
     }
+    if (!approved && rejectionCount > MAX_REPLANS_AFTER_REJECTION) {
+      return await this.stop(
+        session,
+        {
+          code: 'APPROVAL_REJECTED',
+          reason: `${gate} ditolak ${String(rejectionCount)} kali; batas ${String(MAX_REPLANS_AFTER_REJECTION)} pengajuan ulang per run sudah habis.`,
+        },
+        emit,
+      );
+    }
+    return this.act(session, emit);
+  }
+
+  private isInterrupted(session: RunSession): boolean {
+    return this.runtime.pulse.lostMs() - session.lostMsAtStart >= INTERRUPTED_AFTER_MS;
+  }
+
+  /**
+   * Drops the run without an ending, for `recover` to pick up.
+   *
+   * What a frozen process reports next (a timeout, a lost connection, five
+   * minutes gone) says something about the process and nothing about the run.
+   */
+  private async letGo(session: RunSession): Promise<RunOutcome> {
+    this.logger.warn(`Run ${session.runId} terputus; dilanjutkan saat stream-nya dibuka lagi.`);
+    await this.runs.releaseRun(session.runId).catch((error: unknown) => {
+      // The row then looks abandoned by itself a few minutes from now.
+      this.logger.error(`Run ${session.runId} tidak bisa dilepas: ${String(error)}`);
+    });
+    return {
+      status: 'INTERRUPTED',
+      summary: 'Run terputus dan menunggu dilanjutkan.',
+      toolCallCount: session.toolCallCount,
+    };
   }
 
   /**
@@ -660,6 +800,10 @@ export class Orchestrator {
    */
   private async tell(session: RunSession, kind: string, content: LlmContent): Promise<void> {
     session.push(content);
+    await this.note(session, kind, content);
+  }
+
+  private async note(session: RunSession, kind: string, content: LlmContent | null): Promise<void> {
     await this.runs.recordStep({
       agentRunId: session.runId,
       sequence: session.nextSequence(),
@@ -772,6 +916,9 @@ export class Orchestrator {
   }
 
   private async fail(session: RunSession, error: unknown, emit: Emit): Promise<RunOutcome> {
+    if (this.isInterrupted(session)) {
+      return this.letGo(session);
+    }
     if (error instanceof RunStopError) {
       return this.stop(session, { reason: error.message, code: error.code }, emit);
     }

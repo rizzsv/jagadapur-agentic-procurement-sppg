@@ -162,6 +162,13 @@ describe('run pembayaran', () => {
     expect(harness.finished).toMatchObject({ errorCode: 'APPROVAL_REJECTED' });
   });
 
+  it('berhenti sebelum memanggil model kalau tidak ada nomor tagihan', async () => {
+    const harness = harnessWith([PLAN], { goal: 'Bayar semua tagihan pemasok.' });
+
+    expect((await run(harness)).status).toBe('STOPPED');
+    expect(harness.llm.requests).toHaveLength(0);
+  });
+
   it('tidak membiarkan run belanja meminta G4', async () => {
     const giveUp = textTurn('Selesai.');
     const harness = harnessWith([PLAN, askG4(), giveUp, giveUp, giveUp], {

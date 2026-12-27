@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Post, Sse, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Post,
+  Sse,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import { map, type Observable } from 'rxjs';
 import {
   StartAgentRunRequestSchema,
@@ -13,8 +22,10 @@ import { ActiveUserGuard } from '../../../common/guards/active-user.guard.js';
 import type { AuthenticatedUser } from '../../../common/guards/authenticated-user.js';
 import { parseRequest } from '../../../common/validation/parse-request.js';
 import { AgentHistoryReader } from '../application/agent-history.reader.js';
-import { AgentResumeService } from '../application/agent-resume.service.js';
 import { AgentRunService } from '../application/agent-run.service.js';
+import { RunStreamService } from '../application/run-stream.service.js';
+
+import { RunStartRateInterceptor } from './run-start-rate.interceptor.js';
 
 /**
  * The run's five routes (BACKEND.md §4).
@@ -40,7 +51,7 @@ export class AgentRunController {
   public constructor(
     private readonly runs: AgentRunService,
     private readonly history: AgentHistoryReader,
-    private readonly resume: AgentResumeService,
+    private readonly streams: RunStreamService,
   ) {}
 
   /**
@@ -54,6 +65,7 @@ export class AgentRunController {
   // a token outlives a deactivation by up to twelve hours; on the one route
   // that sets the agent loose, that window is not worth keeping (SECURITY.md).
   @UseGuards(ActiveUserGuard)
+  @UseInterceptors(RunStartRateInterceptor)
   @Post()
   public async start(
     @CurrentUser() user: AuthenticatedUser,
@@ -95,14 +107,11 @@ export class AgentRunController {
    * Opening the stream is also what carries a `RESUMABLE` run on (T-38): the
    * decision that released it arrived through `POST /approvals/:id/decision`,
    * which must answer the approver immediately rather than sit through a minute
-   * of model turns. `ensureResumed` returns at once and does nothing at all for
-   * a run that is not waiting, so every other stream open is unaffected.
+   * of model turns. When the stream ends by itself is `RunStreamService`'s affair.
    */
   @Sse(':id/stream')
-  public stream(@Param('id') id: string): Observable<SseFrame> {
-    this.resume.ensureResumed(id);
-    return this.runs
-      .stream(id)
-      .pipe(map((event) => ({ type: event.event, data: JSON.stringify(event) })));
+  public async stream(@Param('id') id: string): Promise<Observable<SseFrame>> {
+    const events = await this.streams.open(id);
+    return events.pipe(map((event) => ({ type: event.event, data: JSON.stringify(event) })));
   }
 }
