@@ -69,6 +69,23 @@ export type PurchaseOrderLine = z.infer<typeof PurchaseOrderLineSchema>;
 export const PurchaseOrderLinesSchema = z.array(PurchaseOrderLineSchema);
 
 /**
+ * One line of a supplier's bill (`Invoice.lines`). Loose about extra fields:
+ * the seeded bills carry whole order lines.
+ */
+export const InvoiceLineSchema = z.object(
+  PurchaseOrderLineSchema.pick({
+    ingredientId: true,
+    quantity: true,
+    unit: true,
+    unitPriceRupiah: true,
+    lineTotalRupiah: true,
+  }).shape,
+);
+export type InvoiceLine = z.infer<typeof InvoiceLineSchema>;
+
+export const InvoiceLinesSchema = z.array(InvoiceLineSchema);
+
+/**
  * One line of what actually arrived. The shortfall between ordered and received
  * is what opens G3, and what R7 values the invoice against.
  */

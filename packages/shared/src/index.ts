@@ -8,6 +8,7 @@ export * from './dashboard/index.js';
 export * from './enums.js';
 export * from './format.js';
 export * from './health.js';
+export * from './invoice/index.js';
 export * from './menu/index.js';
 export * from './mock/index.js';
 export * from './money.js';

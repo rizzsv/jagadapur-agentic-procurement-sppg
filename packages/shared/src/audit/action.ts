@@ -37,6 +37,11 @@ export const AuditActionSchema = z.enum([
   'SUPPLIER_CLAIM_QUEUED',
   'SUPPLIER_CLAIM_SENT',
   'SUPPLIER_CLAIM_FAILED',
+  // A supplier's bill (T-50): typed in by a person, then matched by the agent
+  // or by a person against its order and what arrived.
+  'INVOICE_RECORDED',
+  'INVOICE_MATCHED',
+  'INVOICE_DISPUTED',
   // The approval gate (T-38). `APPROVAL_DECIDED` is the only one a person
   // causes; the rest are the agent or the system acting on a gate.
   'APPROVAL_REQUESTED',
