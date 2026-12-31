@@ -1,8 +1,8 @@
 /**
  * The mock supplier portal contract (ARCHITECTURE.md §1, BACKEND.md §4).
  *
- * Three things happen here: a supplier says what it sells, answers an RFQ, and
- * acknowledges a purchase order. All three are deterministic — the same request
+ * Four things happen here: a supplier says what it sells, answers an RFQ,
+ * acknowledges a purchase order and takes in a claim. All are deterministic — the same request
  * on the same service date gets the same answer — so a demo and a test can be
  * replayed (DATA.md §5).
  *
@@ -13,7 +13,7 @@
 
 import { z } from 'zod';
 
-import { UnitSchema } from '../enums.js';
+import { SupplierClaimKindSchema, SupplierClaimReasonSchema, UnitSchema } from '../enums.js';
 import { IngredientCodeSchema, ServiceDateSchema } from '../tools/common.js';
 
 import {
@@ -135,3 +135,44 @@ export const PurchaseOrderAckSchema = z.strictObject({
   supplierNote: SupplierNoteSchema.nullable(),
 });
 export type PurchaseOrderAck = z.infer<typeof PurchaseOrderAckSchema>;
+
+// ----------------------------------------------------------------- claim
+
+export const SupplierClaimRequestLineSchema = z.strictObject({
+  ingredientCode: IngredientCodeSchema,
+  /** How much is missing, damaged or refused; not how much was delivered. */
+  quantity: QuantityStringSchema,
+  unitPriceRupiah: RupiahStringSchema,
+  claimRupiah: RupiahStringSchema,
+  reason: SupplierClaimReasonSchema,
+});
+
+/** A return or a credit note, as the supplier is asked for it (T-49). */
+export const ReceiveSupplierClaimRequestSchema = z.strictObject({
+  idempotencyKey: IdempotencyKeySchema,
+  claimId: EntityIdSchema,
+  supplierId: EntityIdSchema,
+  poNumber: z.string().trim().min(1).max(64),
+  invoiceNumber: z.string().trim().min(1).max(64).nullable(),
+  kind: SupplierClaimKindSchema,
+  lines: z.array(SupplierClaimRequestLineSchema).min(1).max(50),
+  totalClaimRupiah: RupiahStringSchema,
+});
+export type ReceiveSupplierClaimRequest = z.infer<typeof ReceiveSupplierClaimRequestSchema>;
+
+/**
+ * The portal has the claim. It does not say the supplier agrees with it.
+ *
+ * The same object for every replay of one key, like `PurchaseOrderAckSchema`.
+ */
+export const SupplierClaimAckSchema = z.strictObject({
+  idempotencyKey: IdempotencyKeySchema,
+  claimId: EntityIdSchema,
+  supplierId: EntityIdSchema,
+  supplierCode: SupplierCodeSchema,
+  claimNumber: z.string().trim().min(1).max(64),
+  acceptedLineCount: z.int().nonnegative(),
+  acknowledgedAt: z.iso.datetime(),
+  supplierNote: SupplierNoteSchema.nullable(),
+});
+export type SupplierClaimAck = z.infer<typeof SupplierClaimAckSchema>;

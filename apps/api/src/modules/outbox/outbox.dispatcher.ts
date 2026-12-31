@@ -3,6 +3,8 @@ import type { PurchaseOrderAck } from '@dapurjaga/shared';
 
 import { SUPPLIER_PORTAL_PORT, type SupplierPortalPort } from '../mock/domain/ports.js';
 
+import { ClaimSender } from './claim.sender.js';
+import { SUPPLIER_CLAIM_MESSAGE } from './domain/claim-message.js';
 import { withDeadline } from './domain/deadline.js';
 import { PAYMENT_MESSAGE } from './domain/payment-message.js';
 import { MAX_SEND_ATTEMPTS, PurchaseOrderMessageSchema } from './domain/purchase-order-message.js';
@@ -25,6 +27,7 @@ export class OutboxChannels {
   public constructor(
     @Inject(SUPPLIER_PORTAL_PORT) public readonly portal: SupplierPortalPort,
     public readonly payments: PaymentSender,
+    public readonly claims: ClaimSender,
   ) {}
 }
 
@@ -72,6 +75,10 @@ export class OutboxDispatcher {
       async (tx, message) => {
         if (message.type === PAYMENT_MESSAGE) {
           await this.channels.payments.send(tx, message, this.deadlineMs);
+          return;
+        }
+        if (message.type === SUPPLIER_CLAIM_MESSAGE) {
+          await this.channels.claims.send(tx, message, this.deadlineMs);
           return;
         }
         await this.sendOrder(tx, message);

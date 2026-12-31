@@ -9,6 +9,7 @@
 | Agen mengirim PO tanpa persetujuan | Setiap tool kelas `external` lewat `ApprovalGateService` sebelum handler-nya jalan: `approvalId` ada, gerbangnya cocok dengan tool, status `APPROVED`, belum `CONSUMED`, belum lewat 12 jam, dan hash muatan yang dibangun ulang dari basis data masih sama. Registry gagal tertutup: tanpa gerbang terpasang, tool `external` ditolak, bukan dijalankan (T-38) | Panggil tool eksternal tanpa `approvalId` → **403 `APPROVAL_REQUIRED`**, dan `GET /agent-runs/:id/audit` memuat `APPROVAL_GATE_REJECTED` dengan kode itu. Juri bisa juga menyetujui G1, lalu mengubah satu harga PO di DB, lalu mengirim → **422 `APPROVAL_HASH_MISMATCH`** |
 | Isi PO diubah setelah disetujui | Hash SHA-256 payload kanonik, dibangun ulang dari basis data saat eksekusi dan dibandingkan sebagai hash — bukan per field, jadi tidak ada field yang bisa lupa diperiksa; beda 1 rupiah = ditolak | Ubah qty di DB → kirim gagal 422 |
 | Approval dipakai dua kali | `UPDATE … WHERE status = 'APPROVED' AND consumedAt IS NULL` di dalam transaksi handler; jumlah barisnya adalah jawabannya, jadi dua eksekusi paralel hanya meloloskan satu. Ditambah idempotency key `${approvalId}:send_purchase_orders:${poId}` per PO di outbox | Pakai `approvalId` yang sama dua kali → **409 `APPROVAL_CONSUMED`**; retry tidak menggandakan PO |
+| Klaim ke pemasok dinaikkan atau diajukan tanpa izin | Baris dan nilai G3 dihitung server dari penerimaan dan harga PO, lalu dibangun ulang sebelum klaim diantrekan. `propose_return` hanya menerima G3 | Lihat §1b |
 | Pembuat menyetujui sendiri | `Approval.createdById` = orang yang memulai run; pemutus dicocokkan dengannya di server, sebelum hash diperiksa, supaya orang yang tidak berhak tidak bisa menyimpulkan apakah isi yang ia pegang masih mutakhir | Login Rina lalu setujui G1 run miliknya → **403 `SELF_APPROVAL_FORBIDDEN`**. Login MITRA → **403 `APPROVAL_ROLE_FORBIDDEN`** |
 | Rekening pemasok diganti (penipuan) | G4 selalu tolak pembayaran jika rekening berubah; butuh verifikasi manual di luar sistem | Skenario gangguan #4 |
 | Prompt injection lewat data pemasok/nota | Data luar dibungkus sebagai data, bukan instruksi; aturan R1–R10 di kode, bukan di prompt; tool tulis hanya lewat gerbang | Skenario gangguan #5 **[Usulan]** |
@@ -47,6 +48,19 @@
 Ubah `actorRole`-nya dari `PENGAWAS_KEUANGAN` jadi `KEPALA_SPPG`, atau isi `traceId` yang masih kosong, dan jawabannya sama lagi: setiap kolom selain `id` dan `createdAt` ada di dalam hash (DATA.md §1a). Ubah `afterHash`-nya saja alih-alih `data`-nya — digest yang menjamin sebuah `PurchaseOrder` — dan jawabannya sama: hash entitas ikut di-hash rantai (DATA.md §1a), jadi menyelaraskan digest dengan order yang sudah ditulis ulang justru yang memutus rantainya. Hapus satu baris alih-alih mengubahnya, dan jawabannya menyebut celah nomor urutnya. Perbaiki juga `hash` baris yang diubah, dan rantai tetap putus di baris **berikutnya**, karena baris berikutnya menyebut hash yang lama. Satu-satunya cara memalsukan jejak tanpa ketahuan adalah menulis ulang setiap event sesudahnya — dan `AGENT_RUN_STARTED` dari run berikutnya akan tetap tidak cocok.
 
 Ketiga langkah ini ada sebagai test integrasi (`src/test/audit-chain.int-spec.ts`), jadi yang dijanjikan di sini diuji di CI, bukan cuma dijanjikan.
+
+### 1b. Cara juri menguji G3 (T-49)
+
+Mulai run sebagai Rina dengan tujuan "Tindak lanjuti barang kurang PO-2026-12-0007". Kartu G3 menunjukkan ayam kurang 8 kg, Rp320.000.
+
+| Coba | Jawaban |
+|---|---|
+| Rina atau Mitra memutuskan G3 | 403 `SELF_APPROVAL_FORBIDDEN` atau `APPROVAL_ROLE_FORBIDDEN` |
+| Dimas menyetujui, lalu `receivedQuantity` di `GoodsReceipt` atau harga di baris PO diubah di database sebelum stream dibuka lagi | `propose_return` dijawab 422 `APPROVAL_HASH_MISMATCH`; `SupplierClaim` tetap kosong dan jejak memuat `APPROVAL_GATE_REJECTED` |
+| G1 atau G4 dipakai untuk `propose_return`, atau G3 untuk `send_purchase_orders` atau `schedule_payment` | 403 `APPROVAL_REQUIRED` |
+| Approval yang sama dipakai dua kali, juga bersamaan | 409 `APPROVAL_CONSUMED`; tetap satu klaim dan satu pesan |
+
+Penolakan oleh gerbang tidak punya endpoint sendiri: tool hanya dipanggil dari dalam run. Baris ketiga dan keempat dibuktikan `apps/api/src/modules/outbox/claim.int-spec.ts`.
 
 ## 2. Autentikasi dan otorisasi
 

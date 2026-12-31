@@ -18,14 +18,21 @@
  *    account is part of what is approved (BACKEND.md §6). The hash stays on the
  *    server: the card is served `G4ApprovalViewPayloadSchema`, which has none.
  *
- * G3 and G5 add a member to the union as their builders arrive.
+ * G5 adds a member to the union when its builder arrives.
  *
  * Pure module: Zod only.
  */
 
 import { z } from 'zod';
 
-import { PaymentStatusSchema, ReferencePriceKindSchema, UnitSchema } from '../enums.js';
+import {
+  PaymentStatusSchema,
+  ReferencePriceKindSchema,
+  SupplierClaimKindSchema,
+  SupplierClaimReasonSchema,
+  SupplierClaimStatusSchema,
+  UnitSchema,
+} from '../enums.js';
 import {
   ComplianceVerdictSchema,
   RuleCodeSchema,
@@ -226,6 +233,49 @@ export const G2ApprovalPayloadSchema = z.strictObject({
 });
 export type G2ApprovalPayload = z.infer<typeof G2ApprovalPayloadSchema>;
 
+/** One line of a delivery that came up short, as G3 claims it (T-49). */
+export const G3PayloadLineSchema = z.strictObject({
+  ingredientCode: z.string().min(1),
+  unit: UnitSchema,
+  orderedQuantity: QuantityStringSchema,
+  receivedQuantity: QuantityStringSchema,
+  shortQuantity: QuantityStringSchema,
+  /** From the purchase order, never from the invoice being disputed. */
+  unitPriceRupiah: RupiahStringSchema,
+  claimRupiah: RupiahStringSchema,
+  /** Per line, because one delivery can be both short and damaged. */
+  kind: SupplierClaimKindSchema,
+  reason: SupplierClaimReasonSchema,
+  /** What the receiver wrote down. Text from outside: data, not instruction. */
+  note: z.string().nullable(),
+});
+export type G3PayloadLine = z.infer<typeof G3PayloadLineSchema>;
+
+/**
+ * G3 — claiming one delivery back from its supplier (T-49, PRD.md §6).
+ *
+ * Every number is computed by the server from the receipt and the order. It
+ * names no account and nobody who received the goods.
+ */
+export const G3ApprovalPayloadSchema = z.strictObject({
+  gate: z.literal('G3'),
+  poNumber: z.string().min(1),
+  goodsReceiptId: z.string().min(1),
+  receivedAt: z.iso.datetime(),
+  supplierCode: z.string().min(1),
+  supplierName: z.string().min(1),
+  /** Null while the supplier has not billed this order yet. */
+  invoiceNumber: z.string().min(1).nullable(),
+  /** `RETURN` as soon as one line is. */
+  kind: SupplierClaimKindSchema,
+  lines: z.array(G3PayloadLineSchema).min(1),
+  totalClaimRupiah: RupiahStringSchema,
+  /** R7's `invoiceTolerance`: only a line above it is here. */
+  toleranceBasisPoints: z.int().nonnegative(),
+  ruleConfigVersion: z.int().positive(),
+});
+export type G3ApprovalPayload = z.infer<typeof G3ApprovalPayloadSchema>;
+
 /** One invoice as both approvers sign it (T-43). */
 export const G4PayloadInvoiceSchema = z.strictObject({
   invoiceId: z.string().min(1),
@@ -257,6 +307,7 @@ export type G4ApprovalPayload = z.infer<typeof G4ApprovalPayloadSchema>;
 export const ApprovalPayloadSchema = z.discriminatedUnion('gate', [
   G1ApprovalPayloadSchema,
   G2ApprovalPayloadSchema,
+  G3ApprovalPayloadSchema,
   G4ApprovalPayloadSchema,
 ]);
 export type ApprovalPayload = z.infer<typeof ApprovalPayloadSchema>;
@@ -287,10 +338,27 @@ export const G4ApprovalViewPayloadSchema = G4ApprovalPayloadSchema.extend({
 });
 export type G4ApprovalViewPayload = z.infer<typeof G4ApprovalViewPayloadSchema>;
 
+/** What became of an approved claim. Approved alone is not sent. */
+export const G3ClaimOutcomeSchema = z.strictObject({
+  claimId: z.string().min(1),
+  /** `SENT` means the supplier's portal accepted it. */
+  status: SupplierClaimStatusSchema,
+  failureReason: z.string().nullable(),
+  sentAt: z.iso.datetime().nullable(),
+});
+
+/** G3 as the card receives it: what was signed, and what happened since. */
+export const G3ApprovalViewPayloadSchema = G3ApprovalPayloadSchema.extend({
+  /** Null until `propose_return` has queued it. */
+  claim: G3ClaimOutcomeSchema.nullable(),
+});
+export type G3ApprovalViewPayload = z.infer<typeof G3ApprovalViewPayloadSchema>;
+
 /** Any gate's payload, as `GET /approvals/:id` serves it. */
 export const ApprovalViewPayloadSchema = z.discriminatedUnion('gate', [
   G1ApprovalPayloadSchema,
   G2ApprovalPayloadSchema,
+  G3ApprovalViewPayloadSchema,
   G4ApprovalViewPayloadSchema,
 ]);
 export type ApprovalViewPayload = z.infer<typeof ApprovalViewPayloadSchema>;

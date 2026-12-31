@@ -11,7 +11,13 @@ import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 
+import type { INestApplicationContext } from '@nestjs/common';
+import type { UserRole } from '@dapurjaga/shared';
+
 import type { PrismaClient } from '../generated/prisma/client.js';
+import { AgentRunService } from '../modules/agent/application/agent-run.service.js';
+import { RunStreamService } from '../modules/agent/application/run-stream.service.js';
+import { ApprovalService } from '../modules/approval/application/approval.service.js';
 import { AuditService } from '../modules/audit/application/audit.service.js';
 import {
   REFERENCE_TABLES,
@@ -24,6 +30,8 @@ import {
   MINYAKITA_LISTING_NAME,
   MINYAKITA_SUPPLIER_CODE,
   seedAll,
+  SHORTFALL_PO_NUMBER,
+  SHORTFALL_RECEIPT_ID,
 } from '../../prisma/seed/index.js';
 
 import { createDemoContext, runDemoGoal } from './demo-app.js';
@@ -169,6 +177,72 @@ describe('demo:reset', () => {
     }
   });
 
+  it('should let the same delivery be claimed again', async () => {
+    const seeded = await prisma.goodsReceipt.findUniqueOrThrow({
+      where: { id: SHORTFALL_RECEIPT_ID },
+      include: { purchaseOrder: { include: { invoices: true } } },
+    });
+    const app = await createDemoContext();
+    try {
+      for (let round = 0; round < 2; round += 1) {
+        await claimShortfall(app);
+        expect(await prisma.supplierClaim.count({ where: { status: 'SENT' } })).toBe(1);
+
+        await reset(app.get(MockStateStore));
+
+        expect(await transactionCounts()).toEqual(SEEDED_TRANSACTIONS);
+        const again = await prisma.goodsReceipt.findUniqueOrThrow({
+          where: { id: SHORTFALL_RECEIPT_ID },
+          include: { purchaseOrder: { include: { invoices: true } } },
+        });
+        expect(again.lines).toEqual(seeded.lines);
+        expect(again.status).toBe('SHORT');
+        expect(again.purchaseOrder.invoices).toMatchObject([
+          { number: seeded.purchaseOrder.invoices[0]?.number, status: 'RECEIVED' },
+        ]);
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
+  /** One claim run, from its goal to the supplier's portal. */
+  async function claimShortfall(app: INestApplicationContext): Promise<void> {
+    const userOf = async (role: UserRole) => {
+      const { id, sppgId } = await prisma.user.findFirstOrThrow({ where: { role } });
+      return { userId: id, sppgId, role };
+    };
+    const { runId } = await app
+      .get(AgentRunService, { strict: false })
+      .start(
+        { goal: `Tindak lanjuti barang kurang ${SHORTFALL_PO_NUMBER}.` },
+        await userOf('PENGAWAS_KEUANGAN'),
+      );
+    await until(() =>
+      prisma.agentStep.count({ where: { agentRunId: runId, toolName: 'request_approval' } }),
+    );
+    const { id, payloadHash } = await prisma.approval.findFirstOrThrow({ where: { runId } });
+    await app.get(ApprovalService, { strict: false }).decide({
+      approvalId: id,
+      user: await userOf('KEPALA_SPPG'),
+      body: { decision: 'APPROVE', payloadHash },
+    });
+    const stream = await app.get(RunStreamService, { strict: false }).open(runId);
+    const panel = stream.subscribe();
+    await until(() => prisma.agentRun.count({ where: { id: runId, status: 'COMPLETED' } }));
+    panel.unsubscribe();
+  }
+
+  async function until(count: () => Promise<number>): Promise<void> {
+    const deadline = Date.now() + 15_000;
+    while ((await count()) === 0) {
+      if (Date.now() > deadline) {
+        throw new Error('Belum terjadi dalam 15 detik.');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+
   it('should empty the mock state and say how much was in it', async () => {
     const mockState = new MockStateStore();
     mockState.rememberRfqResponse({
@@ -188,6 +262,7 @@ describe('demo:reset', () => {
       purchaseOrderAcks: 0,
       payments: 0,
       rfqResponses: 1,
+      supplierClaimAcks: 0,
     });
     expect(mockState.size().rfqResponses).toBe(0);
     expect((await reset()).mockEntriesCleared).toBeNull();

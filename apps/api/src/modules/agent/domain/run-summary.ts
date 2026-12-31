@@ -15,12 +15,15 @@
 
 import {
   formatRupiah,
+  ProposeReturnResultSchema,
   SchedulePaymentResultSchema,
   SendPurchaseOrdersResultSchema,
   type ApprovalPayload,
+  type ProposeReturnResult,
   type SchedulePaymentResult,
 } from '@dapurjaga/shared';
 
+import { describeClaim, type ClaimOutcome } from './claim-run.js';
 import { describePayments, type PaymentOutcome } from './payment-run.js';
 
 /** What the last `allocate_suppliers` returned, as far as the panel cares. */
@@ -40,6 +43,11 @@ export interface RunFacts {
   queued: { orderCount: number; totalRupiah: bigint } | null;
   /** What `schedule_payment` queued, and where each payment stood at the end. */
   payments: { queued: SchedulePaymentResult; outcomes: readonly PaymentOutcome[] } | null;
+  /** What `propose_return` queued, and where the claim stood at the end. */
+  claim: {
+    queued: Pick<ProposeReturnResult, 'kind' | 'totalClaimRupiah'>;
+    outcome: ClaimOutcome | null;
+  } | null;
 }
 
 export const EMPTY_RUN_FACTS: RunFacts = {
@@ -47,6 +55,7 @@ export const EMPTY_RUN_FACTS: RunFacts = {
   verdict: null,
   queued: null,
   payments: null,
+  claim: null,
 };
 
 /** Reads the allocation summary out of a tool result, or null. */
@@ -91,6 +100,12 @@ export function readQueuedPayments(result: unknown): RunFacts['payments'] {
   return parsed.success ? { queued: parsed.data, outcomes: [] } : null;
 }
 
+/** Reads what a `propose_return` result queued, or null. */
+export function readQueuedClaim(result: unknown): RunFacts['claim'] {
+  const parsed = ProposeReturnResultSchema.safeParse(result);
+  return parsed.success ? { queued: parsed.data, outcome: null } : null;
+}
+
 /**
  * What a used approval put in the outbox, or null for a gate that sends nothing.
  *
@@ -104,6 +119,10 @@ export function readUsedApproval(
     return {
       queued: { orderCount: payload.orderCount, totalRupiah: BigInt(payload.grandTotalRupiah) },
     };
+  }
+  if (payload?.gate === 'G3') {
+    const { kind, totalClaimRupiah } = payload;
+    return { claim: { queued: { kind, totalClaimRupiah }, outcome: null } };
   }
   if (payload?.gate === 'G4') {
     const { invoiceCount, totalRupiah, scheduledFor, invoices } = payload;
@@ -130,6 +149,10 @@ const CLAIMS_DELIVERY = /(?<!belum\s+)terkirim|(?:sudah|telah|berhasil)\s+(?:di)
 const CLAIMS_PAID =
   /(?<!belum\s+)(?:terbayar|dibayar|lunas|diterima)|(?:sudah|telah|berhasil)\s+(?:di)?(?:bayar|proses)/iu;
 
+/** And for a claim: only the `SupplierClaim` row may say the supplier has it. */
+const CLAIMS_ACCEPTED =
+  /(?<!belum\s+)(?:terkirim|(?:diterima|disetujui)\s+(?:oleh\s+)?(?:portal|pemasok))|(?:sudah|telah|berhasil)\s+(?:dikirim|diterima|dipotong|diretur)/iu;
+
 /**
  * The closing summary: what the model said, plus what actually happened.
  *
@@ -146,7 +169,8 @@ export function composeRunSummary(modelText: string | null, facts: RunFacts): st
   const prose = modelText?.trim() ?? '';
   const overclaims =
     (facts.queued !== null && CLAIMS_DELIVERY.test(prose)) ||
-    (facts.payments !== null && CLAIMS_PAID.test(prose));
+    (facts.payments !== null && CLAIMS_PAID.test(prose)) ||
+    (facts.claim !== null && CLAIMS_ACCEPTED.test(prose));
   if (prose !== '' && !overclaims) {
     lines.push(prose);
   }
@@ -170,6 +194,9 @@ export function composeRunSummary(modelText: string | null, facts: RunFacts): st
   }
   if (facts.payments !== null) {
     lines.push(...describePayments(facts.payments.queued, facts.payments.outcomes));
+  }
+  if (facts.claim !== null) {
+    lines.push(describeClaim(facts.claim.queued, facts.claim.outcome));
   }
   if (lines.length === 0) {
     lines.push('Run selesai tanpa ringkasan dari model.');

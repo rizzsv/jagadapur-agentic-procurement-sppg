@@ -26,7 +26,7 @@ import {
   type CreateRunInput,
   type RunTargetRow,
 } from '../infrastructure/agent-run.repository.js';
-import { findGoalRefusal } from '../domain/payment-run.js';
+import { findGoalRefusal } from '../domain/run-kind.js';
 import { RunNotAdmittedError } from '../domain/run-admission.js';
 import { canTransition } from '../domain/run-state.js';
 import { PROMPT_VERSION } from '../prompts/system.js';

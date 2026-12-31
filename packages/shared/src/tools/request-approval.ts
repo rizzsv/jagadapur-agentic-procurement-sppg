@@ -29,14 +29,14 @@ export const APPROVAL_REASON_MIN_LENGTH = 10;
 
 export const RequestApprovalArgsSchema = z.strictObject({
   gate: ApprovalGateSchema.describe(
-    'G1 untuk mengirim draf PO, G2 untuk pengecualian aturan, G3 retur, G4 pembayaran, G5 kunci laporan.',
+    'G1 untuk mengirim draf PO, G2 untuk pengecualian aturan, G3 untuk retur atau potong tagihan, G4 pembayaran, G5 kunci laporan.',
   ),
   targetIds: z
     .array(z.string().trim().min(1))
     .max(APPROVAL_TARGET_LIMIT)
     .optional()
     .describe(
-      'Id yang diminta disetujui. Untuk G1 kosongkan: semua draf PO periode ini ikut. Untuk G4 wajib: nomor tagihan yang disebut di tujuan.',
+      'Id yang diminta disetujui. Untuk G1 kosongkan: semua draf PO periode ini ikut. Untuk G3 wajib: satu nomor PO yang disebut di tujuan. Untuk G4 wajib: nomor tagihan yang disebut di tujuan.',
     ),
   reason: z
     .string()

@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 
-import type { PaymentResult, PurchaseOrderAck, RfqResponse } from '@dapurjaga/shared';
+import type {
+  PaymentResult,
+  PurchaseOrderAck,
+  RfqResponse,
+  SupplierClaimAck,
+} from '@dapurjaga/shared';
 
 /**
  * What the mocks remember between calls (BACKEND.md §4).
@@ -21,6 +26,7 @@ export class MockStateStore {
   private readonly purchaseOrderAcks = new Map<string, PurchaseOrderAck>();
   private readonly payments = new Map<string, PaymentResult>();
   private readonly rfqResponses = new Map<string, RfqResponse>();
+  private readonly supplierClaimAcks = new Map<string, SupplierClaimAck>();
   private sequence = 0;
 
   public findPurchaseOrderAck(idempotencyKey: string): PurchaseOrderAck | undefined {
@@ -50,6 +56,15 @@ export class MockStateStore {
     return response;
   }
 
+  public findSupplierClaimAck(idempotencyKey: string): SupplierClaimAck | undefined {
+    return this.supplierClaimAcks.get(idempotencyKey);
+  }
+
+  public rememberSupplierClaimAck(ack: SupplierClaimAck): SupplierClaimAck {
+    this.supplierClaimAcks.set(ack.idempotencyKey, ack);
+    return ack;
+  }
+
   /**
    * A counter for reference numbers. Deliberately not derived from a hash: two
    * different purchase orders must not share a confirmation number, and a
@@ -61,11 +76,17 @@ export class MockStateStore {
   }
 
   /** How much is held, so `/demo/reset` can report what it cleared. */
-  public size(): { purchaseOrderAcks: number; payments: number; rfqResponses: number } {
+  public size(): {
+    purchaseOrderAcks: number;
+    payments: number;
+    rfqResponses: number;
+    supplierClaimAcks: number;
+  } {
     return {
       purchaseOrderAcks: this.purchaseOrderAcks.size,
       payments: this.payments.size,
       rfqResponses: this.rfqResponses.size,
+      supplierClaimAcks: this.supplierClaimAcks.size,
     };
   }
 
@@ -73,6 +94,7 @@ export class MockStateStore {
     this.purchaseOrderAcks.clear();
     this.payments.clear();
     this.rfqResponses.clear();
+    this.supplierClaimAcks.clear();
     this.sequence = 0;
   }
 }

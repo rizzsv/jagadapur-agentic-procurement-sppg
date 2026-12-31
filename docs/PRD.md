@@ -115,7 +115,7 @@ Parameter aturan = **data berversi**, bukan hardcode: model `RuleConfig`, satu b
 - [ ] Mengubah 1 angka setelah setuju → aksi ditolak (hash tidak cocok).
 
 **US-3 (F4, G3)** Sebagai Rina, saya hanya mengurus dokumen yang tidak cocok.
-- [ ] Ayam kurang 8 kg (skenario seed) → usulan potong tagihan di G3.
+- [x] Ayam kurang 8 kg (skenario seed) → usulan potong tagihan di G3. Bukti: `apps/api/src/test/claim-run.int-spec.ts` (T-49).
 - [ ] ≥90% baris cocok otomatis di data seed.
 
 **US-4 (G4)** Sebagai Dimas + Mitra, kami membayar hanya tagihan yang sudah cocok.

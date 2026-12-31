@@ -4,16 +4,20 @@ import {
   GetOfferingsResultSchema,
   PurchaseOrderAckSchema,
   ReceivePurchaseOrderRequestSchema,
+  ReceiveSupplierClaimRequestSchema,
   RfqRequestSchema,
   RfqResponseSchema,
   serializeQuantity,
   serializeRupiah,
+  SupplierClaimAckSchema,
   type GetOfferingsResult,
   type PurchaseOrderAck,
   type ReceivePurchaseOrderRequest,
+  type ReceiveSupplierClaimRequest,
   type RfqLineOffer,
   type RfqRequest,
   type RfqResponse,
+  type SupplierClaimAck,
   type SupplierOffering,
 } from '@dapurjaga/shared';
 
@@ -29,15 +33,15 @@ import { MockRepository, type MockIngredientRow, type MockSupplierRow } from './
 /**
  * The mock supplier portal (ARCHITECTURE.md §1, BACKEND.md §4).
  *
- * Answers three questions a real portal would: what a supplier sells, what it
- * says to an RFQ, and whether it received a purchase order.
+ * Answers what a real portal would: what a supplier sells, what it says to an
+ * RFQ, and whether it received a purchase order or a claim.
  *
  * `receiveRfq` answers synchronously. A real portal would call back, and the
  * quote module records the answer through the same path a webhook would use —
  * so when a callback does arrive one day, nothing above this has to change.
  *
- * `receivePurchaseOrder` is idempotent by key and returns the *same* object on
- * a replay, timestamp included. An acknowledgement that differed on the second
+ * `receivePurchaseOrder` and `receiveClaim` are idempotent by key and return the
+ * *same* object on a replay, timestamp included. An acknowledgement that differed on the second
  * call would mean the caller could not tell a retry from a second order, which
  * is the whole point of the key (BACKEND.md §3).
  */
@@ -189,6 +193,32 @@ export class MockSupplierPortalService implements SupplierPortalPort {
         supplierId: parsed.supplierId,
         supplierCode,
         confirmationNumber: `ACK-${String(this.runtime.state.nextSequence()).padStart(6, '0')}`,
+        acceptedLineCount: parsed.lines.length,
+        acknowledgedAt: this.runtime.now().toISOString(),
+        supplierNote: findScenario(supplierCode)?.supplierNote ?? null,
+      }),
+    );
+  }
+
+  /** Takes a claim in. Receiving it is not agreeing with it (T-49). */
+  public async receiveClaim(request: ReceiveSupplierClaimRequest): Promise<SupplierClaimAck> {
+    const parsed = ReceiveSupplierClaimRequestSchema.parse(request);
+
+    const remembered = this.runtime.state.findSupplierClaimAck(parsed.idempotencyKey);
+    if (remembered !== undefined) {
+      return remembered;
+    }
+
+    const supplier = await this.repository.findActiveSupplierById(parsed.supplierId);
+    const supplierCode = supplier?.code ?? 'TIDAK-DIKENAL';
+
+    return this.runtime.state.rememberSupplierClaimAck(
+      SupplierClaimAckSchema.parse({
+        idempotencyKey: parsed.idempotencyKey,
+        claimId: parsed.claimId,
+        supplierId: parsed.supplierId,
+        supplierCode,
+        claimNumber: `KLM-${String(this.runtime.state.nextSequence()).padStart(6, '0')}`,
         acceptedLineCount: parsed.lines.length,
         acknowledgedAt: this.runtime.now().toISOString(),
         supplierNote: findScenario(supplierCode)?.supplierNote ?? null,

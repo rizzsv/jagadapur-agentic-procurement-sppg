@@ -2,10 +2,12 @@ import { Body, Controller, Get, Inject, Param, Post } from '@nestjs/common';
 
 import {
   ReceivePurchaseOrderRequestSchema,
+  ReceiveSupplierClaimRequestSchema,
   RfqRequestSchema,
   type GetOfferingsResult,
   type PurchaseOrderAck,
   type RfqResponse,
+  type SupplierClaimAck,
 } from '@dapurjaga/shared';
 
 import { parseRequest } from '../../../common/validation/parse-request.js';
@@ -41,5 +43,10 @@ export class MockSupplierPortalController {
   @Post('purchase-orders')
   public async purchaseOrder(@Body() body: unknown): Promise<PurchaseOrderAck> {
     return this.portal.receivePurchaseOrder(parseRequest(ReceivePurchaseOrderRequestSchema, body));
+  }
+
+  @Post('claims')
+  public async claim(@Body() body: unknown): Promise<SupplierClaimAck> {
+    return this.portal.receiveClaim(parseRequest(ReceiveSupplierClaimRequestSchema, body));
   }
 }

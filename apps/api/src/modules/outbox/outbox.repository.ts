@@ -5,6 +5,7 @@ import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/application/audit.service.js';
 
+import { SUPPLIER_CLAIM_MESSAGE } from './domain/claim-message.js';
 import { PAYMENT_MESSAGE } from './domain/payment-message.js';
 import {
   PURCHASE_ORDER_MESSAGE,
@@ -124,7 +125,10 @@ export class OutboxRepository {
   /** Messages still to be sent, oldest first. */
   public async findPendingIds(limit: number): Promise<string[]> {
     const rows = await this.prisma.outboxMessage.findMany({
-      where: { type: { in: [PURCHASE_ORDER_MESSAGE, PAYMENT_MESSAGE] }, status: 'PENDING' },
+      where: {
+        type: { in: [PURCHASE_ORDER_MESSAGE, PAYMENT_MESSAGE, SUPPLIER_CLAIM_MESSAGE] },
+        status: 'PENDING',
+      },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: limit,
       select: { id: true },

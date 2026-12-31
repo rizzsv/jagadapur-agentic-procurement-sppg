@@ -1,5 +1,4 @@
-// DapurJaga data model — 17 core models plus OutboxMessage and RuleConfig
-// (DATA.md §2).
+// DapurJaga data model. What each model is for: DATA.md §2.
 //
 // Conventions (DATA.md §1), enforced here and in packages/shared:
 //   - ids are cuid() strings
@@ -88,6 +87,18 @@ enum PaymentStatus {
   SENT
   FAILED
   CANCELLED
+}
+
+/// What a supplier claim asks for (T-49): less to pay, or goods sent back.
+enum SupplierClaimKind {
+  CREDIT_NOTE
+  RETURN
+}
+
+enum SupplierClaimStatus {
+  QUEUED
+  SENT
+  FAILED
 }
 
 enum ApprovalGate {
@@ -183,6 +194,7 @@ model Sppg {
   rfqDispatches RfqDispatch[]
   auditEvents   AuditEvent[]
   approvals     Approval[]
+  supplierClaims SupplierClaim[]
 
   @@index([code])
 }
@@ -471,6 +483,7 @@ model PurchaseOrder {
   approval      Approval?      @relation(fields: [approvalId], references: [id])
   goodsReceipts GoodsReceipt[]
   invoices      Invoice[]
+  supplierClaims SupplierClaim[]
 
   @@index([periodId, status])
   @@index([supplierId])
@@ -493,8 +506,47 @@ model GoodsReceipt {
 
   purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
   recordedBy    User          @relation(fields: [recordedById], references: [id])
+  supplierClaims SupplierClaim[]
 
   @@index([purchaseOrderId])
+}
+
+/// A return or credit note claimed from a supplier after G3 (T-49).
+///
+/// One claim at a time per delivery: a partial unique index on `goodsReceiptId`
+/// for every status but FAILED. It is written by hand in the migration, because
+/// this schema language cannot state the condition.
+model SupplierClaim {
+  id              String              @id @default(cuid())
+  sppgId          String
+  purchaseOrderId String
+  goodsReceiptId  String
+  /// Null when the supplier had not billed the order yet.
+  invoiceId       String?
+  kind            SupplierClaimKind
+  /// SENT means the supplier's portal accepted it, not that it was agreed.
+  status          SupplierClaimStatus @default(QUEUED)
+
+  /// The lines of the signed G3 payload, copied when the claim was queued.
+  lines        Json
+  amountRupiah BigInt
+
+  approvalId    String    @unique
+  agentRunId    String?
+  sentAt        DateTime?
+  failureReason String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sppg          Sppg          @relation(fields: [sppgId], references: [id], onDelete: Cascade)
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  goodsReceipt  GoodsReceipt  @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)
+  invoice       Invoice?      @relation(fields: [invoiceId], references: [id])
+  approval      Approval      @relation(fields: [approvalId], references: [id])
+  agentRun      AgentRun?     @relation(fields: [agentRunId], references: [id])
+
+  @@index([sppgId, status])
+  @@index([goodsReceiptId])
 }
 
 /// A supplier invoice, matched against its PO and receipt before any payment
@@ -519,6 +571,7 @@ model Invoice {
 
   purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
   payment       Payment?
+  supplierClaims SupplierClaim[]
 
   @@unique([purchaseOrderId, number])
   @@index([status])
@@ -607,6 +660,7 @@ model Approval {
   decisions      ApprovalDecision[]
   purchaseOrder  PurchaseOrder?
   payment        Payment?
+  supplierClaim  SupplierClaim?
   outboxMessages OutboxMessage[]
 
   @@index([sppgId, status])
@@ -691,6 +745,7 @@ model AgentRun {
   quotes         Quote[]
   purchaseOrders PurchaseOrder[]
   rfqDispatches  RfqDispatch[]
+  supplierClaims SupplierClaim[]
 
   @@index([periodId, status])
   @@index([ruleConfigVersion])

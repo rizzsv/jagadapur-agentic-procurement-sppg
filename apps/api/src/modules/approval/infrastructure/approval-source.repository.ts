@@ -1,12 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import {
   G2PriceComparisonRecordSchema,
+  GoodsReceiptLinesSchema,
   PurchaseOrderLinesSchema,
   RuleCodeSchema,
   RuleResultSchema,
   ComplianceVerdictSchema,
   type ComplianceVerdict,
   type G2PriceComparisonRecord,
+  type G3ApprovalViewPayload,
   type RuleCode,
   type RuleResult,
 } from '@dapurjaga/shared';
@@ -16,7 +18,10 @@ import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import type { ApprovalTx } from './approval.repository.js';
 import type { G1DraftOrder } from '../domain/g1-payload.js';
+import type { G3Receipt } from '../domain/g3-payload.js';
 import type { G4Invoice } from '../domain/g4-payload.js';
+import { shareToBasisPoints } from '../../rules/domain/rule-checks.js';
+import { parseRuleParams } from '../../rules/domain/rule-params.js';
 
 /**
  * What a payload is built *from* (T-38 decision 3).
@@ -252,6 +257,107 @@ export class ApprovalSourceRepository {
   }
 
   /**
+   * The deliveries a claim could be about: one by id, or all of one order (T-49).
+   *
+   * Anywhere in the kitchen's unlocked periods and not only the run's own: goods
+   * that arrived short last period are still owed. Inside a transaction the
+   * deliveries and their orders are locked first, in that order, so two claims
+   * for one delivery see each other.
+   */
+  public async findG3Receipts(request: {
+    tx: ApprovalTx | undefined;
+    sppgId: string;
+    targets: readonly string[];
+  }): Promise<G3Receipt[]> {
+    const { tx, sppgId, targets } = request;
+    if (targets.length === 0) {
+      return [];
+    }
+    const where: Prisma.GoodsReceiptWhereInput = {
+      OR: [{ id: { in: [...targets] } }, { purchaseOrder: { number: { in: [...targets] } } }],
+      purchaseOrder: { period: { sppgId, lockedAt: null }, supplier: { sppgId } },
+    };
+    if (tx !== undefined) {
+      const found = await tx.goodsReceipt.findMany({
+        where,
+        select: { id: true, purchaseOrderId: true },
+      });
+      if (found.length > 0) {
+        const orders = [...new Set(found.map((row) => row.purchaseOrderId))];
+        await tx.$queryRaw`SELECT id FROM "GoodsReceipt" WHERE id IN (${Prisma.join(found.map((row) => row.id))}) ORDER BY id FOR UPDATE`;
+        await tx.$queryRaw`SELECT id FROM "PurchaseOrder" WHERE id IN (${Prisma.join(orders)}) ORDER BY id FOR UPDATE`;
+      }
+    }
+
+    const rows = await this.client(tx).goodsReceipt.findMany({
+      where,
+      orderBy: { id: 'asc' },
+      select: {
+        id: true,
+        status: true,
+        receivedAt: true,
+        lines: true,
+        supplierClaims: { where: { status: { not: 'FAILED' } }, select: { status: true } },
+        purchaseOrder: {
+          select: {
+            number: true,
+            lines: true,
+            supplier: { select: { code: true, name: true } },
+            invoices: FIRST_INVOICE,
+          },
+        },
+      },
+    });
+    return rows.map(({ purchaseOrder, supplierClaims, lines, ...row }) => ({
+      ...row,
+      lines: GoodsReceiptLinesSchema.parse(lines),
+      poNumber: purchaseOrder.number,
+      orderLines: PurchaseOrderLinesSchema.parse(purchaseOrder.lines),
+      supplierCode: purchaseOrder.supplier.code,
+      supplierName: purchaseOrder.supplier.name,
+      invoiceNumber: purchaseOrder.invoices[0]?.number ?? null,
+      activeClaimStatus: supplierClaims[0]?.status ?? null,
+    }));
+  }
+
+  /** What became of an approved claim, or null while it is not queued (T-49). */
+  public async findClaimOutcome(approvalId: string): Promise<G3ApprovalViewPayload['claim']> {
+    const claim = await this.prisma.supplierClaim.findUnique({
+      where: { approvalId },
+      select: { id: true, status: true, failureReason: true, sentAt: true },
+    });
+    return claim === null
+      ? null
+      : {
+          claimId: claim.id,
+          status: claim.status,
+          failureReason: claim.failureReason,
+          sentAt: claim.sentAt?.toISOString() ?? null,
+        };
+  }
+
+  /** R7's tolerance in the rule version a run is held to, in basis points. */
+  public async findInvoiceTolerance(version: number, tx?: ApprovalTx): Promise<bigint> {
+    const { params } = await this.client(tx).ruleConfig.findUniqueOrThrow({
+      where: { version },
+      select: { params: true },
+    });
+    return shareToBasisPoints(parseRuleParams(params, version).invoiceTolerance);
+  }
+
+  /** Code and name per ingredient id, for a gate whose summary names the goods. */
+  public async findIngredientNames(
+    ingredientIds: readonly string[],
+    tx?: ApprovalTx,
+  ): Promise<Record<string, { code: string; name: string }>> {
+    const rows = await this.client(tx).ingredient.findMany({
+      where: { id: { in: [...new Set(ingredientIds)] } },
+      select: { id: true, code: true, name: true },
+    });
+    return Object.fromEntries(rows.map(({ id, ...row }) => [id, row]));
+  }
+
+  /**
    * Commodity code per ingredient id, for the ids the drafts mention.
    *
    * One query for the set rather than one per line: a fifteen-order draft set
@@ -323,6 +429,13 @@ export class ApprovalSourceRepository {
     };
   }
 }
+
+/** The bill a claim is about: the first one, so every read names the same. */
+export const FIRST_INVOICE = {
+  orderBy: [{ issuedAt: 'asc' }, { id: 'asc' }],
+  take: 1,
+  select: { id: true, number: true },
+} satisfies Prisma.PurchaseOrder$invoicesArgs;
 
 /** The account each supplier's last accepted payment went to. */
 export async function findLastPaidHashes(

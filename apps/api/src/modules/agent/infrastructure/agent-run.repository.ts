@@ -6,6 +6,7 @@ import { AuditService } from '../../audit/application/audit.service.js';
 import type { AuditRecordInput } from '../../audit/domain/event.js';
 import { hashEntity } from '../../audit/domain/hash.js';
 import { Prisma } from '../../../generated/prisma/client.js';
+import type { ClaimOutcome } from '../domain/claim-run.js';
 import type { PaymentOutcome } from '../domain/payment-run.js';
 import {
   aliveSince,
@@ -145,6 +146,8 @@ export interface FinishRunInput {
   phase: AgentPhase;
   toolCallCount: number;
   stoppedReason: string | null;
+  /** What the trail says instead, when the reason quotes a person. */
+  auditedReason?: string | undefined;
   errorCode: string | null;
   errorMessage: string | null;
   finishedAt: Date;
@@ -355,7 +358,7 @@ export class AgentRunRepository implements RecordingSource {
           status: input.status,
           phase: input.phase,
           toolCallCount: input.toolCallCount,
-          stoppedReason: input.stoppedReason,
+          stoppedReason: input.auditedReason ?? input.stoppedReason,
           errorCode: input.errorCode,
           errorMessage: input.errorMessage,
         },
@@ -641,6 +644,25 @@ export class AgentRunRepository implements RecordingSource {
       select: { status: true, failureReason: true, invoice: { select: { number: true } } },
     });
     return rows.map(({ invoice, ...row }) => ({ ...row, invoiceNumber: invoice.number }));
+  }
+
+  /** Where the claim an approval allowed stands now, or null when there is none. */
+  public async findClaimOutcome(approvalId: string): Promise<ClaimOutcome | null> {
+    const claim = await this.prisma.supplierClaim.findUnique({
+      where: { approvalId },
+      select: {
+        status: true,
+        failureReason: true,
+        purchaseOrder: { select: { number: true } },
+      },
+    });
+    return claim === null
+      ? null
+      : {
+          poNumber: claim.purchaseOrder.number,
+          status: claim.status,
+          failureReason: claim.failureReason,
+        };
   }
 
   /** Whether a run exists at all, for the endpoints that only list its rows. */

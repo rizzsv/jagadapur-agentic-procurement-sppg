@@ -59,7 +59,7 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis, dan sejak T-34 ia menulis langkah + `AGENT_TOOL_CALLED` dalam satu transaksi |
 | `infrastructure/agent-event.bus.ts` | satu `ReplaySubject` per run, supaya panel yang telat tetap melihat `plan.created` lebih dulu |
 | `domain/run-dates.ts` | menjaga argumen tanggal tool tetap di hari run: yang kosong diisi, yang di luar ditolak (KAN-24) |
-| `prompts/system.ts` | prompt sistem v9 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
+| `prompts/system.ts` | prompt sistem v10 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
 
 **Rencana keluar sebelum tool pertama.** Rencana disimpan di `AgentRun.plan` dan dikirim sebagai `plan.created` sebelum satu pun tool dijalankan; rencana yang tidak bisa dibaca diminta ulang maksimal dua kali, lalu run `FAILED` dengan alasannya.
 
@@ -104,7 +104,7 @@ Sejak KAN-24 `get_menu_plan` (tanggal, porsi per kelompok, kode bahan) dan `requ
 | `step.completed` | setelah tool menjawab atau ditolak | `ok`, `summary`, `errorCode`, `durationMs` |
 | `run.completed` | model menutup run setelah PO yang disetujui diantrekan | `status`, `phase`, `toolCallCount`, `summary` |
 | `run.failed` | model atau run gagal | `errorCode`, `errorMessage` |
-| `run.stopped` | batas tercapai, atau orkestrator menghentikan run | `reason`, `reasonCode` (`RULE_FAILED`, `APPROVAL_REJECTED`, `APPROVAL_NOT_REQUESTED`, `ORDERS_NOT_SENT`, `REPLAY_DIVERGED`, atau null untuk batas dan sebab lain), `toolCallCount` |
+| `run.stopped` | batas tercapai, atau orkestrator menghentikan run | `reason`, `reasonCode` (`RULE_FAILED`, `APPROVAL_REJECTED`, `APPROVAL_NOT_REQUESTED`, `ORDERS_NOT_SENT`, `PAYMENT_NOT_SCHEDULED`, `CLAIM_NOT_QUEUED`, `BANK_ACCOUNT_CHANGED`, `REPLAY_DIVERGED`, atau null untuk batas dan sebab lain), `toolCallCount` |
 
 ### Isi `AgentStep` per giliran, dan hubungannya dengan `AuditEvent` (T-34)
 
@@ -150,6 +150,19 @@ Satu baris per giliran, ditulis sekali dan tidak pernah direvisi — `recordStep
 | 17 | `draft_period_report` | internal | dikunci G5 | CLOSE |
 
 **Run pembayaran (T-43).** Tujuan yang meminta bayar dan menyebut nomor tagihan (`Bayar tagihan INV-…`) bekerja di fase SETTLE: `request_approval` G4, berhenti sampai dua penyetuju memutuskan, lalu `schedule_payment`. Tanpa nomor tagihan, `POST /agent-runs` menolak sebelum run dibuat. Model tidak bisa menambah tagihan, meminta gerbang lain, atau membaca data rekening. Ringkasannya memakai status pembayaran dari database, jadi klaim "sudah dibayar" dari model dibuang kalau simulator belum menerima. Mode `replay` menolak run pembayaran karena rekamannya hanya untuk belanja.
+
+**Run klaim (T-49).** Tujuan tentang retur, klaim, potong tagihan, barang kurang, atau barang rusak yang menyebut nomor PO (`Tindak lanjuti barang kurang PO-…`) bekerja di fase SETTLE, sama seperti run pembayaran: `request_approval` G3 dengan nomor PO, berhenti sampai Kepala SPPG memutuskan, lalu `propose_return` dengan `approvalId`.
+
+| Keadaan | Yang terjadi |
+|---|---|
+| Tujuan tanpa nomor PO, dengan dua PO, atau klaim dan pembayaran sekaligus | `POST /agent-runs` menolak sebelum run dibuat |
+| Tidak ada barang di atas toleransi | `APPROVAL_TARGET_EMPTY`, tidak ada approval |
+| Model menulis teks sebelum G3 diminta | Pengingat, lalu `STOPPED`, `APPROVAL_NOT_REQUESTED` |
+| G3 disetujui, model menulis teks sebelum `propose_return` sukses | Pengingat, lalu `STOPPED`, `CLAIM_NOT_QUEUED` |
+| G3 ditolak | `STOPPED`, `APPROVAL_REJECTED` dengan alasan penolak. Model tidak dipanggil lagi dan tidak mengusulkan ulang |
+| Model memanggil tool belanja atau `schedule_payment` | `TOOL_NOT_ALLOWED` |
+
+Baris, jumlah, dan nilai klaim dihitung server; model hanya menyebut nomor PO. Ringkasan run memakai status `SupplierClaim` dari database, jadi "klaim sudah diterima" dari model dibuang kalau portal belum menerima. Mode `manual` menjalankan run ini tanpa Gemini. Mode `replay` menolaknya.
 
 Fase menentukan daftar tool yang **dikirim ke model**. Tool di luar fase tidak dideklarasikan sama sekali (bukan cuma ditolak).
 

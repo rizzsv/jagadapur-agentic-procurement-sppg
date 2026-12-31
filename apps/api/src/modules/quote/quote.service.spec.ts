@@ -142,6 +142,9 @@ function fakePortal(world: World): SupplierPortalPort {
     receivePurchaseOrder: () => {
       throw new Error('tidak dipakai di tes ini');
     },
+    receiveClaim: () => {
+      throw new Error('tidak dipakai di tes ini');
+    },
   };
 }
 

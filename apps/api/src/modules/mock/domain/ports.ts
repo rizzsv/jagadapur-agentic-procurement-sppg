@@ -17,10 +17,12 @@ import type {
   PaymentResult,
   PurchaseOrderAck,
   ReceivePurchaseOrderRequest,
+  ReceiveSupplierClaimRequest,
   RfqRequest,
   RfqResponse,
   SearchListingsRequest,
   SearchListingsResult,
+  SupplierClaimAck,
 } from '@dapurjaga/shared';
 
 /** The mock marketplace: what a commodity costs on the open market today. */
@@ -33,13 +35,14 @@ export interface SellersRequest {
   ingredientCodes: readonly string[];
 }
 
-/** The mock supplier portal: offerings, RFQ answers, PO acknowledgements. */
+/** The mock supplier portal: offerings, RFQ answers, orders and claims taken in. */
 export interface SupplierPortalPort {
   getOfferings(supplierId: string): Promise<GetOfferingsResult>;
   /** Which of these suppliers sell each of these commodities, without prices. */
   findSellers(request: SellersRequest): Promise<Map<string, string[]>>;
   receiveRfq(request: RfqRequest): Promise<RfqResponse>;
   receivePurchaseOrder(request: ReceivePurchaseOrderRequest): Promise<PurchaseOrderAck>;
+  receiveClaim(request: ReceiveSupplierClaimRequest): Promise<SupplierClaimAck>;
 }
 
 /** The mock payment rail. No bank account crosses this boundary. */

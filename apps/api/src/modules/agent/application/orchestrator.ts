@@ -13,7 +13,6 @@ import {
 import type { AuditRecordInput } from '../../audit/domain/event.js';
 import { ToolRegistryService } from '../../tools/tool-registry.service.js';
 import { findOpenWork } from '../domain/closing.js';
-import { findGateMisuse, findGoalRefusal } from '../domain/payment-run.js';
 import {
   findLimitBreach,
   MAX_ARGUMENT_RETRIES_PER_STEP,
@@ -47,6 +46,7 @@ import {
 } from '../domain/observation.js';
 import { rebuildConversation, type StoredStep } from '../domain/resume.js';
 import { RUN_HEARTBEAT_MS, RunTakenOverError } from '../domain/run-admission.js';
+import { findGateMisuse, findGoalRefusal, isToolOfRun } from '../domain/run-kind.js';
 import { scopeArgsToRun, type ScopedArgs } from '../domain/run-dates.js';
 import { composeRunSummary, readUsedApproval, type RunFacts } from '../domain/run-summary.js';
 import { transition } from '../domain/run-state.js';
@@ -67,6 +67,7 @@ import { AgentRuntime } from '../infrastructure/agent-runtime.js';
 import { INTERRUPTED_AFTER_MS } from '../infrastructure/process-pulse.js';
 import {
   buildPlanRetryPrompt,
+  CLAIM_SUMMARY_PROMPT,
   FINAL_SUMMARY_PROMPT,
   PAYMENT_SUMMARY_PROMPT,
   PROMPT_VERSION,
@@ -135,9 +136,9 @@ export interface RunOutcome {
   toolCallCount: number;
 }
 
-/** How long a closing payment run waits for its payments: three seconds. */
-const PAYMENT_POLLS = 30;
-const PAYMENT_POLL_MS = 100;
+/** How long a closing run waits for its payments or claim: three seconds. */
+const OUTCOME_POLLS = 30;
+const OUTCOME_POLL_MS = 100;
 
 /** How a stored decision is recognised, and what a run cut off mid-turn is told. */
 const DECISION_KIND = 'KEPUTUSAN_APPROVAL';
@@ -156,6 +157,8 @@ type Emit = (event: AgentEvent) => void;
 interface StopCause {
   reason: string;
   code: RunStopCode | null;
+  /** The reason without a person's own words, which stay out of the hashed trail. */
+  auditedReason?: string;
 }
 
 /** What a step's model turn cost, on a step no model produced. */
@@ -352,7 +355,9 @@ export class Orchestrator implements OnModuleDestroy {
   // ------------------------------------------------------- act / observe
 
   private async act(session: RunSession, emit: Emit): Promise<RunOutcome> {
-    const tools = this.registry.getDeclarations(session.phase);
+    const tools = this.registry
+      .getDeclarations(session.phase)
+      .filter((tool) => isToolOfRun(session.goal, tool.name));
     const allowed = new Set(tools.map((tool) => tool.name));
 
     for (;;) {
@@ -477,9 +482,21 @@ export class Orchestrator implements OnModuleDestroy {
   /** Works on after a decision, unless the decision itself ends the run. */
   private async actOnDecision(
     session: RunSession,
-    { approved, gate, rejectionCount }: ResumeInput['approval'],
+    { approved, gate, reason, rejectionCount }: ResumeInput['approval'],
     emit: Emit,
   ): Promise<RunOutcome> {
+    if (!approved && gate === 'G3') {
+      const auditedReason = 'G3 ditolak. Tidak ada klaim yang diajukan ke pemasok.';
+      return await this.stop(
+        session,
+        {
+          code: 'APPROVAL_REJECTED',
+          reason: `${auditedReason} Alasan: ${reason ?? 'tidak disebutkan'}`,
+          auditedReason,
+        },
+        emit,
+      );
+    }
     if (!approved && gate === 'G4') {
       // Shopping can be planned again; the same bill cannot be asked twice.
       return await this.stop(
@@ -882,11 +899,7 @@ export class Orchestrator implements OnModuleDestroy {
     let text = turn.text;
     if (text === null && !session.summaryRequested) {
       session.summaryRequested = true;
-      session.push(
-        toUserTextContent(
-          session.facts.payments === null ? FINAL_SUMMARY_PROMPT : PAYMENT_SUMMARY_PROMPT,
-        ),
-      );
+      session.push(toUserTextContent(summaryPromptFor(session.facts)));
       const closing = await this.turn(session, []);
       text = closing.text;
       await this.recordModelMessage(session, closing);
@@ -898,7 +911,7 @@ export class Orchestrator implements OnModuleDestroy {
 
   /** Closes a run whose work is done, with the model's closing words if it had any. */
   private async finish(session: RunSession, text: string | null, emit: Emit): Promise<RunOutcome> {
-    const summary = composeRunSummary(text, await this.withPaymentOutcomes(session));
+    const summary = composeRunSummary(text, await this.withOutcomes(session));
     await this.runs.finishRun({
       sppgId: session.ctx.sppgId,
       runId: session.runId,
@@ -924,25 +937,31 @@ export class Orchestrator implements OnModuleDestroy {
   }
 
   /**
-   * The run's facts with where each payment stands now (T-43).
+   * The run's facts with where each payment or the claim stands now (T-43, T-49).
    *
-   * Queued payments leave in the background within moments, so the summary
-   * waits briefly for them. One that takes longer is reported as still queued:
+   * What was queued leaves in the background within moments, so the summary
+   * waits briefly for it. What takes longer is reported as still queued:
    * the wait makes the summary more useful, never less true.
    */
-  private async withPaymentOutcomes(session: RunSession): Promise<RunFacts> {
-    const { payments } = session.facts;
-    if (payments === null) {
-      return session.facts;
+  private async withOutcomes(session: RunSession): Promise<RunFacts> {
+    const { facts, approvalId } = session;
+    const { payments, claim } = facts;
+    if (payments !== null) {
+      const invoiceIds = payments.queued.payments.map((payment) => payment.invoiceId);
+      const outcomes = await waitFor(
+        () => this.runs.findPaymentOutcomes(invoiceIds),
+        (found) => found.every(({ status }) => status !== 'SCHEDULED'),
+      );
+      return { ...facts, payments: { ...payments, outcomes } };
     }
-    const invoiceIds = payments.queued.payments.map((payment) => payment.invoiceId);
-    for (let poll = 0; ; poll += 1) {
-      const outcomes = await this.runs.findPaymentOutcomes(invoiceIds);
-      if (poll >= PAYMENT_POLLS || outcomes.every(({ status }) => status !== 'SCHEDULED')) {
-        return { ...session.facts, payments: { ...payments, outcomes } };
-      }
-      await new Promise((resolve) => setTimeout(resolve, PAYMENT_POLL_MS));
+    if (claim !== null && approvalId !== null) {
+      const outcome = await waitFor(
+        () => this.runs.findClaimOutcome(approvalId),
+        (found) => found?.status !== 'QUEUED',
+      );
+      return { ...facts, claim: { ...claim, outcome } };
     }
+    return facts;
   }
 
   private async stop(session: RunSession, cause: StopCause, emit: Emit): Promise<RunOutcome> {
@@ -953,6 +972,7 @@ export class Orchestrator implements OnModuleDestroy {
       phase: session.acting ? session.phase : 'PLAN',
       toolCallCount: session.toolCallCount,
       stoppedReason: cause.reason,
+      auditedReason: cause.auditedReason,
       errorCode: cause.code,
       errorMessage: null,
       finishedAt: this.runtime.clock(),
@@ -1113,6 +1133,24 @@ export class Orchestrator implements OnModuleDestroy {
   private now(): string {
     return this.runtime.clock().toISOString();
   }
+}
+
+/** Reads until it is settled, or until the wait is over with whatever is true then. */
+async function waitFor<T>(read: () => Promise<T>, isSettled: (found: T) => boolean): Promise<T> {
+  for (let poll = 0; ; poll += 1) {
+    const found = await read();
+    if (poll >= OUTCOME_POLLS || isSettled(found)) {
+      return found;
+    }
+    await new Promise((resolve) => setTimeout(resolve, OUTCOME_POLL_MS));
+  }
+}
+
+function summaryPromptFor(facts: RunFacts): string {
+  if (facts.claim !== null) {
+    return CLAIM_SUMMARY_PROMPT;
+  }
+  return facts.payments === null ? FINAL_SUMMARY_PROMPT : PAYMENT_SUMMARY_PROMPT;
 }
 
 function interrupted(session: RunSession): RunOutcome {

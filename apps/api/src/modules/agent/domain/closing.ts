@@ -6,13 +6,14 @@
 
 import type { AgentPhase, RunStopCode } from '@dapurjaga/shared';
 
+import { proposeReturnInstruction, readClaimTargets } from './claim-run.js';
 import type { RunView } from './llm-port.js';
-import { isPaymentRun, readPaymentTargets, schedulePaymentInstruction } from './payment-run.js';
+import { readPaymentTargets, schedulePaymentInstruction } from './payment-run.js';
 import { describeCompliance, nextStep, ordersQueued } from './sourcing-progress.js';
 
 /** The phase a run works in, which decides the tools its model is given. */
 export function workingPhase(run: Pick<RunView, 'gate' | 'goal'>): AgentPhase {
-  if (isPaymentRun(run.goal)) {
+  if (readSettlement(run.goal) !== null) {
     return 'SETTLE';
   }
   return run.gate === 'APPROVED' ? 'EXECUTE' : 'SOURCE';
@@ -33,9 +34,9 @@ export interface OpenWork {
 export function findOpenWork(
   run: Pick<RunView, 'gate' | 'goal' | 'approvalId' | 'lastCall' | 'sourcing'>,
 ): OpenWork | null {
-  const payable = readPaymentTargets(run.goal);
-  if (payable !== null) {
-    return findOpenPayment(run, payable);
+  const settlement = readSettlement(run.goal);
+  if (settlement !== null) {
+    return findOpenSettlement(run, settlement);
   }
   const { gate, approvalId, lastCall, sourcing } = run;
   if (gate !== 'APPROVED' || approvalId === null) {
@@ -62,11 +63,53 @@ export function findOpenWork(
   };
 }
 
-function findOpenPayment(
+/** What a run that pays or claims has to get done, in its own words. */
+interface Settlement {
+  gate: 'G3' | 'G4';
+  targets: readonly string[];
+  tool: 'propose_return' | 'schedule_payment';
+  code: RunStopCode;
+  notAsked: string;
+  undone: string;
+  problem: string;
+  next: (approvalId: string) => string;
+}
+
+function readSettlement(goal: string): Settlement | null {
+  const claimed = readClaimTargets(goal);
+  if (claimed !== null) {
+    return {
+      gate: 'G3',
+      targets: claimed,
+      tool: 'propose_return',
+      code: 'CLAIM_NOT_QUEUED',
+      notAsked: 'G3 belum diminta untuk PO ini.',
+      undone: 'tanpa mengajukan klaim yang sudah disetujui',
+      problem: 'G3 sudah disetujui, tetapi klaim belum diantrekan.',
+      next: proposeReturnInstruction,
+    };
+  }
+  const payable = readPaymentTargets(goal);
+  return payable === null
+    ? null
+    : {
+        gate: 'G4',
+        targets: payable,
+        tool: 'schedule_payment',
+        code: 'PAYMENT_NOT_SCHEDULED',
+        notAsked: 'G4 belum diminta untuk tagihan ini.',
+        undone: 'tanpa menjadwalkan pembayaran yang sudah disetujui',
+        problem: 'G4 sudah disetujui, tetapi pembayaran belum dijadwalkan.',
+        next: schedulePaymentInstruction,
+      };
+}
+
+function findOpenSettlement(
   run: Pick<RunView, 'gate' | 'approvalId' | 'lastCall' | 'sourcing'>,
-  payable: readonly string[],
+  settlement: Settlement,
 ): OpenWork | null {
   const { gate, approvalId, lastCall, sourcing } = run;
+  const { tool, code, undone, problem } = settlement;
   const lastError =
     lastCall !== null && lastCall.errorCode !== null
       ? `Panggilan terakhir ditolak: ${lastCall.errorCode}. ${lastCall.errorMessage ?? ''}`.trim()
@@ -74,21 +117,21 @@ function findOpenPayment(
   if (gate !== 'APPROVED' || approvalId === null) {
     return {
       code: 'APPROVAL_NOT_REQUESTED',
-      undone: 'tanpa meminta G4',
-      problem: 'G4 belum diminta untuk tagihan ini.',
+      undone: `tanpa meminta ${settlement.gate}`,
+      problem: settlement.notAsked,
       state: lastError ?? 'request_approval belum berhasil dijalankan.',
-      next: `Panggil request_approval dengan gate G4 dan targetIds ${payable.join(', ')}.`,
+      next: `Panggil request_approval dengan gate ${settlement.gate} dan targetIds ${settlement.targets.join(', ')}.`,
     };
   }
-  if (sourcing.completedTools.includes('schedule_payment')) {
+  if (sourcing.completedTools.includes(tool)) {
     return null;
   }
   return {
-    code: 'PAYMENT_NOT_SCHEDULED',
-    undone: 'tanpa menjadwalkan pembayaran yang sudah disetujui',
-    problem: 'G4 sudah disetujui, tetapi pembayaran belum dijadwalkan.',
-    state: lastError ?? 'schedule_payment belum berhasil dijalankan.',
-    next: schedulePaymentInstruction(approvalId),
+    code,
+    undone,
+    problem,
+    state: lastError ?? `${tool} belum berhasil dijalankan.`,
+    next: settlement.next(approvalId),
   };
 }
 

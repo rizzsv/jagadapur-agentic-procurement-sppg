@@ -17,6 +17,7 @@ export const TRANSACTION_TABLES = [
   'GoodsReceipt',
   'Invoice',
   'Payment',
+  'SupplierClaim',
   'Approval',
   'ApprovalDecision',
   'AgentRun',

@@ -228,6 +228,50 @@ describe('receivePurchaseOrder', () => {
   });
 });
 
+describe('receiveClaim', () => {
+  const claim = {
+    idempotencyKey: 'approval-1:propose_return:gr-1',
+    claimId: 'klaim-1',
+    supplierId: 'id-SUP-001',
+    poNumber: 'PO-2026-12-0007',
+    invoiceNumber: null,
+    kind: 'CREDIT_NOTE' as const,
+    lines: [
+      {
+        ingredientCode: 'AYAM-KARKAS',
+        quantity: '8.000',
+        unitPriceRupiah: '40000',
+        claimRupiah: '320000',
+        reason: 'KURANG' as const,
+      },
+    ],
+    totalClaimRupiah: '320000',
+  };
+
+  it('should take a claim in once and return the identical answer on a replay', async () => {
+    const service = serviceWith();
+
+    const first = await service.receiveClaim(claim);
+    const second = await service.receiveClaim(claim);
+
+    expect(second).toStrictEqual(first);
+    expect(first).toMatchObject({ claimId: 'klaim-1', supplierCode: 'SUP-001' });
+  });
+
+  it('should give two different claims two different numbers', async () => {
+    const service = serviceWith();
+
+    const first = await service.receiveClaim(claim);
+    const second = await service.receiveClaim({
+      ...claim,
+      idempotencyKey: 'approval-2:propose_return:gr-2',
+      claimId: 'klaim-2',
+    });
+
+    expect(second.claimNumber).not.toBe(first.claimNumber);
+  });
+});
+
 describe('jam demo', () => {
   /** One process of its own: its clock, its memory, and when it was started. */
   function processStarted(at: string, uptimeMs: number): MockSupplierPortalService {

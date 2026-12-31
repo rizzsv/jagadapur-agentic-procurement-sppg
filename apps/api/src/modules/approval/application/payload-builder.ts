@@ -1,10 +1,16 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type { ApprovalGate, ApprovalPayload, G4ApprovalPayload } from '@dapurjaga/shared';
+import type {
+  ApprovalGate,
+  ApprovalPayload,
+  G3ApprovalPayload,
+  G4ApprovalPayload,
+} from '@dapurjaga/shared';
 
 import { ApprovalError } from '../domain/errors.js';
 import { buildG1Payload } from '../domain/g1-payload.js';
 import { draftHash } from '../../../common/hashing/draft-hash.js';
 import { buildG2Payload } from '../domain/g2-payload.js';
+import { buildG3Payload } from '../domain/g3-payload.js';
 import { buildG4Payload } from '../domain/g4-payload.js';
 import { jakartaCalendarDate } from '../../quote/domain/rfq-day.js';
 import {
@@ -17,7 +23,7 @@ import type { ApprovalRunRow, ApprovalTx } from '../infrastructure/approval.repo
  * How a gate's payload gets built (T-38 decision 4).
  *
  * A registry per gate rather than a switch inside the service, because the
- * three tasks after this one each add exactly one gate — G2 (T-42), G3 (T-41)
+ * three tasks after this one each add exactly one gate — G2 (T-42), G3 (T-49)
  * and G4 (T-43) — and the thing they must not have to touch is the service
  * that hashes, stores, decides and expires. A new gate is a new builder in this
  * file's map and nothing else.
@@ -48,8 +54,8 @@ export interface PayloadBuildRequest {
    * findings hashed are the ones the approver saw.
    */
   checkedSeq?: number | undefined;
-  /** The stored payload when rebuilding a G4, which fixes its targets and day. */
-  signed?: G4ApprovalPayload | undefined;
+  /** The stored payload when rebuilding a G3 or G4, which fixes its targets. */
+  signed?: G3ApprovalPayload | G4ApprovalPayload | undefined;
   /** The run's clock, for the day a new G4 schedules on. */
   asOf?: Date | undefined;
   /** The ids the agent named, or undefined for "all of this period's drafts". */
@@ -178,13 +184,39 @@ export class G2PayloadBuilder implements ApprovalPayloadBuilder {
   }
 }
 
+/** G3: what one delivery came up short, at the price that was ordered (T-49). */
+@Injectable()
+export class G3PayloadBuilder implements ApprovalPayloadBuilder {
+  public constructor(private readonly source: ApprovalSourceRepository) {}
+
+  public async build(request: PayloadBuildRequest): Promise<PayloadBuildResult> {
+    const { run, tx } = request;
+    const signed = request.signed?.gate === 'G3' ? request.signed : undefined;
+    const targets = signed === undefined ? (request.targetIds ?? []) : [signed.goodsReceiptId];
+    const receipts = await this.source.findG3Receipts({ tx, sppgId: run.sppgId, targets });
+    const built = buildG3Payload({
+      targets,
+      receipts,
+      ingredients: await this.source.findIngredientNames(
+        receipts.flatMap((receipt) => receipt.lines.map((line) => line.ingredientId)),
+        tx,
+      ),
+      toleranceBasisPoints: await this.source.findInvoiceTolerance(run.ruleConfigVersion, tx),
+      ruleConfigVersion: run.ruleConfigVersion,
+      isRebuild: signed !== undefined,
+    });
+    return { ...built, compliance: await this.source.findLastComplianceCheck(run.id) };
+  }
+}
+
 /** G4: the invoices to pay, with the account each supplier has now (T-43). */
 @Injectable()
 export class G4PayloadBuilder implements ApprovalPayloadBuilder {
   public constructor(private readonly source: ApprovalSourceRepository) {}
 
   public async build(request: PayloadBuildRequest): Promise<PayloadBuildResult> {
-    const { run, signed, tx } = request;
+    const { run, tx } = request;
+    const signed = request.signed?.gate === 'G4' ? request.signed : undefined;
     const scheduledFor =
       signed?.scheduledFor ??
       (request.asOf === undefined ? undefined : jakartaCalendarDate(request.asOf));
@@ -231,7 +263,7 @@ export class ApprovalPayloadRegistry {
     if (builder === undefined) {
       throw new ApprovalError(
         'APPROVAL_GATE_UNSUPPORTED',
-        `Gerbang ${gate} belum punya pembangun payload. G1, G2, dan G4 tersedia.`,
+        `Gerbang ${gate} belum punya pembangun payload. G1, G2, G3, dan G4 tersedia.`,
         { gate },
       );
     }
