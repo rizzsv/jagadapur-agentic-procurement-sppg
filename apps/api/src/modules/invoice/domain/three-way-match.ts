@@ -10,10 +10,12 @@
 
 import {
   formatRupiah,
+  multiplyRupiahByQuantity,
   parseQuantity,
   parseRupiah,
   serializeQuantity,
   serializeRupiah,
+  type G3PayloadLine,
   type InvoiceLine,
   type InvoiceMatchLine,
   type InvoiceMatchResult,
@@ -47,6 +49,8 @@ export interface MatchClaim {
   amountRupiah: bigint;
   /** The bill the claim was about, when it named one. */
   invoiceId: string | null;
+  /** What was missing, as signed at G3. */
+  lines: readonly Pick<G3PayloadLine, 'ingredientCode' | 'unit' | 'shortQuantity'>[];
 }
 
 export interface ThreeWayMatchInput {
@@ -60,6 +64,8 @@ export interface ThreeWayMatchInput {
   /** Lines of the order's other bills that are already matched or paid. */
   billedElsewhere: readonly Pick<BilledLine, 'ingredientId' | 'unit' | 'quantity'>[];
   claims: readonly MatchClaim[];
+  /** Claims that already settled another bill. One credit is given once. */
+  usedClaimIds: readonly string[];
   ingredientCodes: ReadonlyMap<string, string>;
   params: RuleParams;
   ruleConfigVersion: number;
@@ -199,17 +205,17 @@ function judge(request: {
     reasons.push('Barang yang sama sudah ditagih di tagihan lain untuk PO ini.');
     return { verdict: 'DISPUTED', reasons };
   }
-  return judgeClaims({ input, supportedValue, held, reasons });
+  return judgeClaims({ input, lines, held, reasons });
 }
 
 /** Only a quantity is wrong: a credit note the supplier has may settle it. */
 function judgeClaims(request: {
   input: ThreeWayMatchInput;
-  supportedValue: bigint;
+  lines: readonly InvoiceMatchLine[];
   held: boolean;
   reasons: string[];
 }): Judgement {
-  const { input, supportedValue, held, reasons } = request;
+  const { input, lines, held, reasons } = request;
   const active = input.claims.filter(({ status }) => status !== 'FAILED');
   if (active.some(({ status }) => status === 'QUEUED')) {
     return {
@@ -218,13 +224,7 @@ function judgeClaims(request: {
     };
   }
 
-  const credit = active.find(
-    (claim) =>
-      claim.kind === 'CREDIT_NOTE' &&
-      (claim.invoiceId === null || claim.invoiceId === input.invoice.id) &&
-      claim.amountRupiah < input.amountRupiah &&
-      judgeTotal(input, input.amountRupiah - claim.amountRupiah, supportedValue).outcome !== 'HOLD',
-  );
+  const credit = active.find((claim) => settles(claim, input, lines));
   if (credit !== undefined) {
     return {
       verdict: 'MATCHED',
@@ -244,6 +244,49 @@ function judgeClaims(request: {
     advice = `selisihnya terlalu kecil untuk klaim G3; minta pemasok memperbaiki tagihan ${input.poNumber}`;
   }
   return { verdict: 'DISPUTED', reasons: [...reasons, advice] };
+}
+
+/**
+ * Whether a credit note closes what this bill charges too much.
+ *
+ * Held against this bill's own goods and not the whole order: the credit has to
+ * be for the goods that were over-billed, and what other goods were worth must
+ * not hide a shortage here. Both the money and the quantity must fit.
+ */
+function settles(
+  claim: MatchClaim,
+  input: ThreeWayMatchInput,
+  lines: readonly InvoiceMatchLine[],
+): boolean {
+  if (
+    claim.kind !== 'CREDIT_NOTE' ||
+    (claim.invoiceId !== null && claim.invoiceId !== input.invoice.id) ||
+    input.usedClaimIds.includes(claim.id) ||
+    claim.amountRupiah >= input.amountRupiah
+  ) {
+    return false;
+  }
+  let supported = 0n;
+  let covered = 0n;
+  for (const line of lines) {
+    const price = parseRupiah(line.poUnitPriceRupiah ?? '0');
+    const billed = parseQuantity(line.invoicedQuantity);
+    const arrived = parseQuantity(line.receivedQuantity);
+    const claimed = claim.lines
+      .filter(
+        ({ ingredientCode, unit }) => ingredientCode === line.ingredientCode && unit === line.unit,
+      )
+      .reduce((sum, { shortQuantity }) => sum + parseQuantity(shortQuantity), 0n);
+    const excess = billed > arrived ? billed - arrived : 0n;
+    supported += multiplyRupiahByQuantity(price, billed - excess);
+    covered += multiplyRupiahByQuantity(price, claimed < excess ? claimed : excess);
+  }
+  return (
+    covered > 0n &&
+    [claim.amountRupiah, covered].every(
+      (credit) => judgeTotal(input, input.amountRupiah - credit, supported).outcome !== 'HOLD',
+    )
+  );
 }
 
 /** Our own codes and figures only, never a name the supplier wrote. */

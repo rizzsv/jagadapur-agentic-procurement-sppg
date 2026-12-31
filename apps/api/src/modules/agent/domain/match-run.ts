@@ -9,6 +9,7 @@
  */
 
 import {
+  findInvoiceNumbers,
   formatRupiah,
   type InvoiceMatchResult,
   type InvoiceStatus,
@@ -20,7 +21,6 @@ import { readPaymentTargets } from './payment-run.js';
 
 const CHECK =
   /\b(?:cocokkan|cocokan|mencocokkan|pencocokan|periksa|memeriksa|pemeriksaan|cek|mengecek)\b/iu;
-const INVOICE_NUMBER = /\bINV(?:-[A-Z0-9]+)+\b/giu;
 const INVOICE_WORD = /\b(?:tagihan|invoice|faktur)\b/iu;
 const SHOPPING = /\b(?:belanja|beli|membeli)\b/iu;
 
@@ -32,9 +32,9 @@ export function readMatchTargets(goal: string): string[] | null {
   if (!CHECK.test(goal) || readPaymentTargets(goal) !== null || readClaimTargets(goal) !== null) {
     return null;
   }
-  const numbers = [...goal.matchAll(INVOICE_NUMBER)].map(([number]) => number.toUpperCase());
+  const numbers = findInvoiceNumbers(goal);
   if (numbers.length > 0) {
-    return [...new Set(numbers)];
+    return numbers;
   }
   return INVOICE_WORD.test(goal) && !SHOPPING.test(goal) ? [] : null;
 }

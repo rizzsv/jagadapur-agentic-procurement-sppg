@@ -10,6 +10,7 @@ import { InvoiceStatusSchema, UnitSchema } from '../enums.js';
 import { InvoiceLineSchema } from '../purchase-order.js';
 
 import { InvoiceMatchResultSchema } from './match-result.js';
+import { INVOICE_NUMBER_MAX_LENGTH, INVOICE_NUMBER_PATTERN } from './number.js';
 
 /** Most lines one bill may have. */
 export const INVOICE_LINE_LIMIT = 100;
@@ -25,9 +26,10 @@ const InvoiceNumberSchema = z
   .trim()
   // One spelling, so "inv-1" and "INV-1" are the same bill.
   .toUpperCase()
+  .max(INVOICE_NUMBER_MAX_LENGTH, 'Nomor tagihan paling panjang 64 karakter')
   .regex(
-    /^[A-Z0-9][A-Z0-9./_-]{0,63}$/,
-    'Nomor tagihan hanya huruf, angka, titik, garis miring, garis bawah, dan tanda hubung, paling panjang 64',
+    INVOICE_NUMBER_PATTERN,
+    'Nomor tagihan hanya huruf dan angka, dipisah satu tanda hubung, garis miring, atau garis bawah',
   );
 
 /** Twelve digits of rupiah is already a thousand times a period's budget. */

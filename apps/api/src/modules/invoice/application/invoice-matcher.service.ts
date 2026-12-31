@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   canonicalJson,
+  G3PayloadLineSchema,
   InvoiceMatchResultSchema,
   MATCH_INVOICE_LIMIT,
   type InvoiceMatchResult,
@@ -142,7 +143,7 @@ export class InvoiceMatcher {
     for (const goodsReceiptId of goodsReceiptIds) {
       const claim = await this.claims.findActiveClaimForReceipt(tx, { sppgId, goodsReceiptId });
       if (claim !== null) {
-        claims.push(claim);
+        claims.push({ ...claim, lines: G3PayloadLineSchema.array().parse(claim.lines) });
       }
     }
     return claims;

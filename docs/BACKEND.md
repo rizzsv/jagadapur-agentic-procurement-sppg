@@ -121,7 +121,7 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | `PERIOD_LOCKED` | 422 | Periode PO sudah dikunci |
 | `PURCHASE_ORDER_NOT_FOUND`, `INVOICE_NOT_FOUND` | 404 | Tidak ada, atau milik dapur lain |
 
-Nomor tagihan disimpan huruf besar dan hanya boleh huruf, angka, `.`, `/`, `_`, `-`, maksimal 64 karakter. Tidak ada endpoint yang mengubah atau menghapus tagihan. Skemanya di `packages/shared/src/invoice/`.
+Nomor tagihan disimpan huruf besar: huruf dan angka, dipisah satu `-`, `/`, atau `_`, maksimal 64 karakter. Tujuan run membaca nomor dengan pola yang sama (`packages/shared/src/invoice/number.ts`), jadi `INV-7/A` tidak pernah terbaca sebagai `INV-7`. Tidak ada endpoint yang mengubah atau menghapus tagihan. Skemanya di `packages/shared/src/invoice/`.
 
 ### Autentikasi dan peran (KAN-31, ADR-006)
 
@@ -479,7 +479,7 @@ Klaim tidak mengubah status `Invoice`. `match_invoice` membaca klaim yang berlak
 
 1. PO lalu tagihannya dikunci (`FOR UPDATE`, urutan yang sama dengan antrean klaim). Tagihan `MATCHED` atau `PAID` mengembalikan hasil yang tersimpan.
 2. Tiap barang di tagihan dibandingkan dengan PO dan jumlah semua penerimaan. Total dinilai oleh `evaluateR7`, jadi angkanya selalu sama dengan R7. Kalau PO punya dua harga untuk satu barang, yang lebih rendah dipakai, juga saat R7 menghitung nilai barang diterima.
-3. Semua baris `OK` dan R7 bukan `HOLD` → `MATCHED`. Harga di atas PO atau barang yang tidak dipesan → `DISPUTED`. Kalau hanya jumlahnya yang salah, klaim G3 menentukan: `CREDIT_NOTE` `SENT` yang menutup selisih → `MATCHED` dengan sisa tagihan, `QUEUED` → `WAITING`, selain itu `DISPUTED`.
+3. Semua baris `OK` dan R7 bukan `HOLD` → `MATCHED`. Harga di atas PO atau barang yang tidak dipesan → `DISPUTED`. Kalau hanya jumlahnya yang salah, klaim G3 menentukan: `CREDIT_NOTE` `SENT` yang menutup selisih → `MATCHED` dengan sisa tagihan (barang di klaim harus barang yang kelebihan ditagih, dan satu klaim hanya untuk satu tagihan), `QUEUED` → `WAITING`, selain itu `DISPUTED`.
 4. Hasil, status, dan `AuditEvent` ditulis bersama. Hasil yang tidak berubah tidak ditulis ulang.
 
 G4 dan `schedule_payment` membayar `matchResult.payableRupiah`; tagihan tanpa `matchResult` dibayar penuh. G4 mencari tagihan di semua periode dapur yang belum dikunci, bukan hanya periode run.

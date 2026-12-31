@@ -43,6 +43,7 @@ function chicken(change: Partial<ThreeWayMatchInput> = {}): ThreeWayMatchInput {
     receiptLines: [received('ayam', '92.000')],
     billedElsewhere: [],
     claims: [],
+    usedClaimIds: [],
     ingredientCodes: CODES,
     params: INITIAL_RULE_PARAMS,
     ruleConfigVersion: 1,
@@ -56,6 +57,7 @@ const claim = (change: Partial<MatchClaim> = {}): MatchClaim => ({
   status: 'SENT',
   amountRupiah: 320_000n,
   invoiceId: 'inv-ayam',
+  lines: [{ ingredientCode: 'AYAM-KARKAS', unit: 'KG', shortQuantity: '8.000' }],
   ...change,
 });
 
@@ -271,6 +273,14 @@ describe('ayam kurang 8 kg dan klaim G3', () => {
     ['klaim retur', claim({ kind: 'RETURN' })],
     ['potongan yang kurang', claim({ amountRupiah: 100_000n })],
     ['potongan untuk tagihan lain', claim({ invoiceId: 'inv-lain' })],
+    [
+      'potongan untuk barang lain',
+      claim({ lines: [{ ingredientCode: 'WORTEL', unit: 'KG', shortQuantity: '8.000' }] }),
+    ],
+    [
+      'potongan untuk jumlah yang lebih kecil',
+      claim({ lines: [{ ingredientCode: 'AYAM-KARKAS', unit: 'KG', shortQuantity: '4.000' }] }),
+    ],
     ['potongan sebesar tagihan', claim({ amountRupiah: 4_000_000n })],
   ])('DISPUTED dengan %s', (_name, wrong) => {
     expect(matchInvoice(chicken({ claims: [wrong] }))).toMatchObject({
@@ -301,6 +311,36 @@ describe('dua tagihan untuk satu PO', () => {
 
     expect(result.verdict).toBe('DISPUTED');
     expect(result.reasons.join(' ')).toContain('tagihan lain');
+  });
+
+  it('tidak memakai satu nota kredit untuk dua tagihan', () => {
+    const input = chicken({ claims: [claim({ invoiceId: null })] });
+
+    expect(matchInvoice(input).verdict).toBe('MATCHED');
+    expect(matchInvoice({ ...input, usedClaimIds: ['klaim-1'] })).toMatchObject({
+      verdict: 'DISPUTED',
+      claimId: null,
+    });
+  });
+
+  it('nilai barang lain di PO tidak menutup kelebihan tagihan ini', () => {
+    // The order's carrots, billed elsewhere, are worth more than the shortage.
+    const claims = [
+      claim({
+        invoiceId: null,
+        lines: [{ ingredientCode: 'WORTEL', unit: 'KG', shortQuantity: '20.000' }],
+      }),
+    ];
+    const result = matchInvoice(
+      chicken({
+        orderedLines: [ordered('ayam', '100.000', '40000'), ordered('wortel', '100.000', '14000')],
+        receiptLines: [received('ayam', '92.000'), received('wortel', '80.000')],
+        billedElsewhere: [ordered('wortel', '80.000', '14000')],
+        claims,
+      }),
+    );
+
+    expect(result).toMatchObject({ verdict: 'DISPUTED', claimId: null, payableRupiah: '0' });
   });
 
   it('menerima dua tagihan yang masing-masing menagih sebagian', () => {

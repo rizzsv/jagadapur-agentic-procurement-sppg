@@ -132,7 +132,20 @@ describe('run pencocokan dengan model terskrip (T-50)', () => {
         kind: 'CREDIT_NOTE',
         status,
         amountRupiah: 320_000n,
-        lines: [],
+        lines: [
+          {
+            ingredientCode: 'AYAM-KARKAS',
+            unit: 'KG',
+            orderedQuantity: '100.000',
+            receivedQuantity: '92.000',
+            shortQuantity: '8.000',
+            unitPriceRupiah: '40000',
+            claimRupiah: '320000',
+            kind: 'CREDIT_NOTE',
+            reason: 'KURANG',
+            note: null,
+          },
+        ],
       },
     });
     return id;
