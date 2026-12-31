@@ -475,6 +475,9 @@ export class ApprovalService {
     approval: ApprovalRow,
     payload: ApprovalPayload,
   ): Promise<ApprovalViewPayload> {
+    if (payload.gate === 'G3') {
+      return { ...payload, claim: await this.source.findClaimOutcome(approval.id) };
+    }
     if (payload.gate !== 'G4') {
       return payload;
     }
@@ -536,6 +539,12 @@ function countPayload(payload: ApprovalPayload): Record<string, string | number>
       return { orderCount: payload.orderCount, totalRupiah: payload.grandTotalRupiah };
     case 'G2':
       return { exceptionCount: payload.exceptionCount };
+    case 'G3':
+      return {
+        lineCount: payload.lines.length,
+        kind: payload.kind,
+        totalClaimRupiah: payload.totalClaimRupiah,
+      };
     case 'G4':
       return { invoiceCount: payload.invoiceCount, totalRupiah: payload.totalRupiah };
   }

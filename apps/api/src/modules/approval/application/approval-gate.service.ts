@@ -1,8 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
-  G4ApprovalPayloadSchema,
+  ApprovalPayloadSchema,
   GATE_BY_EXTERNAL_TOOL,
   type ApprovalGate,
+  type G3ApprovalPayload,
+  type G4ApprovalPayload,
   type ToolName,
 } from '@dapurjaga/shared';
 import { z } from 'zod';
@@ -226,7 +228,7 @@ export class ApprovalGateService implements ApprovalGatePort {
       reason: readStoredReason(approval.payload),
       checkedSeq: readStoredCheckedSeq(approval.payload),
       targetIds: readTargetIds(approval.payload),
-      signed: G4ApprovalPayloadSchema.safeParse(approval.payload).data,
+      signed: readSigned(approval.payload),
       // Read through the consuming transaction, so the rows hashed here are the
       // rows the handler is about to act on rather than whatever they were one
       // round trip ago.
@@ -345,6 +347,12 @@ export class ApprovalGateService implements ApprovalGatePort {
     });
     this.logger.warn(`Gerbang menolak ${request.toolName}: ${error.code}.`);
   }
+}
+
+/** The whole payload, for the gates whose rebuild is scoped by what was signed. */
+function readSigned(payload: unknown): G3ApprovalPayload | G4ApprovalPayload | undefined {
+  const signed = ApprovalPayloadSchema.safeParse(payload).data;
+  return signed?.gate === 'G3' || signed?.gate === 'G4' ? signed : undefined;
 }
 
 /**

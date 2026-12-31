@@ -23,7 +23,7 @@ import { ApprovalService } from './approval.service.js';
  *
  * Declared in **every** phase (AI_AGENT.md §3): a gate can be needed while
  * sourcing, while settling and while closing, and a phase list would be a list
- * somebody has to remember to extend when G3 and G5 arrive.
+ * somebody has to remember to extend when G5 arrives.
  */
 const EVERY_PHASE: readonly AgentPhase[] = ['PLAN', 'SOURCE', 'EXECUTE', 'SETTLE', 'CLOSE'];
 
