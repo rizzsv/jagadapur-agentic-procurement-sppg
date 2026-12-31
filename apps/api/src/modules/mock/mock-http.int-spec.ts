@@ -4,6 +4,7 @@ import { Test } from '@nestjs/testing';
 import {
   PaymentResultSchema,
   PurchaseOrderAckSchema,
+  SupplierClaimAckSchema,
   RfqResponseSchema,
   SearchListingsResultSchema,
 } from '@dapurjaga/shared';
@@ -179,6 +180,40 @@ describe('/mock/* routes', () => {
     const second = await post();
 
     expect(PurchaseOrderAckSchema.safeParse(first.body).success).toBe(true);
+    expect(second.body).toStrictEqual(first.body);
+  });
+
+  it('should take a supplier claim in once per key', async () => {
+    app = await startApp('true');
+    const started = app;
+    const post = (): Promise<{ status: number; body: unknown }> =>
+      call(started, '/api/v1/mock/supplier-portal/claims', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          idempotencyKey: 'approval-http-1:propose_return:gr-1',
+          claimId: 'klaim-http-1',
+          supplierId: fixture.supplierIdByCode['SUP-001'],
+          poNumber: 'PO-2026-12-0007',
+          invoiceNumber: null,
+          kind: 'CREDIT_NOTE',
+          totalClaimRupiah: '320000',
+          lines: [
+            {
+              ingredientCode: 'AYAM-KARKAS',
+              quantity: '8.000',
+              unitPriceRupiah: '40000',
+              claimRupiah: '320000',
+              reason: 'KURANG',
+            },
+          ],
+        }),
+      });
+
+    const first = await post();
+    const second = await post();
+
+    expect(SupplierClaimAckSchema.safeParse(first.body).success).toBe(true);
     expect(second.body).toStrictEqual(first.body);
   });
 
