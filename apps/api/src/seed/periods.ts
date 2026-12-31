@@ -9,7 +9,8 @@
  *
  * The active period holds no *draft* purchase orders: drafting those is
  * `create_po_drafts` (T-31/T-32), and a seed that pre-empted it would make the
- * demo prove nothing. It does hold three delivered ones, for G4 to pay (T-43).
+ * demo prove nothing. It does hold three delivered ones for G4 to pay (T-43), and
+ * eight whose bills are still to be matched (T-50).
  */
 
 import type { PeriodStatus, Prisma } from '../generated/prisma/client.js';
