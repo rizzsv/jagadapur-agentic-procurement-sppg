@@ -75,6 +75,18 @@ export type QuoteStatus = z.infer<typeof QuoteStatusSchema>;
 export const GoodsReceiptStatusSchema = z.enum(['COMPLETE', 'SHORT', 'DAMAGED', 'REJECTED']);
 export type GoodsReceiptStatus = z.infer<typeof GoodsReceiptStatusSchema>;
 
+/** What a supplier claim asks for (T-49): less to pay, or goods sent back. */
+export const SupplierClaimKindSchema = z.enum(['CREDIT_NOTE', 'RETURN']);
+export type SupplierClaimKind = z.infer<typeof SupplierClaimKindSchema>;
+
+/** `SENT` means the supplier's portal accepted it, not that it was agreed. */
+export const SupplierClaimStatusSchema = z.enum(['QUEUED', 'SENT', 'FAILED']);
+export type SupplierClaimStatus = z.infer<typeof SupplierClaimStatusSchema>;
+
+/** Why one delivered line is claimed: short, damaged or refused. */
+export const SupplierClaimReasonSchema = z.enum(['KURANG', 'RUSAK', 'DITOLAK']);
+export type SupplierClaimReason = z.infer<typeof SupplierClaimReasonSchema>;
+
 /**
  * Units a commodity is counted in. Quantities carry their unit explicitly
  * (DATA.md §1): 70 of something is meaningless on its own.

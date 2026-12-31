@@ -14,6 +14,8 @@ import {
   sendPurchaseOrdersTool,
   SendPurchaseOrdersResultSchema,
   schedulePaymentTool,
+  proposeReturnTool,
+  ProposeReturnResultSchema,
 } from './index.js';
 
 /**
@@ -75,6 +77,7 @@ describe('buildFunctionDeclaration', () => {
       // Ordered as the money flows — a draft, then its dispatch, then payment.
       'create_po_drafts',
       'send_purchase_orders',
+      'propose_return',
       'schedule_payment',
     ]);
   });
@@ -214,15 +217,15 @@ describe('read tool argument schemas', () => {
 });
 
 /**
- * The three external-flow tools of Jalur B (T-39, T-42, T-43).
+ * The external-flow tools of Jalur B (T-39, T-42, T-43, T-49).
  *
- * Two of them commit the kitchen to something outside the building, so the one
+ * Three of them commit the kitchen to something outside the building, so the one
  * thing their schemas must never lose is the `approvalId`: it is what the gate
  * checks, and a handler reachable without it would be an action with no human
  * behind it.
  */
 describe('external flow tools', () => {
-  it.each(['create_po_drafts', 'send_purchase_orders', 'schedule_payment'])(
+  it.each(['create_po_drafts', 'send_purchase_orders', 'propose_return', 'schedule_payment'])(
     'should accept %s as a tool name',
     (name) => {
       expect(ToolNameSchema.safeParse(name).success).toBe(true);
@@ -232,6 +235,7 @@ describe('external flow tools', () => {
   it('should require an approvalId on every gated tool', () => {
     expect(sendPurchaseOrdersTool.argsSchema.safeParse({}).success).toBe(false);
     expect(schedulePaymentTool.argsSchema.safeParse({}).success).toBe(false);
+    expect(proposeReturnTool.argsSchema.safeParse({}).success).toBe(false);
   });
 
   it('should not require an approvalId on the internal draft writer', () => {
@@ -273,6 +277,17 @@ describe('external flow tools', () => {
     expect(SendPurchaseOrdersResultSchema.safeParse({ ...queued, sentCount: 1 }).success).toBe(
       false,
     );
+  });
+
+  it('should report a supplier claim as queued, never as sent', () => {
+    const queued = {
+      claimId: 'claim-1',
+      kind: 'CREDIT_NOTE',
+      totalClaimRupiah: '320000',
+      status: 'QUEUED',
+    };
+    expect(ProposeReturnResultSchema.safeParse(queued).success).toBe(true);
+    expect(ProposeReturnResultSchema.safeParse({ ...queued, status: 'SENT' }).success).toBe(false);
   });
 
   it('should cap a payment at fifty invoices', () => {

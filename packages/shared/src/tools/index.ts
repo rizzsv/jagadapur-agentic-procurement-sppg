@@ -17,6 +17,7 @@ export * from './get-inventory.js';
 export * from './get-menu-plan.js';
 export * from './get-reference-price.js';
 export * from './list-suppliers.js';
+export * from './propose-return.js';
 export * from './request-approval.js';
 export * from './request-quotes.js';
 export * from './schedule-payment.js';
@@ -33,6 +34,7 @@ import { getInventoryTool } from './get-inventory.js';
 import { getMenuPlanTool } from './get-menu-plan.js';
 import { getReferencePriceTool } from './get-reference-price.js';
 import { listSuppliersTool } from './list-suppliers.js';
+import { proposeReturnTool } from './propose-return.js';
 import { requestApprovalTool } from './request-approval.js';
 import { requestQuotesTool } from './request-quotes.js';
 import { schedulePaymentTool } from './schedule-payment.js';
@@ -78,5 +80,6 @@ export const TOOL_SCHEMAS: readonly ToolSchemaDefinition[] = [
   requestApprovalTool,
   createPoDraftsTool,
   sendPurchaseOrdersTool,
+  proposeReturnTool,
   schedulePaymentTool,
 ];

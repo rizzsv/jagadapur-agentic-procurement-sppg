@@ -51,10 +51,7 @@ export function requiredRolesFor(gate: ApprovalGate): readonly UserRole[] {
  * Which gate authorises which external tool (BACKEND.md §5.3).
  *
  * Read in that direction — given the tool the model called, which gate must the
- * approval carry — because that is the question the executor asks. Only
- * `send_purchase_orders` has a handler to guard in this task (T-39 writes it);
- * the other two arrive with T-41 and T-43. The table is written out once here
- * rather than grown three times inside the executor.
+ * approval carry — because that is the question the executor asks.
  */
 export const GATE_BY_EXTERNAL_TOOL: Readonly<Record<string, ApprovalGate>> = {
   send_purchase_orders: 'G1',
