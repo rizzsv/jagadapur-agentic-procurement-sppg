@@ -121,6 +121,10 @@ G3 diuji di `modules/approval/domain/g3-payload.spec.ts`, `modules/agent/domain/
 | Seed deploy | `src/test/seed-if-empty.int-spec.ts` | Database kosong terisi; database berisi tidak berubah satu baris pun |
 | Pemeriksa konfigurasi deploy | `.github/scripts/check-deploy-config.test.sh` | Kosong, teks contoh, salah bentuk, dan host `-pooler` ditolak tanpa mencetak password |
 | Jumlah query `check_compliance` | `src/test/compliance-queries.int-spec.ts` | 1 baris PO dan 40 baris PO harus memakai jumlah query yang sama |
+| Pencocokan tiga arah (T-50) | `modules/invoice/domain/three-way-match.spec.ts`, `modules/approval/domain/g4-payable.spec.ts` | Semua status baris, empat keadaan klaim, dua penerimaan, dua harga PO, dan angka yang sama persis dengan fakta `evaluateR7`; G4 membayar `payableRupiah` |
+| Tagihan lewat API dan alur ayam (T-50) | `src/test/invoice.int-spec.ts` | Semua penolakan `POST /invoices`, 403 dan 404, dua kiriman bersamaan, lalu klaim → cocok → G4 → `Payment` Rp3.680.000 `SENT` |
+| Run pencocokan (T-50) | `src/test/match-run.int-spec.ts`, `modules/agent/application/orchestrator-match.spec.ts` | Model bernaskah: hitungan dari database, gerbang dan tool eksternal ditolak `TOOL_NOT_ALLOWED`, nomor tagihan berisi perintah di-escape |
+| Persen baris cocok | `pnpm --filter @dapurjaga/api match:stats` | Hanya membaca `DATABASE_URL`. Di seed: 30 dari 33 baris (90,90%); keluar 1 kalau di bawah 90% |
 | Satu run sungguhan | `pnpm --filter @dapurjaga/api agent:smoke` | **Tidak di CI.** Saat `AGENT_MODE=live` memanggil Gemini sungguhan terhadap Postgres yang sudah di-seed; tanpa `GEMINI_API_KEY` atau `DATABASE_URL` ia melewati dirinya sendiri dengan pesan yang menjelaskan sebabnya. Rinciannya di §5.1 |
 
 **Jejak audit (T-34, sudah berjalan):**

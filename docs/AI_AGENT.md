@@ -59,7 +59,7 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis, dan sejak T-34 ia menulis langkah + `AGENT_TOOL_CALLED` dalam satu transaksi |
 | `infrastructure/agent-event.bus.ts` | satu `ReplaySubject` per run, supaya panel yang telat tetap melihat `plan.created` lebih dulu |
 | `domain/run-dates.ts` | menjaga argumen tanggal tool tetap di hari run: yang kosong diisi, yang di luar ditolak (KAN-24) |
-| `prompts/system.ts` | prompt sistem v10 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
+| `prompts/system.ts` | prompt sistem v11 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
 
 **Rencana keluar sebelum tool pertama.** Rencana disimpan di `AgentRun.plan` dan dikirim sebagai `plan.created` sebelum satu pun tool dijalankan; rencana yang tidak bisa dibaca diminta ulang maksimal dua kali, lalu run `FAILED` dengan alasannya.
 
@@ -104,7 +104,7 @@ Sejak KAN-24 `get_menu_plan` (tanggal, porsi per kelompok, kode bahan) dan `requ
 | `step.completed` | setelah tool menjawab atau ditolak | `ok`, `summary`, `errorCode`, `durationMs` |
 | `run.completed` | model menutup run setelah PO yang disetujui diantrekan | `status`, `phase`, `toolCallCount`, `summary` |
 | `run.failed` | model atau run gagal | `errorCode`, `errorMessage` |
-| `run.stopped` | batas tercapai, atau orkestrator menghentikan run | `reason`, `reasonCode` (`RULE_FAILED`, `APPROVAL_REJECTED`, `APPROVAL_NOT_REQUESTED`, `ORDERS_NOT_SENT`, `PAYMENT_NOT_SCHEDULED`, `CLAIM_NOT_QUEUED`, `BANK_ACCOUNT_CHANGED`, `REPLAY_DIVERGED`, atau null untuk batas dan sebab lain), `toolCallCount` |
+| `run.stopped` | batas tercapai, atau orkestrator menghentikan run | `reason`, `reasonCode` (`RULE_FAILED`, `APPROVAL_REJECTED`, `APPROVAL_NOT_REQUESTED`, `ORDERS_NOT_SENT`, `PAYMENT_NOT_SCHEDULED`, `CLAIM_NOT_QUEUED`, `INVOICES_NOT_MATCHED`, `BANK_ACCOUNT_CHANGED`, `REPLAY_DIVERGED`, atau null untuk batas dan sebab lain), `toolCallCount` |
 
 ### Isi `AgentStep` per giliran, dan hubungannya dengan `AuditEvent` (T-34)
 
@@ -163,6 +163,17 @@ Satu baris per giliran, ditulis sekali dan tidak pernah direvisi — `recordStep
 | Model memanggil tool belanja atau `schedule_payment` | `TOOL_NOT_ALLOWED` |
 
 Baris, jumlah, dan nilai klaim dihitung server; model hanya menyebut nomor PO. Ringkasan run memakai status `SupplierClaim` dari database, jadi "klaim sudah diterima" dari model dibuang kalau portal belum menerima. Mode `manual` menjalankan run ini tanpa Gemini. Mode `replay` menolaknya.
+
+**Run pencocokan (T-50).** Tujuan yang meminta mencocokkan atau memeriksa tagihan, tanpa kata bayar dan tanpa permintaan klaim (`Cocokkan semua tagihan`, `Cocokkan tagihan INV-…`), bekerja di fase SETTLE: `match_invoice`, lalu selesai. Tanpa nomor, semua tagihan yang belum cocok di periode yang belum dikunci diproses, maksimal 50 per panggilan.
+
+| Keadaan | Yang terjadi |
+|---|---|
+| Model memanggil `request_approval` atau tool lain | `TOOL_NOT_ALLOWED` |
+| Model menulis teks sebelum `match_invoice` sukses | Pengingat, lalu `STOPPED`, `INVOICES_NOT_MATCHED` |
+| Klaim G3 masih `QUEUED` | Verdict `WAITING`, status tagihan tidak berubah |
+| Run pembayaran, tagihan yang diminta belum cocok | G4 ditolak `APPROVAL_TARGET_EMPTY`; `match_invoice` boleh dipanggil untuk tagihan itu, lalu G4 diminta lagi |
+
+Model tidak menghitung selisih dan tidak menentukan verdict. Ringkasan run dibaca dari baris `Invoice`, bukan dari kata-kata model. Observation hanya memuat hitungan dan satu baris per tagihan; nomor tagihan berasal dari pemasok, jadi di-escape dan dipotong 64 karakter. Mode `manual` menjalankan run ini tanpa Gemini. Mode `replay` menolaknya.
 
 Fase menentukan daftar tool yang **dikirim ke model**. Tool di luar fase tidak dideklarasikan sama sekali (bukan cuma ditolak).
 

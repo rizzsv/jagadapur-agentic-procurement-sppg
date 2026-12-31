@@ -97,15 +97,31 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | GET | `/approvals?status=PENDING` | penyetuju | antrean |
 | GET | `/approvals/:id` | penyetuju | payload + hash + konteks |
 | POST | `/approvals/:id/decision` | penyetuju | `{ decision, payloadHash, reason? }` |
-| GET | `/purchase-orders` · `/suppliers` · `/invoices` | semua | baca |
+| GET | `/purchase-orders` · `/suppliers` | semua | baca |
+| GET | `/invoices?status=` | semua | antrean tagihan dengan `matchResult`, terbaru dulu, maks. 100 (T-50) |
+| GET | `/invoices/:id` | semua | satu tagihan dengan baris dan `matchResult`; tagihan dapur lain 404 (T-50) |
+| POST | `/invoices` | PENGAWAS_KEUANGAN | catat tagihan yang diketik: `{ poNumber, number, issuedAt, lines: [{ ingredientCode, quantity, unit, unitPriceRupiah }], amountRupiah }` → 201 (T-50) |
 | POST | `/goods-receipts` | PENGAWAS_KEUANGAN | catat penerimaan |
-| POST | `/invoices/:id/match` | PENGAWAS_KEUANGAN | cocok 3 arah |
+| POST | `/invoices/:id/match` | PENGAWAS_KEUANGAN | cocok 3 arah, logika yang sama dengan tool `match_invoice` → tagihan dengan hasilnya (T-50) |
 | GET | `/reports/:periodId` | semua | laporan periode |
 | POST | `/outbox/:id/retry` | PENGAWAS_KEUANGAN | kirim ulang yang gagal |
 | POST | `/demo/reset` | KEPALA_SPPG | data demo kembali ke seed (< 30 detik), satu kali per 30 detik (`429` `RATE_LIMITED`); **hanya ada bila `DEMO_ENDPOINTS=true`** → `{ host, durationMs, tables: [{ table, before, after }], mockEntriesCleared }` (KAN-45) |
 | POST | `/demo/judge-test/unauthorized-po` | demo | uji juri: kirim PO tanpa/dengan hash salah → harus ditolak |
 | GET | `/health` | publik | status + ping DB |
 | * | `/mock/supplier-portal/*`, `/mock/marketplace/*`, `/mock/payments/*` | internal | layanan tiruan |
+
+### Tagihan (T-50)
+
+| Kode | Status | Kapan |
+|---|---|---|
+| `INVOICE_TOTAL_MISMATCH` | 422 | Jumlah baris tidak sama dengan `amountRupiah` |
+| `INVOICE_DUPLICATE` | 409 | Nomor itu sudah dicatat untuk PO yang sama |
+| `INVOICE_PO_NOT_RECEIVED` | 422 | PO belum dikirim atau belum punya penerimaan |
+| `INVOICE_INGREDIENT_UNKNOWN` | 422 | Kode bahan tidak ada di katalog |
+| `PERIOD_LOCKED` | 422 | Periode PO sudah dikunci |
+| `PURCHASE_ORDER_NOT_FOUND`, `INVOICE_NOT_FOUND` | 404 | Tidak ada, atau milik dapur lain |
+
+Nomor tagihan disimpan huruf besar dan hanya boleh huruf, angka, `.`, `/`, `_`, `-`, maksimal 64 karakter. Tidak ada endpoint yang mengubah atau menghapus tagihan. Skemanya di `packages/shared/src/invoice/`.
 
 ### Autentikasi dan peran (KAN-31, ADR-006)
 
@@ -265,6 +281,8 @@ hash = sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorTy
 | `SUPPLIER_CLAIM_QUEUED` | `propose_return`, satu transaksi dengan `CONSUMED` (T-49) | nomor PO, id penerimaan, `kind`, total sebagai string, id approval |
 | `SUPPLIER_CLAIM_SENT` | Dispatcher, setelah portal pemasok menerima | nomor PO, nomor klaim dari portal, `kind`, total, jumlah percobaan, id approval dan outbox |
 | `SUPPLIER_CLAIM_FAILED` | Dispatcher, saat batas percobaan habis | nomor PO, `reasonCode`, `kind`, total, jumlah percobaan, id approval dan outbox |
+| `INVOICE_RECORDED` | `POST /invoices`, satu transaksi dengan barisnya (T-50) | id dan nomor tagihan, nomor PO, total sebagai string |
+| `INVOICE_MATCHED` / `INVOICE_DISPUTED` | `match_invoice` (`AGENT`) atau `POST /invoices/:id/match` (`USER`), satu transaksi dengan statusnya. `WAITING` tidak dicatat karena tidak memutuskan apa pun | id dan nomor tagihan, `verdict`, `payableRupiah` |
 | `COMPLIANCE_CHECKED` | setelah aturan dijalankan (tidak ada write untuk digabung, jadi transaksinya sendiri) | phase, verdict, jumlah hasil, kode aturan yang gagal, versi RuleConfig, temuan, dan `priceComparisons` untuk R1 yang bisa minta G2 |
 
 `actorType`: `AGENT` untuk orkestrator dan tool, `USER` untuk aksi manusia (dipakai T-38), `SYSTEM` untuk sisanya.
@@ -455,7 +473,16 @@ PO dihubungkan ke persetujuannya lewat `OutboxMessage.approvalId`. `PurchaseOrde
 3. Portal gagal: dicoba lagi dengan key yang sama. Percobaan kelima yang gagal membuat klaim `FAILED` dengan alasan "hasilnya belum pasti", karena jawaban yang hilang tidak membuktikan portal belum menerima. Klaim baru lewat G3 baru sesudah itu diizinkan.
 4. Klaim yang sudah `SENT` tidak dikirim ulang. Satu penerimaan paling banyak punya satu klaim aktif, dijaga indeks unik parsial (DATA.md §2).
 
-Task ini tidak mengubah status `Invoice`. T-50 membaca klaim yang berlaku lewat `ClaimRepository.findActiveClaimForReceipt`.
+Klaim tidak mengubah status `Invoice`. `match_invoice` membaca klaim yang berlaku lewat `ClaimRepository.findActiveClaimForReceipt`.
+
+**Alur `match_invoice` (T-50):** internal, tanpa gerbang, satu transaksi.
+
+1. PO lalu tagihannya dikunci (`FOR UPDATE`, urutan yang sama dengan antrean klaim). Tagihan `MATCHED` atau `PAID` mengembalikan hasil yang tersimpan.
+2. Tiap barang di tagihan dibandingkan dengan PO dan jumlah semua penerimaan. Total dinilai oleh `evaluateR7`, jadi angkanya selalu sama dengan R7. Kalau PO punya dua harga untuk satu barang, yang lebih rendah dipakai, juga saat R7 menghitung nilai barang diterima.
+3. Semua baris `OK` dan R7 bukan `HOLD` → `MATCHED`. Harga di atas PO atau barang yang tidak dipesan → `DISPUTED`. Kalau hanya jumlahnya yang salah, klaim G3 menentukan: `CREDIT_NOTE` `SENT` yang menutup selisih → `MATCHED` dengan sisa tagihan, `QUEUED` → `WAITING`, selain itu `DISPUTED`.
+4. Hasil, status, dan `AuditEvent` ditulis bersama. Hasil yang tidak berubah tidak ditulis ulang.
+
+G4 dan `schedule_payment` membayar `matchResult.payableRupiah`; tagihan tanpa `matchResult` dibayar penuh. G4 mencari tagihan di semua periode dapur yang belum dikunci, bukan hanya periode run.
 
 ## 8. Logging dan observability
 
