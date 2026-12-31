@@ -37,6 +37,9 @@ export type ToolErrorCode =
   // A supplier's account changed or cannot be verified, so nothing is paid
   // until a person has checked it outside this system (T-43).
   | 'BANK_ACCOUNT_CHANGED'
+  // `match_invoice` was given a bill this kitchen has not got, or one whose
+  // period is closed (T-50).
+  | 'INVOICE_NOT_FOUND'
   // The approval is valid but the action cannot be carried out as asked. The
   // gate rolls its `CONSUMED` back, so the call may be repeated (T-39).
   | 'TOOL_STATE_INVALID'

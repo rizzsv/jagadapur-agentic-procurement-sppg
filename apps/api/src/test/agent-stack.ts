@@ -18,6 +18,9 @@ import { ApprovalSourceRepository } from '../modules/approval/infrastructure/app
 import { ApprovalRepository } from '../modules/approval/infrastructure/approval.repository.js';
 import type { AuditService } from '../modules/audit/application/audit.service.js';
 import { realAudit } from '../modules/audit/test-doubles.js';
+import { InvoiceMatcher } from '../modules/invoice/application/invoice-matcher.service.js';
+import { InvoiceToolsService } from '../modules/invoice/application/invoice-tools.service.js';
+import { InvoiceRepository } from '../modules/invoice/infrastructure/invoice.repository.js';
 import { MockMarketplaceService } from '../modules/mock/marketplace.service.js';
 import { ConfigService } from '../config/config.service.js';
 import { parseEnv } from '../config/env.schema.js';
@@ -130,6 +133,9 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
       new PurchaseOrderToolsService(outbox, worker),
       new PaymentToolsService(paymentRows, worker),
       new ClaimToolsService(claimRows, worker),
+      new InvoiceToolsService(
+        new InvoiceMatcher(new InvoiceRepository(db, audit), claimRows, rules),
+      ),
     ],
     new ApprovalGateService(approvalRepository, approvals, support),
   );

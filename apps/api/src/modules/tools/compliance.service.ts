@@ -3,7 +3,6 @@ import {
   buildFunctionDeclaration,
   checkComplianceTool,
   parseQuantity,
-  multiplyRupiahByQuantity,
   parsePortionGroups,
   PortionGroupsError,
   type AgentPhase,
@@ -11,7 +10,6 @@ import {
   type CheckComplianceArgs,
   type ComplianceSummary,
   type G2PriceComparisonRecord,
-  type GoodsReceiptLine,
   type PurchaseOrderLine,
   type RuleResult,
 } from '@dapurjaga/shared';
@@ -25,6 +23,7 @@ import {
   type CompliancePurchaseOrderLine,
   type ComplianceServiceDay,
 } from '../rules/domain/compliance/index.js';
+import { valueReceived } from '../invoice/domain/received-value.js';
 import type { RuleParams } from '../rules/domain/rule-params.js';
 import { RulesService, type ReferencePriceLookup } from '../rules/rules.service.js';
 
@@ -418,7 +417,7 @@ export class ComplianceService {
         poDraftId: invoice.purchaseOrderId,
         supplierId: invoice.supplierId,
         amountRupiah: invoice.amountRupiah,
-        receivedValueRupiah: this.valueReceived(invoice.orderedLines, invoice.receiptLines),
+        receivedValueRupiah: valueReceived(invoice.orderedLines, invoice.receiptLines),
       })),
       // R8 reads the period's own allocation, which exists whether or not the
       // period is being closed; it is the report (US-5) that decides when the
@@ -426,35 +425,6 @@ export class ComplianceService {
       budget,
       approvedExceptions,
     };
-  }
-
-  /**
-   * What arrived, priced at what was ordered (R7).
-   *
-   * Received quantity times the *ordered* unit price, never the invoiced one:
-   * the question R7 asks is whether the invoice matches the goods, and valuing
-   * the goods at the invoice's own prices would answer it with itself.
-   * A received commodity with no matching order line contributes nothing,
-   * which leaves the invoice looking too high — the direction that gets
-   * noticed.
-   */
-  private valueReceived(
-    orderedLines: readonly PurchaseOrderLine[],
-    receiptLines: readonly GoodsReceiptLine[],
-  ): bigint {
-    const priceByIngredient = new Map(
-      orderedLines.map((line) => [line.ingredientId, BigInt(line.unitPriceRupiah)]),
-    );
-
-    let total = 0n;
-    for (const received of receiptLines) {
-      const unitPriceRupiah = priceByIngredient.get(received.ingredientId);
-      if (unitPriceRupiah === undefined) {
-        continue;
-      }
-      total += multiplyRupiahByQuantity(unitPriceRupiah, parseQuantity(received.receivedQuantity));
-    }
-    return total;
   }
 }
 
