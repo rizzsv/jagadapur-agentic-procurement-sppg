@@ -19,7 +19,7 @@ import { ApprovalService } from '../modules/approval/application/approval.servic
 import { AuditService } from '../modules/audit/application/audit.service.js';
 import { AuthRepository } from '../modules/auth/auth.repository.js';
 import { OutboxWorker } from '../modules/outbox/outbox.worker.js';
-import { PAYABLE_INVOICES, seedAll } from '../../prisma/seed/index.js';
+import { PAYABLE_INVOICES, seedAll, SHORTFALL_PO_NUMBER } from '../../prisma/seed/index.js';
 
 import { createDemoContext, DEMO_GOAL, runDemoGoal } from './demo-app.js';
 import { createTestPrisma, ensureInitialRuleConfig, resetDatabase } from './integration-db.js';
@@ -27,8 +27,17 @@ import { createTestPrisma, ensureInitialRuleConfig, resetDatabase } from './inte
 const GOLDEN = { drafts: 15, totalRupiah: 25_776_112n };
 const NO_ORDERS = { orders: 0, suppliers: 0 };
 
-/** The two tools that send something out, and what each leaves behind. */
+/** The three tools that send something out, and what each leaves behind. */
 const EFFECTS = [
+  {
+    gate: 'G3',
+    goal: `Tindak lanjuti barang kurang ${SHORTFALL_PO_NUMBER}.`,
+    signers: ['KEPALA_SPPG'],
+    tool: 'propose_return',
+    sentAction: 'SUPPLIER_CLAIM_SENT',
+    messages: 1,
+    summary: `Klaim ${SHORTFALL_PO_NUMBER}: potong tagihan Rp320.000 diterima portal pemasok.`,
+  },
   {
     gate: 'G4',
     goal: `Bayar tagihan ${PAYABLE_INVOICES.matching.number}.`,
@@ -237,6 +246,7 @@ describe('run yang prosesnya mati di tengah jalan', () => {
                 'APPROVAL_CONSUMED',
                 'PO_QUEUED',
                 'PAYMENT_QUEUED',
+                'SUPPLIER_CLAIM_QUEUED',
                 sentAction,
                 'AGENT_RUN_COMPLETED',
               ],
@@ -280,11 +290,12 @@ describe('run yang prosesnya mati di tengah jalan', () => {
     await prisma.$executeRawUnsafe('DROP FUNCTION IF EXISTS uji_tolak_outbox()');
   }
 
-  /** The rows the two tools change before they queue. */
+  /** The rows the three tools change before they queue. */
   async function countWritten() {
     return {
       drafts: await prisma.purchaseOrder.count({ where: { status: 'DRAFT' } }),
       payments: await prisma.payment.count(),
+      claims: await prisma.supplierClaim.count(),
       paidInvoices: await prisma.invoice.count({ where: { status: 'PAID' } }),
     };
   }

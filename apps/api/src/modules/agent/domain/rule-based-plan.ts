@@ -16,6 +16,7 @@ import {
   type ToolName,
 } from '@dapurjaga/shared';
 
+import { readClaimTargets } from './claim-run.js';
 import { findOpenWork } from './closing.js';
 import type { RunView } from './llm-port.js';
 import { readPaymentTargets } from './payment-run.js';
@@ -50,6 +51,16 @@ export function buildPaymentPlan(targets: readonly string[]): string {
   });
 }
 
+/** And for a run that claims (T-49). */
+export function buildClaimPlan(targets: readonly string[]): string {
+  return JSON.stringify({
+    steps: [
+      { id: 's1', tujuan: `Minta G3 untuk ${targets.join(', ')}`, tool: 'request_approval' },
+      { id: 's2', tujuan: 'Ajukan klaim yang disetujui ke pemasok', tool: 'propose_return' },
+    ],
+  });
+}
+
 /** The plan, as the JSON a model would have written. */
 export function buildTemplatePlan(serviceDates: readonly string[]): string {
   const days = serviceDates.length === 0 ? 'seluruh periode aktif' : serviceDates.join(', ');
@@ -69,25 +80,36 @@ export function buildTemplatePlan(serviceDates: readonly string[]): string {
   });
 }
 
+/** The tool that acts on this run's approval, and what is true once it has. */
+function deliveryOf(goal: string): { tool: ToolName; done: string } {
+  if (readClaimTargets(goal) !== null) {
+    return {
+      tool: 'propose_return',
+      done: 'Klaim yang disetujui sudah masuk antrean kirim ke pemasok.',
+    };
+  }
+  return readPaymentTargets(goal) !== null
+    ? { tool: 'schedule_payment', done: 'Pembayaran yang disetujui sudah masuk antrean.' }
+    : {
+        tool: 'send_purchase_orders',
+        done: 'PO yang disetujui sudah masuk antrean kirim ke pemasok.',
+      };
+}
+
 /**
  * What a run without a model does once a human has decided its gate, or null when
  * nobody has. Shared with `replay`: a recording ends where the gate opened.
  */
 export function moveAfterGate(run: RunView): NextMove | null {
-  const pays = readPaymentTargets(run.goal) !== null;
   if (run.gate === 'APPROVED') {
+    const { tool, done } = deliveryOf(run.goal);
     const open = findOpenWork(run);
     if (open === null) {
-      return {
-        kind: 'text',
-        text: pays
-          ? 'Pembayaran yang disetujui sudah masuk antrean.'
-          : 'PO yang disetujui sudah masuk antrean kirim ke pemasok.',
-      };
+      return { kind: 'text', text: done };
     }
     // `lastCall` starts empty on a resume, so an error here is this phase's.
     return run.lastCall === null
-      ? call(pays ? 'schedule_payment' : 'send_purchase_orders', { approvalId: run.approvalId })
+      ? call(tool, { approvalId: run.approvalId })
       : { kind: 'stop', code: open.code, reason: `${open.problem} ${open.state}` };
   }
   if (run.gate === 'REJECTED') {
@@ -112,6 +134,14 @@ export function decideNextMove(run: RunView): NextMove {
     return stop(
       `Mode manual berhenti di langkah #${String(lastCall.sequence)} ${lastCall.toolName}: ${lastCall.errorCode}. ${lastCall.errorMessage ?? ''}`.trim(),
     );
+  }
+  const claimed = readClaimTargets(run.goal);
+  if (claimed !== null) {
+    return call('request_approval', {
+      gate: 'G3',
+      targetIds: claimed,
+      reason: 'Barang yang diterima kurang atau rusak dibanding PO, di atas toleransi.',
+    });
   }
   const payable = readPaymentTargets(run.goal);
   if (payable !== null) {

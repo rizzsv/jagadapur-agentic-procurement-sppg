@@ -604,7 +604,12 @@ describe('API untuk frontend (KAN-31)', () => {
       expect(first.status).toBe(200);
       expect(first.body).toMatchObject({
         host: new URL(requireDatabaseUrl()).hostname,
-        mockEntriesCleared: { purchaseOrderAcks: 0, payments: 0, rfqResponses: 0 },
+        mockEntriesCleared: {
+          purchaseOrderAcks: 0,
+          payments: 0,
+          rfqResponses: 0,
+          supplierClaimAcks: 0,
+        },
       });
       expect(JSON.stringify(first.body)).not.toContain(requireDatabaseUrl());
       expect(await prisma.quote.count({ where: { supplierNote: 'belum direset' } })).toBe(0);

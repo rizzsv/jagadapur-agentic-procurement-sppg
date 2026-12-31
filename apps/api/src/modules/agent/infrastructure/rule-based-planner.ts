@@ -4,8 +4,10 @@ import {
   type LlmTurnRequest,
   type LlmTurnResult,
 } from '../domain/llm-port.js';
+import { readClaimTargets } from '../domain/claim-run.js';
 import { readPaymentTargets } from '../domain/payment-run.js';
 import {
+  buildClaimPlan,
   buildPaymentPlan,
   buildTemplatePlan,
   decideNextMove,
@@ -33,6 +35,10 @@ export class RuleBasedPlanner implements LlmPort {
 }
 
 function planMove(run: LlmTurnRequest['run']): NextMove {
+  const claimed = readClaimTargets(run.goal);
+  if (claimed !== null) {
+    return { kind: 'text', text: buildClaimPlan(claimed) };
+  }
   const payable = readPaymentTargets(run.goal);
   if (payable !== null) {
     return { kind: 'text', text: buildPaymentPlan(payable) };

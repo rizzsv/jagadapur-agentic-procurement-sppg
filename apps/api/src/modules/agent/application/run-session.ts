@@ -8,6 +8,7 @@ import { resolveServiceDates } from '../domain/rule-based-plan.js';
 import {
   EMPTY_RUN_FACTS,
   readAllocationFacts,
+  readQueuedClaim,
   readQueuedOrders,
   readQueuedPayments,
   readVerdict,
@@ -159,12 +160,13 @@ export class RunSession {
    * then, so nothing that goes wrong may end the run as if it had not happened.
    */
   public get isDelivered(): boolean {
-    return this.facts.queued !== null || this.facts.payments !== null;
+    const { queued, payments, claim } = this.facts;
+    return queued !== null || payments !== null || claim !== null;
   }
 
   /** Takes in what a human decided about the pending gate. */
   public decideGate(decision: { approved: boolean; approvalId: string; gate: string }): void {
-    if (decision.gate !== 'G1' && decision.gate !== 'G4') {
+    if (decision.gate === 'G2') {
       this.gate = decision.approved ? 'NONE' : 'REJECTED';
       this.sourcing = { ...this.sourcing, compliance: null };
       return;
@@ -232,6 +234,9 @@ export class RunSession {
     }
     if (toolName === 'schedule_payment') {
       this.facts = { ...this.facts, payments: readQueuedPayments(data) };
+    }
+    if (toolName === 'propose_return') {
+      this.facts = { ...this.facts, claim: readQueuedClaim(data) };
     }
   }
 }
