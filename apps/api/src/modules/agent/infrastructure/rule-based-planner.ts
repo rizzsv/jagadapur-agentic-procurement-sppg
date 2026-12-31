@@ -5,9 +5,11 @@ import {
   type LlmTurnResult,
 } from '../domain/llm-port.js';
 import { readClaimTargets } from '../domain/claim-run.js';
+import { readMatchTargets } from '../domain/match-run.js';
 import { readPaymentTargets } from '../domain/payment-run.js';
 import {
   buildClaimPlan,
+  buildMatchPlan,
   buildPaymentPlan,
   buildTemplatePlan,
   decideNextMove,
@@ -42,6 +44,10 @@ function planMove(run: LlmTurnRequest['run']): NextMove {
   const payable = readPaymentTargets(run.goal);
   if (payable !== null) {
     return { kind: 'text', text: buildPaymentPlan(payable) };
+  }
+  const matching = readMatchTargets(run.goal);
+  if (matching !== null) {
+    return { kind: 'text', text: buildMatchPlan(matching) };
   }
   const dates = resolveServiceDates(run);
   return dates === null ? UNCLEAR_DATES : { kind: 'text', text: buildTemplatePlan(dates) };

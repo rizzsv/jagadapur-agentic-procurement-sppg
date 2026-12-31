@@ -104,17 +104,18 @@ describe('RecordedLlm', () => {
     ]);
   });
 
-  it.each(['Bayar tagihan INV-SUP-BUAH-10-0021.', 'Tindak lanjuti barang kurang PO-2026-12-0007.'])(
-    'tidak memutar rekaman belanja untuk: %s',
-    async (goal) => {
-      const { llm, asked } = llmWith();
+  it.each([
+    'Bayar tagihan INV-SUP-BUAH-10-0021.',
+    'Tindak lanjuti barang kurang PO-2026-12-0007.',
+    'Cocokkan semua tagihan.',
+  ])('tidak memutar rekaman belanja untuk: %s', async (goal) => {
+    const { llm, asked } = llmWith();
 
-      await expect(llm.generate(request({ goal }))).rejects.toMatchObject({
-        message: expect.stringContaining('AGENT_MODE=manual') as unknown,
-      });
-      expect(asked).toEqual([]);
-    },
-  );
+    await expect(llm.generate(request({ goal }))).rejects.toMatchObject({
+      message: expect.stringContaining('AGENT_MODE=manual') as unknown,
+    });
+    expect(asked).toEqual([]);
+  });
 
   it('gagal dengan alasan kalau tidak ada rekaman', async () => {
     const { llm } = llmWith({ found: null });

@@ -4,10 +4,12 @@ import type { ToolContext } from '../../tools/domain/context.js';
 import { workingPhase } from '../domain/closing.js';
 import type { LastToolCall, LlmContent, RunView } from '../domain/llm-port.js';
 import type { ResumedConversation, StoredStep } from '../domain/resume.js';
+import { isMatchRun } from '../domain/match-run.js';
 import { resolveServiceDates } from '../domain/rule-based-plan.js';
 import {
   EMPTY_RUN_FACTS,
   readAllocationFacts,
+  readMatches,
   readQueuedClaim,
   readQueuedOrders,
   readQueuedPayments,
@@ -156,12 +158,19 @@ export class RunSession {
   }
 
   /**
-   * Whether what was approved is in the outbox. Only the closing words are left
-   * then, so nothing that goes wrong may end the run as if it had not happened.
+   * Whether the run's work is done: what was approved is in the outbox, or the
+   * bills it had to match are matched. Only the closing words are left then, so
+   * nothing that goes wrong may end the run as if it had not happened.
    */
   public get isDelivered(): boolean {
-    const { queued, payments, claim } = this.facts;
-    return queued !== null || payments !== null || claim !== null;
+    const { queued, payments, claim, matching } = this.facts;
+    return (
+      queued !== null ||
+      payments !== null ||
+      claim !== null ||
+      // In a payment run matching is only the way to G4.
+      (matching !== null && isMatchRun(this.goal))
+    );
   }
 
   /** Takes in what a human decided about the pending gate. */
@@ -237,6 +246,9 @@ export class RunSession {
     }
     if (toolName === 'propose_return') {
       this.facts = { ...this.facts, claim: readQueuedClaim(data) };
+    }
+    if (toolName === 'match_invoice') {
+      this.facts = { ...this.facts, matching: readMatches(this.facts.matching, data) };
     }
   }
 }

@@ -19,6 +19,7 @@ import {
 import { readClaimTargets } from './claim-run.js';
 import { findOpenWork } from './closing.js';
 import type { RunView } from './llm-port.js';
+import { matchArgs, readMatchTargets } from './match-run.js';
 import { readPaymentTargets } from './payment-run.js';
 import { describeCompliance, rulesPassed } from './sourcing-progress.js';
 
@@ -58,6 +59,14 @@ export function buildClaimPlan(targets: readonly string[]): string {
       { id: 's1', tujuan: `Minta G3 untuk ${targets.join(', ')}`, tool: 'request_approval' },
       { id: 's2', tujuan: 'Ajukan klaim yang disetujui ke pemasok', tool: 'propose_return' },
     ],
+  });
+}
+
+/** And for a run that matches bills (T-50). */
+export function buildMatchPlan(targets: readonly string[]): string {
+  const which = targets.length === 0 ? 'semua tagihan yang belum cocok' : targets.join(', ');
+  return JSON.stringify({
+    steps: [{ id: 's1', tujuan: `Cocokkan ${which}`, tool: 'match_invoice' }],
   });
 }
 
@@ -130,10 +139,26 @@ export function decideNextMove(run: RunView): NextMove {
     return afterGate;
   }
   const { lastCall, sourcing } = run;
+  const payable = readPaymentTargets(run.goal);
+  if (
+    payable !== null &&
+    lastCall?.toolName === 'request_approval' &&
+    lastCall.errorCode === 'APPROVAL_TARGET_EMPTY' &&
+    !sourcing.completedTools.includes('match_invoice')
+  ) {
+    // Most likely a bill nobody has matched yet. Tried once, then G4 decides.
+    return call('match_invoice', matchArgs(payable));
+  }
   if (lastCall !== null && lastCall.errorCode !== null) {
     return stop(
       `Mode manual berhenti di langkah #${String(lastCall.sequence)} ${lastCall.toolName}: ${lastCall.errorCode}. ${lastCall.errorMessage ?? ''}`.trim(),
     );
+  }
+  const matching = readMatchTargets(run.goal);
+  if (matching !== null) {
+    return sourcing.completedTools.includes('match_invoice')
+      ? { kind: 'text', text: 'Pencocokan tagihan selesai.' }
+      : call('match_invoice', matchArgs(matching));
   }
   const claimed = readClaimTargets(run.goal);
   if (claimed !== null) {
@@ -143,7 +168,6 @@ export function decideNextMove(run: RunView): NextMove {
       reason: 'Barang yang diterima kurang atau rusak dibanding PO, di atas toleransi.',
     });
   }
-  const payable = readPaymentTargets(run.goal);
   if (payable !== null) {
     return call('request_approval', {
       gate: 'G4',

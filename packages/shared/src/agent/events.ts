@@ -156,6 +156,7 @@ export const RunFailedEventSchema = z.strictObject({
  *  - `PAYMENT_NOT_SCHEDULED` — G4 was approved and the payment was never queued
  *    (T-43).
  *  - `CLAIM_NOT_QUEUED` — G3 was approved and the claim was never queued (T-49).
+ *  - `INVOICES_NOT_MATCHED` — a matching run closed without matching (T-50).
  *  - `BANK_ACCOUNT_CHANGED` — a supplier's account changed or cannot be
  *    verified. Only a person outside this system can settle that.
  *  - `REPLAY_DIVERGED` — a tool answered differently from the recorded run, so
@@ -168,6 +169,7 @@ export const RunStopCodeSchema = z.enum([
   'ORDERS_NOT_SENT',
   'PAYMENT_NOT_SCHEDULED',
   'CLAIM_NOT_QUEUED',
+  'INVOICES_NOT_MATCHED',
   'BANK_ACCOUNT_CHANGED',
   'REPLAY_DIVERGED',
 ]);

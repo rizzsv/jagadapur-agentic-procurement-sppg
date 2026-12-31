@@ -1,5 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import type { AgentPlan, AgentRunStatus, AgentPhase, ToolName, UserRole } from '@dapurjaga/shared';
+import {
+  InvoiceMatchResultSchema,
+  type AgentPhase,
+  type AgentPlan,
+  type AgentRunStatus,
+  type ToolName,
+  type UserRole,
+} from '@dapurjaga/shared';
 import { z } from 'zod';
 
 import { AuditService } from '../../audit/application/audit.service.js';
@@ -7,6 +14,7 @@ import type { AuditRecordInput } from '../../audit/domain/event.js';
 import { hashEntity } from '../../audit/domain/hash.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import type { ClaimOutcome } from '../domain/claim-run.js';
+import type { MatchOutcome } from '../domain/match-run.js';
 import type { PaymentOutcome } from '../domain/payment-run.js';
 import {
   aliveSince,
@@ -644,6 +652,20 @@ export class AgentRunRepository implements RecordingSource {
       select: { status: true, failureReason: true, invoice: { select: { number: true } } },
     });
     return rows.map(({ invoice, ...row }) => ({ ...row, invoiceNumber: invoice.number }));
+  }
+
+  /** Where the bills a run matched stand now, by number (T-50). */
+  public async findMatchOutcomes(invoiceIds: readonly string[]): Promise<MatchOutcome[]> {
+    const rows = await this.prisma.invoice.findMany({
+      where: { id: { in: [...invoiceIds] } },
+      orderBy: { number: 'asc' },
+      select: { number: true, status: true, matchResult: true },
+    });
+    return rows.map(({ number, status, matchResult }) => ({
+      invoiceNumber: number,
+      status,
+      match: matchResult === null ? null : InvoiceMatchResultSchema.parse(matchResult),
+    }));
   }
 
   /** Where the claim an approval allowed stands now, or null when there is none. */

@@ -16,6 +16,7 @@
  * Pure module.
  */
 
+import { MatchInvoiceResultSchema } from '@dapurjaga/shared';
 import { z } from 'zod';
 
 /** Roughly the most characters one digest may take. */
@@ -552,6 +553,30 @@ function groupBy<T>(rows: readonly T[], keyOf: (row: T) => string): Group<T>[] {
   return [...groups.values()];
 }
 
+// ------------------------------------------------------------- match_invoice
+
+/** A bill number is this long at most when typed in; a longer one is cut. */
+const NUMBER_CHARACTER_LIMIT = 64;
+
+/** The supplier wrote it, so it may not close a tag or run on (AI_AGENT.md §7). */
+const escapeNumber = (number: string): string =>
+  number.slice(0, NUMBER_CHARACTER_LIMIT).replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+const digestMatches = digestWith(MatchInvoiceResultSchema, ({ invoices, ...counts }) => {
+  const rows = invoices.map(({ number, verdict, payableRupiah, reason }) => ({
+    nomor: escapeNumber(number),
+    verdict,
+    ...(verdict === 'MATCHED' ? { payableRupiah } : { alasan: reason }),
+  }));
+  const open = rows.filter(({ verdict }) => verdict !== 'MATCHED');
+  return firstThatFits(
+    { ...counts, invoices: rows },
+    { ...counts, belumCocok: open },
+    { ...counts, belumCocok: open.map(({ nomor, verdict }) => ({ nomor, verdict })) },
+    counts,
+  );
+});
+
 const DIGESTS: Readonly<Record<string, Digest | undefined>> = {
   get_menu_plan: digestMenuPlan,
   compute_requirements: digestRequirements,
@@ -562,4 +587,5 @@ const DIGESTS: Readonly<Record<string, Digest | undefined>> = {
   check_compliance: digestCompliance,
   search_catalog: digestCatalog,
   list_suppliers: digestSuppliers,
+  match_invoice: digestMatches,
 };

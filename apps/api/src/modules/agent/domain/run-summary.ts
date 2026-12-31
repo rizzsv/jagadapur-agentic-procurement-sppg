@@ -15,6 +15,7 @@
 
 import {
   formatRupiah,
+  MatchInvoiceResultSchema,
   ProposeReturnResultSchema,
   SchedulePaymentResultSchema,
   SendPurchaseOrdersResultSchema,
@@ -24,6 +25,7 @@ import {
 } from '@dapurjaga/shared';
 
 import { describeClaim, type ClaimOutcome } from './claim-run.js';
+import { addMatches, describeMatches, type MatchFacts } from './match-run.js';
 import { describePayments, type PaymentOutcome } from './payment-run.js';
 
 /** What the last `allocate_suppliers` returned, as far as the panel cares. */
@@ -48,6 +50,8 @@ export interface RunFacts {
     queued: Pick<ProposeReturnResult, 'kind' | 'totalClaimRupiah'>;
     outcome: ClaimOutcome | null;
   } | null;
+  /** The bills `match_invoice` looked at, and where each stood at the end. */
+  matching: MatchFacts | null;
 }
 
 export const EMPTY_RUN_FACTS: RunFacts = {
@@ -56,6 +60,7 @@ export const EMPTY_RUN_FACTS: RunFacts = {
   queued: null,
   payments: null,
   claim: null,
+  matching: null,
 };
 
 /** Reads the allocation summary out of a tool result, or null. */
@@ -106,6 +111,12 @@ export function readQueuedClaim(result: unknown): RunFacts['claim'] {
   return parsed.success ? { queued: parsed.data, outcome: null } : null;
 }
 
+/** Adds what a `match_invoice` result matched; unreadable, nothing is added. */
+export function readMatches(known: MatchFacts | null, result: unknown): MatchFacts | null {
+  const parsed = MatchInvoiceResultSchema.safeParse(result);
+  return parsed.success ? addMatches(known, parsed.data) : known;
+}
+
 /**
  * What a used approval put in the outbox, or null for a gate that sends nothing.
  *
@@ -149,6 +160,10 @@ const CLAIMS_DELIVERY = /(?<!belum\s+)terkirim|(?:sudah|telah|berhasil)\s+(?:di)
 const CLAIMS_PAID =
   /(?<!belum\s+)(?:terbayar|dibayar|lunas|diterima)|(?:sudah|telah|berhasil)\s+(?:di)?(?:bayar|proses)/iu;
 
+/** Matching a bill pays nothing. Goods may well be "diterima" here. */
+const CLAIMS_BILL_PAID =
+  /(?<!belum\s+)(?:terbayar|lunas)|(?:sudah|telah|berhasil)\s+(?:di)?bayar/iu;
+
 /** And for a claim: only the `SupplierClaim` row may say the supplier has it. */
 const CLAIMS_ACCEPTED =
   /(?<!belum\s+)(?:terkirim|(?:diterima|disetujui)\s+(?:oleh\s+)?(?:portal|pemasok))|(?:sudah|telah|berhasil)\s+(?:dikirim|diterima|dipotong|diretur)/iu;
@@ -170,7 +185,8 @@ export function composeRunSummary(modelText: string | null, facts: RunFacts): st
   const overclaims =
     (facts.queued !== null && CLAIMS_DELIVERY.test(prose)) ||
     (facts.payments !== null && CLAIMS_PAID.test(prose)) ||
-    (facts.claim !== null && CLAIMS_ACCEPTED.test(prose));
+    (facts.claim !== null && CLAIMS_ACCEPTED.test(prose)) ||
+    (facts.matching !== null && CLAIMS_BILL_PAID.test(prose));
   if (prose !== '' && !overclaims) {
     lines.push(prose);
   }
@@ -191,6 +207,9 @@ export function composeRunSummary(modelText: string | null, facts: RunFacts): st
     lines.push(
       `Pengiriman: ${String(facts.queued.orderCount)} PO masuk antrean kirim ke pemasok, total ${formatRupiah(facts.queued.totalRupiah)}. Konfirmasi pemasok menyusul.`,
     );
+  }
+  if (facts.matching !== null && facts.matching.outcomes.length > 0) {
+    lines.push(...describeMatches(facts.matching));
   }
   if (facts.payments !== null) {
     lines.push(...describePayments(facts.payments.queued, facts.payments.outcomes));
