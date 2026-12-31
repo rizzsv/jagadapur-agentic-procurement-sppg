@@ -46,7 +46,7 @@
 
 **Seed tidak menulis `AuditEvent`.** Seed membangun keadaan awal, bukan mengubahnya; ia bukan aksi pengguna dan tidak punya aktor. Rantai sebuah dapur karena itu dimulai dari run pertama, bukan dari seed.
 
-## 2. Model (17 inti + OutboxMessage + RuleConfig + RfqDispatch)
+## 2. Model (22)
 
 | Kelompok | Model |
 |---|---|
@@ -58,8 +58,9 @@
 | Integrasi | `OutboxMessage` (model ke-18; dipakai di kedua jalur ADR-004) |
 | Parameter | `RuleConfig` (model ke-19; parameter R1–R10 berversi, ADR-008) |
 | Batas laju | `RfqDispatch` (model ke-20; satu baris mengklaim satu hari untuk satu pemasok, T-28) |
+| Klaim | `SupplierClaim` (model ke-22; retur atau potong tagihan setelah G3, T-49) |
 
-T-20 di sheet masih menulis 17 model → OutboxMessage ditambah di T-20, `RuleConfig` di T-26, `RfqDispatch` di T-28, `ApprovalDecision` di T-38. Jumlah sekarang **21**.
+T-20 di sheet masih menulis 17 model → OutboxMessage ditambah di T-20, `RuleConfig` di T-26, `RfqDispatch` di T-28, `ApprovalDecision` di T-38, `SupplierClaim` di T-49. Jumlah sekarang **22**.
 
 ### `Approval` dan `ApprovalDecision` (T-38)
 
@@ -91,6 +92,20 @@ Unik pada `(approvalId, userId)`: satu orang satu keputusan. Itulah yang membuat
 `Approval.payload` **tidak pernah memuat nomor rekening**: kartunya dirender di peramban, dan rekening di dalam muatan adalah rekening di dalam page source penyetuju, lalu di dalam `data` jejak audit sesudahnya (SECURITY.md). Muatan G4 menyimpan hash rekening dan empat digit terakhir supaya perubahan terdeteksi; hash itu dibuang dari jawaban API (BACKEND.md §6).
 
 `RfqDispatch` ada karena batas "1 RFQ per pemasok per hari" tidak bisa dinyatakan di `Quote`: satu RFQ mencakup beberapa bahan sehingga menulis beberapa baris Quote, dan kunci unik `Quote` per periode, bukan per hari kalender. Indeks unik `(supplierId, dispatchDate)` **adalah** batas itu, dan `dispatchDate` adalah hari kalender Asia/Jakarta sebagai `DATE` (BACKEND.md §6c).
+
+### `SupplierClaim` (T-49)
+
+| Kolom | Isi |
+|---|---|
+| `sppgId`, `purchaseOrderId`, `goodsReceiptId` | Dapur, PO, dan penerimaan yang diklaim |
+| `invoiceId` | Tagihan PO itu, atau null kalau pemasok belum menagih |
+| `kind` | `CREDIT_NOTE` (potong tagihan) untuk barang kurang, `RETURN` kalau ada baris rusak atau ditolak |
+| `status` | `QUEUED` → `SENT` \| `FAILED`. `SENT` berarti portal pemasok menerima, bukan pemasok setuju |
+| `lines`, `amountRupiah` | Salinan baris dan total dari payload G3 yang ditandatangani |
+| `approvalId` | Unik: satu G3 satu klaim |
+| `agentRunId`, `sentAt`, `failureReason` | Run yang mengajukan, kapan portal menerima, dan sebab gagalnya |
+
+Satu penerimaan paling banyak punya satu klaim selain `FAILED`. Penjaganya indeks unik parsial `SupplierClaim_active_receipt_key` yang ditulis tangan di migrasi, karena skema Prisma tidak bisa menyatakan syaratnya.
 
 ### Format `MenuPlan.items` (dipakai T-23 dan T-27)
 
@@ -168,6 +183,9 @@ erDiagram
   AgentRun ||--o{ Approval : requests
   RuleConfig ||--o{ AgentRun : judged_by
   Approval ||--o{ OutboxMessage : authorizes
+  GoodsReceipt ||--o{ SupplierClaim : claimed_by
+  Invoice |o--o{ SupplierClaim : reduced_by
+  Approval ||--o| SupplierClaim : authorizes
 ```
 
 ## 3. Parameter aturan — `RuleConfig` (OD-4 ditutup 19 Des, ADR-008)
@@ -348,10 +366,10 @@ SECURITY.md §1).
 - Data publik (HET/HAP, harga nasional) wajib menyebut sumber dan tanggal di README dan proposal.
 - Seed **deterministik** (seed acak tetap) supaya demo dan uji bisa diulang.
 - `pnpm demo:reset` dan `POST /demo/reset` memakai satu fungsi, `resetDemo()` (KAN-45), dalam **satu transaksi**. Reset yang gagal atau lewat **30 detik** dibatalkan seluruhnya.
-  1. `TRUNCATE … RESTART IDENTITY CASCADE` dalam satu pernyataan untuk `RfqDispatch`, `Quote`, `PurchaseOrder`, `GoodsReceipt`, `Invoice`, `Payment`, `Approval`, `ApprovalDecision`, `AgentRun`, `AgentStep`, `AuditEvent`, `OutboxMessage`.
+  1. `TRUNCATE … RESTART IDENTITY CASCADE` dalam satu pernyataan untuk `RfqDispatch`, `Quote`, `PurchaseOrder`, `GoodsReceipt`, `Invoice`, `Payment`, `SupplierClaim`, `Approval`, `ApprovalDecision`, `AgentRun`, `AgentStep`, `AuditEvent`, `OutboxMessage`.
   2. `seedAll()` menulis ulang nilai seed ke tabel referensi lewat upsert (id tidak berubah, jadi token login tetap berlaku) dan memulihkan skenario §4, termasuk penawaran Minyakita yang tertimpa run. Baris referensi yang ditambahkan sendiri tidak dihapus. `RuleConfig` hanya diisi kalau versi 1 belum ada.
   3. Endpoint juga mengosongkan `MockStateStore`. CLI tidak bisa: ingatan itu milik proses API.
-  - Sesudah reset, tabel transaksi berisi baris skenario saja: 2 `Quote`, 5 `PurchaseOrder`, 4 `GoodsReceipt`, 5 `Invoice`, 1 `Payment`. Rantai audit mulai lagi dari `seq = 1` pada run berikutnya.
+  - Sesudah reset, tabel transaksi berisi baris skenario saja: 2 `Quote`, 5 `PurchaseOrder`, 4 `GoodsReceipt`, 5 `Invoice`, 1 `Payment`, tanpa `SupplierClaim`, jadi demo G3 bisa diulang. Rantai audit mulai lagi dari `seq = 1` pada run berikutnya.
   - Rekaman untuk `AGENT_MODE=replay` ikut hilang, karena rekaman adalah baris `AgentStep`.
   - Tabel baru harus dimasukkan ke `TRANSACTION_TABLES` atau `REFERENCE_TABLES` di `reset-demo.ts`; test gagal kalau lupa.
 - `TRUNCATE` adalah satu-satunya cara tabel audit boleh dikosongkan, dan hanya untuk database demo atau test (§1a).

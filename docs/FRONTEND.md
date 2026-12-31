@@ -125,7 +125,7 @@ Wajib memuat, urut dari atas:
 1. Gerbang + judul aksi ("G1 · Kirim 15 PO, total Rp27.612.000").
 2. **Akibat kalau disetujui** (satu kalimat).
 3. Ringkasan isi (tabel singkat; detail bisa dibuka).
-4. Aturan gagal + alasan agen (G2; tampilkan selisih dari `exceptions[].priceComparison`, bukan dari kalimat `requestedReason`: `excessRupiah` per satuan, `excessBasisPoints` lewat `formatBasisPoints`, `excessTotalRupiah`, dan `cheaperOffers` dengan sisa jumlahnya; beri tanda kalau `aboveReference`. Field ini opsional: approval lama dan aturan selain R1 tidak memilikinya) / selisih per baris (G3) / rekening tujuan & status cocok (G4: `payload.invoices[].bankAccountLast4` dan `accountMatches`; `payment` tetap `null` sampai dijadwalkan, dan hanya `SENT` yang berarti diterima simulator).
+4. Aturan gagal + alasan agen (G2; tampilkan selisih dari `exceptions[].priceComparison`, bukan dari kalimat `requestedReason`: `excessRupiah` per satuan, `excessBasisPoints` lewat `formatBasisPoints`, `excessTotalRupiah`, dan `cheaperOffers` dengan sisa jumlahnya; beri tanda kalau `aboveReference`. Field ini opsional: approval lama dan aturan selain R1 tidak memilikinya) / selisih per baris (G3, field-nya di bawah) / rekening tujuan & status cocok (G4: `payload.invoices[].bankAccountLast4` dan `accountMatches`; `payment` tetap `null` sampai dijadwalkan, dan hanya `SENT` yang berarti diterima simulator).
 5. Sidik hash pendek (8 karakter) + waktu kedaluwarsa.
 6. Tombol **Setujui** dan **Tolak** (tolak wajib alasan). Konfirmasi sekali lagi untuk G4.
 
@@ -192,6 +192,40 @@ Kirim `payloadHash` yang ditampilkan bersama keputusan.
 ```
 
 Semua uang adalah **string digit rupiah** dan semua kuantitas string 3 desimal — format, jangan hitung di kartu. Skemanya ada di `@dapurjaga/shared`: `ApprovalDetailSchema`, `ApprovalListSchema`, `ApprovalDecisionRequestSchema`, `ApprovalDecisionResponseSchema`.
+
+**Payload G3 untuk kartu** (T-49, catatan untuk Jonathan; skema `G3ApprovalViewPayloadSchema`):
+
+```jsonc
+{
+  "gate": "G3",
+  "poNumber": "PO-2026-12-0007",
+  "goodsReceiptId": "seed-gr-ayam-kurang-8kg",
+  "receivedAt": "…",
+  "supplierCode": "SUP-PROTEIN-11",
+  "supplierName": "…",
+  "invoiceNumber": "INV-SUP-PROTEIN-11-0007",  // null kalau belum ditagih
+  "kind": "CREDIT_NOTE",                       // CREDIT_NOTE = potong tagihan, RETURN = retur
+  "lines": [
+    {
+      "ingredientCode": "…", "unit": "KG",
+      "orderedQuantity": "100.000", "receivedQuantity": "92.000", "shortQuantity": "8.000",
+      "unitPriceRupiah": "40000",              // harga di PO, bukan di tagihan
+      "claimRupiah": "320000",
+      "kind": "CREDIT_NOTE",
+      "reason": "KURANG",                      // KURANG | RUSAK | DITOLAK
+      "note": "…"                              // teks dari penerima barang, atau null
+    }
+  ],
+  "totalClaimRupiah": "320000",
+  "toleranceBasisPoints": 200,                 // hanya selisih di atas ini yang ada di lines
+  "ruleConfigVersion": 1,
+  "claim": null                                // sesudah diantrekan: { claimId, status, failureReason, sentAt }
+}
+```
+
+- Jangan menulis "diterima pemasok" sebelum `claim.status` bernilai `SENT`. `SENT` pun berarti portal menerima, bukan pemasok setuju.
+- `FAILED` berarti hasilnya belum pasti; tampilkan `failureReason` apa adanya.
+- Tidak ada event SSE baru. `run.stopped` punya satu `reasonCode` baru: `CLAIM_NOT_QUEUED`.
 
 **Jawaban keputusan** (`POST /approvals/:id/decision`) mengembalikan `{ approvalId, status, decidedAt, awaitingRoles, runStatus }`. `awaitingRoles` kosong berarti sudah lengkap; untuk G4 ia masih memuat peran kedua. `runStatus` `RESUMABLE` berarti agen akan melanjutkan begitu stream dibuka lagi. Stream yang masih terbuka juga cukup: server mengeceknya tiap 5 detik.
 

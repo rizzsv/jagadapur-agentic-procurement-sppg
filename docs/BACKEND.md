@@ -262,6 +262,9 @@ hash = sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorTy
 | `PAYMENT_SENT` | Dispatcher, setelah simulator menerima | nomor tagihan, jumlah uang, referensi simulator, jumlah percobaan, id approval dan outbox |
 | `PAYMENT_FAILED` | Dispatcher, setelah simulator menolak atau hasilnya tidak bisa dipastikan | nomor tagihan, `reasonCode`, jumlah percobaan, id approval dan outbox |
 | `PAYMENT_BLOCKED` | Saat rekening berubah atau tidak bisa diverifikasi (di permintaan, keputusan, atau dispatcher), atau tagihannya berubah sesudah masuk antrean | `stage`, `reasonCode`, nomor tagihan. Data rekening tidak ikut |
+| `SUPPLIER_CLAIM_QUEUED` | `propose_return`, satu transaksi dengan `CONSUMED` (T-49) | nomor PO, id penerimaan, `kind`, total sebagai string, id approval |
+| `SUPPLIER_CLAIM_SENT` | Dispatcher, setelah portal pemasok menerima | nomor PO, nomor klaim dari portal, `kind`, total, jumlah percobaan, id approval dan outbox |
+| `SUPPLIER_CLAIM_FAILED` | Dispatcher, saat batas percobaan habis | nomor PO, `reasonCode`, `kind`, total, jumlah percobaan, id approval dan outbox |
 | `COMPLIANCE_CHECKED` | setelah aturan dijalankan (tidak ada write untuk digabung, jadi transaksinya sendiri) | phase, verdict, jumlah hasil, kode aturan yang gagal, versi RuleConfig, temuan, dan `priceComparisons` untuk R1 yang bisa minta G2 |
 
 `actorType`: `AGENT` untuk orkestrator dan tool, `USER` untuk aksi manusia (dipakai T-38), `SYSTEM` untuk sisanya.
@@ -358,6 +361,8 @@ Registry tunggal yang dibaca orkestrator dan executor adalah `ToolRegistryServic
 - Maker-checker: `createdBy` (run milik Rina) ≠ penyetuju. G4: 2 penyetuju berbeda (KEPALA_SPPG + MITRA).
 - G4: bandingkan `supplier.bankAccountHash` dengan hash pada pembayaran `SENT` terakhir dan hash yang ditandatangani; beda → **422 `BANK_ACCOUNT_CHANGED`**, `PAYMENT_BLOCKED` di jejak, butuh verifikasi di luar sistem. Pemasok yang belum pernah dibayar tetapi rekeningnya pernah berubah juga ditahan.
 - Rekening G4 diperiksa empat kali: saat diminta, di setiap `APPROVE`, saat `schedule_payment` memakai approval, dan di dispatcher tepat sebelum simulator dipanggil. Cuplikan rekening di `Payment` tidak pernah diperbarui otomatis.
+- G3 (T-49): satu persetujuan untuk satu penerimaan. `targetIds` berisi satu nomor PO atau id `GoodsReceipt`; barisnya dihitung dari database. Yang diklaim hanya selisih **di atas** `invoiceTolerance` (parameter R7) dari versi aturan run itu, dikali harga di baris PO. Tidak ada yang bisa diklaim, bukan milik dapur ini, atau sudah punya klaim aktif → `APPROVAL_TARGET_EMPTY`, tanpa approval.
+- G3 dibangun ulang dengan baris penerimaan dan PO terkunci. Jumlah diterima atau harga PO yang berubah sesudah disetujui → **422 `APPROVAL_HASH_MISMATCH`**, tanpa klaim. `GET /approvals/:id` menambahkan `claim` (status sebenarnya, `null` sebelum diantrekan).
 - Muatan G4 yang ditandatangani memuat hash rekening. `GET /approvals/:id` membuang hash itu dan menggantinya dengan `accountMatches`, lalu menambahkan `payment` (status sebenarnya, `null` sebelum dijadwalkan).
 - Dua keputusan bersamaan mengunci baris Approval, jadi keduanya tercatat dan yang terakhir melihat yang pertama.
 - Keputusan dari client wajib menyertakan `payloadHash` yang dilihat user; beda → 422.
@@ -386,6 +391,7 @@ Lokapasar, portal pemasok, dan pembayaran dituangkan sebagai **port** di `module
 | `SupplierPortalPort` | `getOfferings(supplierId)` | bahan yang dijual pemasok itu, plus harga indikatif |
 | | `receiveRfq({ rfqId, supplierId, serviceDate, items })` | `OFFERED` / `REJECTED` / `NO_RESPONSE`, `supplierNote` opsional, baris penawaran dengan `validUntil` |
 | | `receivePurchaseOrder({ idempotencyKey, poId, supplierId, lines })` | ACK dengan nomor konfirmasi. Key sama → objek yang **persis sama**, termasuk `acknowledgedAt` |
+| | `receiveClaim({ idempotencyKey, claimId, supplierId, poNumber, invoiceNumber, kind, lines, totalClaimRupiah })` | ACK dengan nomor klaim (T-49). Key sama → objek yang **persis sama**. Artinya portal menerima, bukan pemasok setuju |
 | `PaymentPort` | `createPayment({ idempotencyKey, invoiceId, supplierId, amountRupiah })` | `SUCCESS` atau `FAILED` + `failureReason`. Idempoten per key |
 
 **Tool dan executor memanggil port ini in-process**, tidak lewat HTTP ke dirinya sendiri: satu lompatan jaringan, satu mode gagal, dan satu putaran serialisasi tanpa imbalan apa pun.
@@ -397,6 +403,7 @@ GET  /api/v1/mock/marketplace/listings?ingredientCode=BERAS-PREMIUM&date=2026-12
 GET  /api/v1/mock/supplier-portal/suppliers/:supplierId/offerings
 POST /api/v1/mock/supplier-portal/rfq
 POST /api/v1/mock/supplier-portal/purchase-orders
+POST /api/v1/mock/supplier-portal/claims
 POST /api/v1/mock/payments
 ```
 
@@ -406,7 +413,7 @@ POST /api/v1/mock/payments
 
 **Skenario demo** ada di `mock/fixtures/scenarios.ts`, dikunci ke `Supplier.code` (lihat DATA.md §4). Pemasok skenario membawa seluruh katalog, supaya demo bisa diarahkan ke bahan mana pun.
 
-**State tiruan** (ACK PO, hasil pembayaran, balasan RFQ) ada di memori proses, di satu `MockStateStore` yang dikosongkan `POST /demo/reset` (KAN-45). Asumsinya satu instance Cloud Run saat demo; instance kedua akan punya salinan store sendiri dan bisa mengakui PO yang sama dua kali.
+**State tiruan** (ACK PO, ACK klaim, hasil pembayaran, balasan RFQ) ada di memori proses, di satu `MockStateStore` yang dikosongkan `POST /demo/reset` (KAN-45). Asumsinya satu instance Cloud Run saat demo; instance kedua akan punya salinan store sendiri dan bisa mengakui PO yang sama dua kali.
 
 **Env:** `MOCK_PAYMENT_FAILURE_RATE` (0–1, default 0) adalah peluang gagal acak berbasis seed. Dibandingkan dalam basis poin, jadi rate 0 benar-benar tidak pernah gagal. Kegagalan skenario mengabaikan angka ini.
 
@@ -440,6 +447,15 @@ Jalur dispatcher masih **terbuka** (ADR-004). Kode handler dan tabel sama untuk 
 Kalau proses mati sesudah ACK tapi sebelum commit, pesan dikirim lagi dengan key yang sama dan pemasok mengenalinya. Pesan yang sudah `SENT` tidak pernah dikirim lagi.
 
 PO dihubungkan ke persetujuannya lewat `OutboxMessage.approvalId`. `PurchaseOrder.approvalId` unik, jadi tidak bisa menampung banyak PO dari satu G1. Draf baru untuk pemasok yang PO-nya sudah disetujui di periode itu diberi nomor berakhiran `-2`, `-3`, dan seterusnya.
+
+**Alur `propose_return` (T-49):**
+
+1. Di transaksi gerbang: satu `SupplierClaim` `QUEUED` dan satu `OutboxMessage` `SUPPLIER_CLAIM` ditulis dari payload G3 yang ditandatangani. Key-nya `${approvalId}:propose_return:${goodsReceiptId}`. `goodsReceiptId` yang berbeda dari yang disetujui → `TOOL_STATE_INVALID`, approval masih bisa dipakai.
+2. Sesudah commit, worker yang sama memanggil `receiveClaim`. Klaim menjadi `SENT` hanya setelah portal menjawab. Catatan penerima barang tidak ikut dikirim.
+3. Portal gagal: dicoba lagi dengan key yang sama. Percobaan kelima yang gagal membuat klaim `FAILED` dengan alasan "hasilnya belum pasti", karena jawaban yang hilang tidak membuktikan portal belum menerima. Klaim baru lewat G3 baru sesudah itu diizinkan.
+4. Klaim yang sudah `SENT` tidak dikirim ulang. Satu penerimaan paling banyak punya satu klaim aktif, dijaga indeks unik parsial (DATA.md §2).
+
+Task ini tidak mengubah status `Invoice`. T-50 membaca klaim yang berlaku lewat `ClaimRepository.findActiveClaimForReceipt`.
 
 ## 8. Logging dan observability
 

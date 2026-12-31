@@ -18,7 +18,7 @@
 - R4 barang terlarang (Minyakita) → ditolak, tidak bisa dikecualikan.
 - Pangsa satu pemasok > 20% → solver memecah.
 - Target pemasok lokal ≥ 50% **[Asumsi]** terpenuhi pada seed.
-- Selisih nota > toleransi → pengecualian (G3).
+- Barang kurang atau rusak di atas toleransi → klaim lewat G3; selisih persis di batas tidak diklaim.
 
 **Gerbang** (T-38; unit di `modules/approval/approval-domain.spec.ts`, integrasi di `modules/approval/approval-gate.int-spec.ts` dan `test/approval-api.int-spec.ts`):
 
@@ -79,6 +79,20 @@ G4 diuji di `modules/outbox/payment.int-spec.ts` dan lewat API di `test/payment-
 | Dua eksekusi paralel, atau jawaban simulator hilang | Tidak ada pembayaran ganda |
 | `SUP-BAYARGAGAL-05` | Pembayaran `FAILED`, ringkasan run menyebut alasannya |
 
+G3 diuji di `modules/approval/domain/g3-payload.spec.ts`, `modules/agent/domain/run-kind.spec.ts`, `modules/agent/application/orchestrator-claim.spec.ts`, `modules/outbox/claim.int-spec.ts`, dan lewat API di `test/claim-run.int-spec.ts` (T-49):
+
+| Kasus | Hasil |
+|---|---|
+| Ayam 92 dari 100 kg | `CREDIT_NOTE`, 8 × harga baris PO; hash sama untuk nomor PO maupun id penerimaan |
+| Selisih persis 2% / lewat satu gram | Tidak diklaim / seluruh selisih diklaim |
+| Penerimaan rusak atau ditolak | `RETURN` |
+| Tidak ada selisih, sudah punya klaim, atau dapur lain | `APPROVAL_TARGET_EMPTY`, tanpa approval |
+| Jumlah diterima atau harga PO berubah sesudah disetujui | `APPROVAL_HASH_MISMATCH`, nol klaim |
+| Gerbang yang salah, dua arah | `APPROVAL_REQUIRED`, nol klaim |
+| Dua eksekusi paralel, atau dua G3 untuk satu penerimaan | Satu klaim, satu pesan |
+| Jawaban portal hilang / portal gagal terus | Dikirim ulang dengan key yang sama lalu `SENT` / `FAILED` dengan alasan |
+| Ditolak Kepala SPPG | Run `STOPPED` dengan alasannya, nol klaim, tidak diusulkan ulang |
+
 **Agen:**
 - Melebihi 40 tool call → berhenti dengan status jelas.
 - Gemini error → tunggu kuota per menit atau pindah ke model cadangan, lalu `FAILED`; demo lanjut dengan mode `manual` atau `replay`.
@@ -103,7 +117,7 @@ G4 diuji di `modules/outbox/payment.int-spec.ts` dan lewat API di `test/payment-
 | Ukuran giliran | `src/test/agent-run.int-spec.ts` | Golden run, putar ulang fixture-nya, dan satu periode penuh gagal kalau ada giliran di atas 16.000 token perkiraan; angkanya dicetak di baris `TURN_TOKENS`. Percakapan yang dibangun ulang dari DB harus sama dengan yang dilihat model |
 | Mode `manual` dan `replay` | `src/test/agent-modes.int-spec.ts` | Tanpa kunci API: keduanya sampai G1 dengan 15 PO dan total golden, `manual` berhenti `RULE_FAILED` tanpa perbaikan, `replay` berhenti `REPLAY_DIVERGED` kalau stok berubah |
 | Batas run dan login demo | `src/test/usage-limits.int-spec.ts`, `modules/agent/domain/run-admission.spec.ts`, `common/rate-limit/*.spec.ts` | Lewat HTTP dan Postgres: di bawah, tepat di, dan lewat batas; 20 permintaan serentak meloloskan tepat 4; restart tidak mengembalikan jatah; run mati tidak menahan tempat; run yang disetujui tetap selesai saat semua batas penuh; satu alamat berhenti di jatahnya sementara alamat lain tetap jalan; permintaan yang ditolak tidak memakan jatah; IP palsu di `X-Forwarded-For` tidak menolong |
-| Run yang prosesnya mati atau dibekukan | `src/test/run-recovery.int-spec.ts`, `modules/agent/application/orchestrator-recover.spec.ts`, `modules/agent/application/run-stream.service.spec.ts` | Proses ditutup di tengah run lalu stream dibuka di proses berikutnya: G1 yang sama, 15 PO, tiap tool sekali. Mati tepat sesudah `schedule_payment` atau `send_purchase_orders` di-commit: run `COMPLETED`, pesan dan audit kirim masing-masing sekali. Outbox menolak pesan: semua tulisan batal, run `FAILED`, dan run baru mengirim tepat sekali. Dua proses membuka run `RESUMABLE` bersamaan: hanya satu yang mengerjakan. Proses lama tidak bisa menutup run yang sudah diambil alih. Run yang mungkin masih dikerjakan proses lain dibiarkan. Stream menutup diri saat menunggu persetujuan dan untuk run yang sudah berakhir |
+| Run yang prosesnya mati atau dibekukan | `src/test/run-recovery.int-spec.ts`, `modules/agent/application/orchestrator-recover.spec.ts`, `modules/agent/application/run-stream.service.spec.ts` | Proses ditutup di tengah run lalu stream dibuka di proses berikutnya: G1 yang sama, 15 PO, tiap tool sekali. Mati tepat sesudah `schedule_payment`, `propose_return`, atau `send_purchase_orders` di-commit: run `COMPLETED`, pesan dan audit kirim masing-masing sekali. Outbox menolak pesan: semua tulisan batal, run `FAILED`, dan run baru mengirim tepat sekali. Dua proses membuka run `RESUMABLE` bersamaan: hanya satu yang mengerjakan. Proses lama tidak bisa menutup run yang sudah diambil alih. Run yang mungkin masih dikerjakan proses lain dibiarkan. Stream menutup diri saat menunggu persetujuan dan untuk run yang sudah berakhir |
 | Seed deploy | `src/test/seed-if-empty.int-spec.ts` | Database kosong terisi; database berisi tidak berubah satu baris pun |
 | Pemeriksa konfigurasi deploy | `.github/scripts/check-deploy-config.test.sh` | Kosong, teks contoh, salah bentuk, dan host `-pooler` ditolak tanpa mencetak password |
 | Jumlah query `check_compliance` | `src/test/compliance-queries.int-spec.ts` | 1 baris PO dan 40 baris PO harus memakai jumlah query yang sama |
