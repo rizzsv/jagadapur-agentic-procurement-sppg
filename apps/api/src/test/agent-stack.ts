@@ -11,6 +11,7 @@ import {
   ApprovalPayloadRegistry,
   G1PayloadBuilder,
   G2PayloadBuilder,
+  G3PayloadBuilder,
   G4PayloadBuilder,
 } from '../modules/approval/application/payload-builder.js';
 import { ApprovalSourceRepository } from '../modules/approval/infrastructure/approval-source.repository.js';
@@ -26,6 +27,9 @@ import { MockRuntime } from '../modules/mock/mock-runtime.js';
 import { MockStateStore } from '../modules/mock/mock-state.store.js';
 import { MockRepository } from '../modules/mock/mock.repository.js';
 import { MockSupplierPortalService } from '../modules/mock/supplier-portal.service.js';
+import { ClaimRepository } from '../modules/outbox/claim.repository.js';
+import { ClaimSender } from '../modules/outbox/claim.sender.js';
+import { ClaimToolsService } from '../modules/outbox/claim-tools.service.js';
 import { OutboxChannels, OutboxDispatcher } from '../modules/outbox/outbox.dispatcher.js';
 import { OutboxRepository } from '../modules/outbox/outbox.repository.js';
 import { OutboxWorker } from '../modules/outbox/outbox.worker.js';
@@ -97,6 +101,7 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
     new ApprovalPayloadRegistry({
       G1: new G1PayloadBuilder(approvalSource),
       G2: new G2PayloadBuilder(approvalSource),
+      G3: new G3PayloadBuilder(approvalSource),
       G4: new G4PayloadBuilder(approvalSource),
     }),
     new AgentEventBus(() => undefined),
@@ -106,7 +111,12 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
 
   const outbox = new OutboxRepository(db, audit);
   const paymentRows = new PaymentRepository(audit);
-  const channels = new OutboxChannels(portal, new PaymentSender(paymentRows, payments));
+  const claimRows = new ClaimRepository(audit);
+  const channels = new OutboxChannels(
+    portal,
+    new PaymentSender(paymentRows, payments),
+    new ClaimSender(claimRows, portal),
+  );
   const dispatcher = new OutboxDispatcher(outbox, channels);
   const worker = new OutboxWorker(dispatcher);
 
@@ -119,6 +129,7 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
       new ApprovalToolsService(approvals),
       new PurchaseOrderToolsService(outbox, worker),
       new PaymentToolsService(paymentRows, worker),
+      new ClaimToolsService(claimRows, worker),
     ],
     new ApprovalGateService(approvalRepository, approvals, support),
   );

@@ -4,6 +4,7 @@ import { ApprovalModule } from '../approval/approval.module.js';
 import { ApprovalToolsService } from '../approval/application/approval-tools.service.js';
 import { AuditModule } from '../audit/audit.module.js';
 import { MockModule } from '../mock/mock.module.js';
+import { ClaimToolsService } from '../outbox/claim-tools.service.js';
 import { OutboxModule } from '../outbox/outbox.module.js';
 import { PaymentToolsService } from '../outbox/payment-tools.service.js';
 import { PurchaseOrderToolsService } from '../outbox/purchase-order-tools.service.js';
@@ -34,7 +35,7 @@ import { ToolsRepository } from './tools.repository.js';
  * sends RFQs, and `AllocationService` is the only one that writes purchase
  * order drafts. `PurchaseOrderToolsService` comes from `OutboxModule` and only
  * queues what G1 approved (T-39); `PaymentToolsService` does the same for G4
- * (T-43).
+ * (T-43) and `ClaimToolsService` for G3 (T-49).
  *
  * `ApprovalModule` is imported for two things at once (T-38): `request_approval`
  * joins the registry like any other source, and `ApprovalGateService` is bound
@@ -67,6 +68,7 @@ import { ToolsRepository } from './tools.repository.js';
         ApprovalToolsService,
         PurchaseOrderToolsService,
         PaymentToolsService,
+        ClaimToolsService,
       ],
     },
     ToolRegistryService,
