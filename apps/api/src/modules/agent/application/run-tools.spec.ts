@@ -8,6 +8,7 @@ import { InvoiceToolsService } from '../../invoice/application/invoice-tools.ser
 import { ClaimToolsService } from '../../outbox/claim-tools.service.js';
 import { PaymentToolsService } from '../../outbox/payment-tools.service.js';
 import { PurchaseOrderToolsService } from '../../outbox/purchase-order-tools.service.js';
+import { ReportToolsService } from '../../report/application/report-tools.service.js';
 import { AllocationService } from '../../tools/allocation.service.js';
 import { ComplianceService } from '../../tools/compliance.service.js';
 import { ReadToolsService } from '../../tools/read-tools.service.js';
@@ -38,6 +39,7 @@ const GOALS = {
   klaim: 'Tindak lanjuti barang kurang PO-2026-12-0007.',
   pembayaran: 'Bayar tagihan INV-SUP-BUAH-10-0021.',
   pencocokan: 'Cocokkan semua tagihan.',
+  penutupan: 'Tutup periode 3',
 } as const;
 type RunKind = keyof typeof GOALS;
 const KINDS = Object.keys(GOALS) as RunKind[];
@@ -62,6 +64,7 @@ function realRegistry(): ToolRegistryService {
     new PaymentToolsService(none, none),
     new ClaimToolsService(none, none),
     new InvoiceToolsService(none),
+    new ReportToolsService(none, none),
   ]);
 }
 
@@ -186,7 +189,7 @@ describe('tool per jenis run dan fase', () => {
     },
   );
 
-  it('memiliki tiga tool eksternal, masing-masing di satu jenis run', () => {
+  it('memiliki empat tool eksternal, masing-masing di satu jenis run', () => {
     const offered = EXTERNAL.map((name) => [
       name,
       ACTING.filter(([, { tools }]) => tools.includes(name)).map(([run]) => run),
@@ -196,6 +199,7 @@ describe('tool per jenis run dan fase', () => {
       send_purchase_orders: ['belanja EXECUTE'],
       propose_return: ['klaim SETTLE'],
       schedule_payment: ['pembayaran SETTLE'],
+      lock_period: ['penutupan CLOSE'],
     });
   });
 });

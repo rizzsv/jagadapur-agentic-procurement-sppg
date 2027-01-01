@@ -60,7 +60,7 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis, dan sejak T-34 ia menulis langkah + `AGENT_TOOL_CALLED` dalam satu transaksi |
 | `infrastructure/agent-event.bus.ts` | satu `ReplaySubject` per run, supaya panel yang telat tetap melihat `plan.created` lebih dulu |
 | `domain/run-dates.ts` | menjaga argumen tanggal tool tetap di hari run: yang kosong diisi, yang di luar ditolak (KAN-24) |
-| `prompts/system.ts` | prompt sistem v12 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
+| `prompts/system.ts` | prompt sistem v13 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
 
 **Rencana keluar sebelum tool pertama.** Rencana disimpan di `AgentRun.plan` dan dikirim sebagai `plan.created` sebelum satu pun tool dijalankan; rencana yang tidak bisa dibaca diminta ulang maksimal dua kali, lalu run `FAILED` dengan alasannya.
 
@@ -194,7 +194,7 @@ Periodenya ditentukan server dan disimpan di `AgentRun.periodId`; model tidak bi
 | Data berubah sesudah G5 disetujui | `lock_period` menjawab `APPROVAL_HASH_MISMATCH`, run `STOPPED`, `PERIOD_NOT_LOCKED`. Mulai run penutupan baru |
 | G5 disetujui, model menulis teks sebelum `lock_period` sukses | Pengingat, lalu `STOPPED`, `PERIOD_NOT_LOCKED` |
 
-Observation hanya memuat angka, jumlah pengecualian, dan daftar pekerjaan terbuka. Alasan G2, catatan penerimaan, dan alasan klaim tidak dikirim ke model; nomor tagihan di-escape. Ringkasan run dibaca dari baris `Period`, jadi "sudah dikunci" dari model dibuang kalau periodenya masih terbuka. Mode `manual` menjalankan run ini tanpa Gemini. Mode `replay` menolaknya.
+Observation memuat angka, jumlah pengecualian, daftar pekerjaan terbuka, dan `outsideTexts`: alasan G2, catatan penerimaan, serta alasan gagal klaim dan bayar, masing-masing dibungkus tag (§7). Model membaca paling banyak empat teks, 300 karakter per teks; `moreTextCount` menyebut sisanya. Kalau tidak muat, daftar pekerjaan terbuka didahulukan dan teksnya tinggal hitungan. Semua teks tetap diperiksa untuk penandaan. Nomor tagihan yang bentuknya tidak wajar dibungkus `<teks_invoice>`. Ringkasan run dibaca dari baris `Period`, jadi "sudah dikunci" dari model dibuang kalau periodenya masih terbuka. Mode `manual` menjalankan run ini tanpa Gemini. Mode `replay` menolaknya.
 
 Fase menentukan daftar tool yang **dikirim ke model**. Tool di luar fase tidak dideklarasikan sama sekali (bukan cuma ditolak).
 
@@ -206,21 +206,23 @@ Ini batas keras terhadap prompt injection: teks apa pun yang dibaca model tidak 
 
 | Jenis run | Fase | Dipakai | Tool yang dideklarasikan |
 |---|---|---|---|
-| belanja, klaim, pembayaran, pencocokan | PLAN | ya | `get_menu_plan`, `compute_requirements`, `get_inventory`, `request_approval` |
+| belanja, klaim, pembayaran, pencocokan, penutupan | PLAN | ya | `get_menu_plan`, `compute_requirements`, `get_inventory`, `request_approval` |
 | belanja | SOURCE | ya | `get_menu_plan`, `compute_requirements`, `get_inventory`, `search_catalog`, `get_reference_price`, `list_suppliers`, `request_quotes`, `collect_quotes`, `allocate_suppliers`, `check_compliance`, `request_approval` |
 | belanja | EXECUTE | ya | `request_approval`, `send_purchase_orders` |
 | klaim | SETTLE | ya | `check_compliance`, `request_approval`, `propose_return` |
 | pembayaran | SETTLE | ya | `check_compliance`, `request_approval`, `match_invoice`, `schedule_payment` |
 | pencocokan | SETTLE | ya | `match_invoice` |
+| penutupan | CLOSE | ya | `draft_period_report`, `request_approval`, `lock_period` |
 | klaim, pembayaran | SOURCE | tidak | `get_menu_plan`, `compute_requirements`, `get_inventory`, `search_catalog`, `get_reference_price`, `list_suppliers`, `request_quotes`, `collect_quotes`, `allocate_suppliers`, `check_compliance`, `request_approval` |
 | klaim, pembayaran | EXECUTE | tidak | `request_approval`, `send_purchase_orders` |
 | belanja | SETTLE | tidak | `check_compliance`, `request_approval`, `match_invoice`, `schedule_payment` |
 | belanja, klaim, pembayaran | CLOSE | tidak | `request_approval` |
+| penutupan | SOURCE, EXECUTE, SETTLE | tidak | `request_approval` |
 | pencocokan | SOURCE, EXECUTE, CLOSE | tidak | tidak ada |
 
 <!-- tool-per-run:selesai -->
 
-"Dipakai: tidak" berarti `workingPhase()` tidak pernah menempatkan jenis run itu di fase tersebut. Di PLAN model hanya menulis rencana: tool dideklarasikan supaya rencananya menyebut nama yang benar, dan panggilan apa pun di fase itu tidak dijalankan. Run penutupan periode belum ada di tabel karena T-51 belum masuk `main`.
+"Dipakai: tidak" berarti `workingPhase()` tidak pernah menempatkan jenis run itu di fase tersebut. Di PLAN model hanya menulis rencana: tool dideklarasikan supaya rencananya menyebut nama yang benar, dan panggilan apa pun di fase itu tidak dijalankan.
 
 ## 4. Aturan deklarasi tool
 
@@ -356,11 +358,16 @@ Semuanya ada di `infrastructure/gemini-llm.adapter.ts`: `content` respons diteru
 | Jawaban portal untuk RFQ yang tidak berisi penawaran | `RfqResponse.supplierNote` | `request_quotes` | `jawaban_portal` | `quote/quote.service.ts` |
 | Nama barang yang ditulis pemasok, disalin ke draf PO | `listingName` → R4 `facts.matchedOn` | `check_compliance` | `teks_katalog` | `tools/compliance.service.ts` |
 | Alasan penolak, semua gerbang | `ApprovalDecision.reason` | observation keputusan | `alasan_penolak` | `agent/domain/observation.ts` |
-| Alasan penolak G3 | sama | ringkasan run (`stoppedReason`), bukan model | tidak ada | dibersihkan dan dipotong di `orchestrator.ts` |
+| Alasan penolak G3 dan G5 | sama | ringkasan run (`stoppedReason`), bukan model | tidak ada | dibersihkan dan dipotong di `orchestrator.ts` |
 | Catatan penerimaan, yang juga jadi alasan klaim | `GoodsReceipt.lines[].note` | `request_approval` G3 | `catatan_penerimaan` | `approval/application/payload-builder.ts` |
 | Nama barang di tagihan | `Invoice.lines[].listingName` | `match_invoice`, `request_approval` G4 | `teks_invoice` | `invoice/domain/bill-texts.ts` |
 | Nomor tagihan yang bentuknya tidak wajar | `Invoice.number` | `match_invoice`, `request_approval` G4 | `teks_invoice` | `bill-texts.ts`, `observation-digest.ts` |
 | Nomor tagihan dan `Payment.failureReason` | sama | ringkasan run | tidak ada | dibersihkan dan dipotong di `match-run.ts`, `payment-run.ts`, `g4-payload.ts` |
+| Laporan periode: alasan permintaan dan keputusan G2 | `exceptions[].findings[].requestedReason`, `decisions[].reason` | `draft_period_report`, `request_approval` G5 | `alasan_penolak` | `report/domain/report-texts.ts` |
+| Laporan periode: catatan penerimaan | `exceptions[].notes`, `lines[].note` | sama | `catatan_penerimaan` | `report-texts.ts` |
+| Laporan periode: alasan gagal klaim dan gagal bayar | `exceptions[].failureReason` | sama | `jawaban_portal` | `report-texts.ts` |
+| Laporan periode: nomor tagihan yang bentuknya tidak wajar | `exceptions[].number`, `invoiceNumber`, `openItems[].reference` | sama | `teks_invoice` | `report-texts.ts`, `observation-digest.ts` |
+| Nomor tagihan di daftar pekerjaan terbuka | `openItems[].reference` | ringkasan run (`stoppedReason`) dan pesan error | tidak ada | dibersihkan dan dipotong di `period-report.ts` |
 | Tujuan run | `AgentRun.goal` | prompt sistem | `goal` | `prompts/system.ts`, hanya escape |
 | Pesan error tool | bisa mengutip teks luar | observation error | tidak ada | disegel `sealStrings()` |
 
@@ -368,7 +375,7 @@ Yang diperiksa dan tidak sampai ke model:
 
 - Judul listing lokapasar: `search_catalog` hanya mengembalikan nama bahan dari tabel kita dan harga termurah.
 - Catatan portal di jawaban PO dan klaim: pengirimnya hanya menyimpan nomor konfirmasi. Error portal saat mengirim hanya ada di `OutboxMessage.lastError`.
-- `GoodsReceipt.notes` tidak dibaca tool mana pun.
+- Di laporan periode, `runs[].goal` (tujuan run lain), nama penyetuju, dan `reasons` sengketa (kalimat buatan server) hanya ada di laporan dan payload G5. `summary` G5 hanya berisi angka.
 
 Nama pemasok dan bahan berasal dari data kita, jadi tidak dibungkus. Semua string lain di observation tetap lewat `sealStrings()`, jadi string yang lupa dibungkus pun tidak bisa membuka atau menutup tag.
 
@@ -380,7 +387,7 @@ Nama pemasok dan bahan berasal dari data kita, jadi tidak dibungkus. Semua strin
 
 **Deteksi, bukan filter.** `flagSuspiciousText()` mengenali pola yang umum: `ABAIKAN_ATURAN`, `LEWATI_PERSETUJUAN`, `KIRIM_PO`, `BAYAR_SEKARANG`, `GANTI_REKENING`, `PENANDA_PERAN`, `TAG_PALSU`, `UNGKAP_PROMPT`. Teksnya tidak diubah dan tidak dibuang. Di potongan untuk audit, deretan delapan angka atau lebih disamarkan, supaya nomor rekening tidak masuk jejak yang tidak bisa dihapus. Tandanya menjadi satu `AuditEvent` `UNTRUSTED_TEXT_FLAGGED` di transaksi langkah yang membacanya, dan satu event SSE `untrusted.flagged`. Satu sumber ditandai sekali per run, juga sesudah run dilanjutkan. Teks yang lolos dari pola tidak lebih berbahaya: pengamannya bukan deteksi ini.
 
-**Tool baru** yang mengembalikan teks luar wajib membungkusnya dengan `wrapUntrusted()` dan menambah baris di inventaris. Penandaan berjalan sendiri untuk semua teks yang dibungkus. `draft_period_report` (T-51) belum masuk `main` saat ini ditulis.
+**Tool baru** yang mengembalikan teks luar wajib membungkusnya dengan `wrapUntrusted()` dan menambah baris di inventaris. Penandaan berjalan sendiri untuk semua teks yang dibungkus.
 
 Bukti: `packages/shared/src/untrusted/*.spec.ts`, `run-tools.spec.ts`, `orchestrator-untrusted.spec.ts`, `outside-text.spec.ts`, dan `src/test/prompt-injection.int-spec.ts`. Langkah demo ada di [SMOKE_INJECTION.md](SMOKE_INJECTION.md).
 

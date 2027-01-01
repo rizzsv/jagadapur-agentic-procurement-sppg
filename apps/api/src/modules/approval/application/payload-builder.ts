@@ -17,6 +17,7 @@ import { buildG3Payload } from '../domain/g3-payload.js';
 import { buildG4Payload } from '../domain/g4-payload.js';
 import { wrapBillTexts } from '../../invoice/domain/bill-texts.js';
 import { buildG5Payload } from '../domain/g5-payload.js';
+import { wrapReportTexts } from '../../report/domain/report-texts.js';
 import { PeriodReportRepository } from '../../report/infrastructure/period-report.repository.js';
 import { PeriodLockedError } from '../../../common/period/period-lock.js';
 import { jakartaCalendarDate } from '../../quote/domain/rfq-day.js';
@@ -291,7 +292,11 @@ export class G5PayloadBuilder implements ApprovalPayloadBuilder {
       throw new Error('G5 butuh periode run dan jam run saat dibuat.');
     }
     const built = buildG5Payload({ report, asOf: signed === undefined ? (asOf ?? null) : null });
-    return { ...built, compliance: await this.source.findLastComplianceCheck(run.id) };
+    return {
+      ...built,
+      compliance: await this.source.findLastComplianceCheck(run.id),
+      outsideTexts: wrapReportTexts(report),
+    };
   }
 }
 

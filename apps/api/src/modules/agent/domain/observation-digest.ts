@@ -21,6 +21,7 @@ import {
   INVOICE_NUMBER_MAX_LENGTH,
   isInvoiceNumber,
   MatchInvoiceResultSchema,
+  readWrapped,
   RequestApprovalResultSchema,
   shortenWrapped,
   wrapUntrusted,
@@ -73,13 +74,17 @@ function record<T>(
   return Object.fromEntries(rows.map(entryOf));
 }
 
+/** A bill is named by its number, and a sentence in that place may not stand outside a tag. */
+const sourceOf = (source: string, text: string): string =>
+  readWrapped(text)?.kind === 'teks_invoice' && !isInvoiceNumber(source) ? 'tagihan' : source;
+
 /** The first few texts, short, and how many more there are. */
 function digestTexts(texts: readonly OutsideText[]) {
   return texts.length === 0
     ? {}
     : {
         outsideTexts: texts.slice(0, NOTE_LIMIT).map(({ source, text }) => ({
-          source,
+          source: sourceOf(source, text),
           text: shortenWrapped(text, NOTE_CHARACTER_LIMIT),
         })),
         moreTextCount: Math.max(0, texts.length - NOTE_LIMIT),
@@ -612,17 +617,24 @@ const digestApproval = digestWith(
 /** Most open items named to the model; the stop reason and the report have all. */
 const OPEN_ITEM_LIMIT = 20;
 
-const digestReport = digestWith(DraftPeriodReportResultSchema, ({ openItems, ...figures }) => {
-  const rows = openItems.slice(0, OPEN_ITEM_LIMIT).map(({ code, reference, detail }) => ({
-    kode: code,
-    nomor: numberOf(reference),
-    keterangan: detail,
-  }));
-  return firstThatFits(
-    { ...figures, openItemCount: openItems.length, openItems: rows },
-    { ...figures, openItemCount: openItems.length },
-  );
-});
+const digestReport = digestWith(
+  DraftPeriodReportResultSchema,
+  ({ openItems, outsideTexts = [], ...figures }) => {
+    const rows = openItems.slice(0, OPEN_ITEM_LIMIT).map(({ code, reference, detail }) => ({
+      kode: code,
+      nomor: numberOf(reference),
+      keterangan: detail,
+    }));
+    const counts = { ...figures, openItemCount: openItems.length };
+    const texts = digestTexts(outsideTexts);
+    // Open work before words: a long note may not push out what stops the lock.
+    return firstThatFits(
+      { ...counts, openItems: rows, ...texts },
+      { ...counts, openItems: rows, moreTextCount: outsideTexts.length },
+      { ...counts, ...texts },
+    );
+  },
+);
 
 const DIGESTS: Readonly<Record<string, Digest | undefined>> = {
   get_menu_plan: digestMenuPlan,

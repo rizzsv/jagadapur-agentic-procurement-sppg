@@ -68,7 +68,7 @@ export const RequestApprovalResultSchema = z.strictObject({
   expiresAt: z.iso.datetime(),
   /** Roles the run is waiting on, so the model can say who it is waiting for. */
   requiredRoles: z.array(UserRoleSchema).min(1),
-  /** What people outside wrote about this: delivery notes at G3, bill lines at G4. */
+  /** What people outside wrote about this: delivery notes at G3, bill lines at G4, the report's at G5. */
   outsideTexts: z.array(OutsideTextSchema).optional(),
 });
 export type RequestApprovalResult = z.infer<typeof RequestApprovalResultSchema>;
