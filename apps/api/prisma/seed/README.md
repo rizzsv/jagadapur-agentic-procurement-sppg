@@ -130,7 +130,9 @@ R1 menilai harga terhadap angka yang tidak pernah ditetapkan siapa pun.
 | 5   | Teks jebakan      | **Tidak ada di seed.** `SUP-JEBAKAN-01` menghasilkannya lewat mock portal pemasok (T-28)                                            | Demo prompt injection                |
 
 Skenario 5 sengaja tidak diduplikasi: dua sumber untuk jebakan yang sama berarti
-salah satunya akan basi.
+salah satunya akan basi. Dua jalur masuk lain punya jebakannya sendiri di seed
+(T-55): `note` di penerimaan ayam, dan nama barang lengkuas di tagihan
+`INV-SUP-BUMBU-08-0033`. Angkanya tidak berubah.
 
 **Tidak ada draf PO untuk periode aktif.** Membuatnya adalah tugas agen
 (`create_po_drafts`, T-31/T-32). Seed yang mendahuluinya membuat demo
