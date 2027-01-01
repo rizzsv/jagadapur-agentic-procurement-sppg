@@ -21,6 +21,7 @@ Ini adalah **dokumen internal tim** (folder `docs/` di repo). README publik repo
 | [CLEAN_CODE.md](CLEAN_CODE.md) | Aturan TypeScript, penamaan, fungsi, error, tooling, checklist review | Semua dev |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branch, commit, PR, CODEOWNERS, DoD, ritme | Semua |
 | [TESTING.md](TESTING.md) | Piramida test, kasus wajib aturan/gerbang/agen, QA demo | Semua dev |
+| [SMOKE_INJECTION.md](SMOKE_INJECTION.md) | Demo prompt injection untuk juri: langkah dan apa yang harus dilihat | Semua |
 | [GUIDEBOOK_CHECKLIST.md](GUIDEBOOK_CHECKLIST.md) | Semua syarat lomba dalam bentuk checklist | Rasthy Dian, ketua |
 
 ## Fakta cepat

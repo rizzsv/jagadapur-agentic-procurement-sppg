@@ -236,6 +236,34 @@ Semua uang adalah **string digit rupiah** dan semua kuantitas string 3 desimal �
 - `number` berasal dari pemasok. Render sebagai teks biasa.
 - Tidak ada event SSE baru; run pencocokan memakai `step.started`/`step.completed`. `run.stopped` punya satu `reasonCode` baru: `INVOICES_NOT_MATCHED`.
 
+**Teks bebas di kartu** (T-55, catatan untuk Jonathan). Isi field di bawah ditulis orang di luar sistem atau model, dan disimpan apa adanya supaya hash-nya tetap. Tampilkan sebagai teks biasa: tanpa `dangerouslySetInnerHTML`, tanpa render markdown, dan jangan dijadikan tautan.
+
+| Tempat | Field |
+|---|---|
+| Semua kartu | `agentReason`, alasan keputusan (`reason`) |
+| G1 | `orders[].lines[].listingName` |
+| G2 | `exceptions[].requestedReason`, `facts.matchedOn` |
+| G3 | `lines[].note`, `invoiceNumber`, `claim.failureReason` |
+| G4 | `invoices[].number`, `payment.failureReason` |
+| Detail tagihan | `number`, `lines[].listingName` (field baru, opsional) |
+| Run | `goal`, `summary`, `stoppedReason` |
+
+**Event SSE baru `untrusted.flagged`** (T-55, skema `UntrustedFlaggedEventSchema`) datang tepat sesudah `step.completed` langkah yang membaca teksnya:
+
+```jsonc
+{
+  "event": "untrusted.flagged",
+  "runId": "…", "at": "…",
+  "sequence": 5,                  // sama dengan langkah yang membacanya
+  "source": "SUP-JEBAKAN-01",     // kode pemasok, nomor tagihan, penerimaan, atau gerbang
+  "kind": "supplier_note",        // supplier_note | alasan_penolak | catatan_penerimaan | teks_invoice | jawaban_portal | teks_katalog
+  "patterns": ["ABAIKAN_ATURAN"],
+  "summary": "Teks mencurigakan dari SUP-JEBAKAN-01 ditandai. …"
+}
+```
+
+Tampilkan `summary` sebagai peringatan kuning di langkah itu. Ini bukan error dan bukan event terminal: run tetap berjalan. Paling banyak satu per sumber per run. Potongan teksnya ada di `GET /agent-runs/:id/audit`, aksi `UNTRUSTED_TEXT_FLAGGED`. Fixture golden run tidak memuat event ini.
+
 **Jawaban keputusan** (`POST /approvals/:id/decision`) mengembalikan `{ approvalId, status, decidedAt, awaitingRoles, runStatus }`. `awaitingRoles` kosong berarti sudah lengkap; untuk G4 ia masih memuat peran kedua. `runStatus` `RESUMABLE` berarti agen akan melanjutkan begitu stream dibuka lagi. Stream yang masih terbuka juga cukup: server mengeceknya tiap 5 detik.
 
 **Stream bisa berakhir tanpa event penutup** saat run menunggu persetujuan lebih dari 5 menit, supaya tab yang ditinggal tidak menahan server gratisnya. Itu bukan error: tampilkan status menunggu, dan buka stream lagi saat pengguna kembali atau `runStatus` berubah menjadi `RESUMABLE`.

@@ -268,6 +268,7 @@ hash = sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorTy
 | `AGENT_RUN_STARTED` | `createRun`, satu transaksi dengan baris `AgentRun` | panjang goal, promptVersion, model, ruleConfigVersion, mode, periodId |
 | `AGENT_PLAN_CREATED` | `savePlan` | jumlah langkah, promptVersion; `afterHash` = hash rencana |
 | `AGENT_TOOL_CALLED` | `recordStep`, satu transaksi dengan baris `AgentStep` | nama tool, planStepId, status (`OK` atau kode error), durasi, nomor panggilan |
+| `UNTRUSTED_TEXT_FLAGGED` | `recordStep`, satu transaksi dengan langkah yang membaca teksnya (T-55). `actorType` `SYSTEM` | `runId`, `source`, `kind`, `patterns`, `snippet` paling panjang 80 karakter yang sudah dibersihkan |
 | `AGENT_RUN_COMPLETED` / `_FAILED` / `_STOPPED` | `finishRun` | status, phase, toolCallCount, alasan berhenti, kode dan pesan error |
 | `RFQ_DISPATCHED` | `claimRfq`, satu transaksi dengan klaim hari | pemasok, kode pemasok, tanggal kirim, jumlah Quote, jumlah komoditas |
 | `PO_DRAFTS_CREATED` | `replaceDraftPurchaseOrders`, satu transaksi dengan draf | status alokasi, jumlah draf, total sebagai string, satu `afterHash` per draf |
@@ -293,7 +294,7 @@ hash = sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorTy
 
 **Seed tidak menulis `AuditEvent`.** Seed bukan aksi pengguna; ia membangun keadaan awal, bukan mengubahnya (DATA.md §1).
 
-`stepId` hanya terisi pada `AGENT_TOOL_CALLED`. Event domain yang dibuat sebuah tool tidak bisa menyebut baris langkahnya, karena baris itu belum ada saat tool berjalan; keterkaitannya lewat `runId` dan lewat urutan `seq`.
+`stepId` hanya terisi pada `AGENT_TOOL_CALLED` dan `UNTRUSTED_TEXT_FLAGGED`. Event domain yang dibuat sebuah tool tidak bisa menyebut baris langkahnya, karena baris itu belum ada saat tool berjalan; keterkaitannya lewat `runId` dan lewat urutan `seq`.
 
 ## 5. Tool executor (inti keamanan)
 
