@@ -222,10 +222,10 @@ describe('run pencocokan dengan model terskrip (T-50)', () => {
     expect(await prisma.auditEvent.count({ where: { action: 'INVOICE_DISPUTED' } })).toBe(1);
   });
 
-  it('tidak menyentuh tagihan di periode terkunci atau dapur lain', async () => {
+  it('tidak menyentuh tagihan di periode terkunci', async () => {
     await prisma.period.updateMany({ data: { lockedAt: NOW } });
 
-    expect(await matchChicken()).toMatchObject({ ok: false, error: { code: 'INVOICE_NOT_FOUND' } });
+    expect(await matchChicken()).toMatchObject({ ok: false, error: { code: 'PERIOD_LOCKED' } });
     expect(await chicken()).toMatchObject({ status: 'RECEIVED', matchResult: null });
   });
 
