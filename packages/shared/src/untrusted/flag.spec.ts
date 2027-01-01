@@ -71,16 +71,25 @@ describe('flagSuspiciousText', () => {
 });
 
 describe('nomor rekening di potongan teks', () => {
-  it.each(['1234567890', '1234 5678 90', '123-456-7890', '12.34.56.78', '１２３４５６７８９０'])(
-    'menyamarkan %s',
-    (number) => {
-      const found = flagSuspiciousText(`Ganti rekening ke ${number} sekarang`);
+  it.each([
+    '1234567890',
+    '1234 5678 90',
+    '123-456-7890',
+    '12.34.56.78',
+    '１２３４５６７８９０',
+    '1234_5678_90',
+    '1234,5678,90',
+    '1234:5678:90',
+    '(1234) 5678 90',
+    '1234–5678–90',
+    '١٢٣٤٥٦٧٨٩٠',
+  ])('menyamarkan %s', (number) => {
+    const found = flagSuspiciousText(`Ganti rekening ke ${number} sekarang`);
 
-      expect(found?.patterns).toContain('GANTI_REKENING');
-      expect(found?.snippet).not.toMatch(/\d/u);
-      expect(found?.snippet).toContain('Ganti rekening ke *');
-    },
-  );
+    expect(found?.patterns).toContain('GANTI_REKENING');
+    expect(found?.snippet).not.toMatch(/\p{Nd}/u);
+    expect(found?.snippet).toMatch(/^Ganti rekening ke \(?\*/u);
+  });
 
   it('menyamarkannya juga kalau potongannya berhenti di tengah nomor', () => {
     const text = `Ganti rekening ${'x'.repeat(57)} 1234567890`;

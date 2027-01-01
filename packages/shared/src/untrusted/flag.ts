@@ -34,8 +34,8 @@ export interface SuspiciousText {
   snippet: string;
 }
 
-/** Eight digits or more, however they are spaced: what a bank account looks like. */
-const LONG_NUMBER = /\d(?:[ .\-/]{0,3}\d){7,}/gu;
+/** Eight digits or more, in any script and however they are spaced: what a bank account looks like. */
+const LONG_NUMBER = /\p{Nd}(?:[^\p{L}\p{Nd}]{0,3}\p{Nd}){7,}/gu;
 
 /**
  * The text with its long numbers blanked, at the same length.
@@ -44,7 +44,7 @@ const LONG_NUMBER = /\d(?:[ .\-/]{0,3}\d){7,}/gu;
  * text that asks for money is where one would be.
  */
 export function maskLongNumbers(text: string): string {
-  return text.replace(LONG_NUMBER, (number) => number.replace(/\d/gu, '*'));
+  return text.replace(LONG_NUMBER, (number) => number.replace(/\p{Nd}/gu, '*'));
 }
 
 /** Every `{0,n}` is bounded, so no text can make a pattern slow. */
