@@ -57,6 +57,8 @@ export const GATE_BY_EXTERNAL_TOOL: Readonly<Record<string, ApprovalGate>> = {
   send_purchase_orders: 'G1',
   propose_return: 'G3',
   schedule_payment: 'G4',
+  // Nothing leaves the building, but nothing undoes it either (T-51).
+  lock_period: 'G5',
 };
 
 export const ApprovalGateListSchema = z.array(ApprovalGateSchema);
