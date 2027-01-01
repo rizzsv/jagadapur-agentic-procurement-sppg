@@ -11,6 +11,8 @@ import { z } from 'zod';
 
 import { InvoiceMatchVerdictSchema } from '../invoice/match-result.js';
 
+import { OutsideTextSchema } from '../untrusted/outside-text.js';
+
 import type { ToolSchemaDefinition } from './tool-declaration.js';
 
 /** Most invoices one call matches. */
@@ -38,7 +40,7 @@ const RupiahSchema = z.string().regex(/^\d+$/);
 
 export const MatchedInvoiceSchema = z.strictObject({
   invoiceId: z.string().min(1),
-  /** The supplier's own text. Escaped before a model reads it. */
+  /** The supplier's own text. Wrapped for the model unless it is a plain number. */
   number: z.string().min(1),
   poNumber: z.string().min(1),
   verdict: InvoiceMatchVerdictSchema,
@@ -46,6 +48,8 @@ export const MatchedInvoiceSchema = z.strictObject({
   creditRupiah: RupiahSchema,
   payableRupiah: RupiahSchema,
   reason: z.string(),
+  /** What the supplier called the goods on its bill. */
+  outsideTexts: z.array(OutsideTextSchema).optional(),
 });
 export type MatchedInvoice = z.infer<typeof MatchedInvoiceSchema>;
 

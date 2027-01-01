@@ -72,15 +72,17 @@ export const PurchaseOrderLinesSchema = z.array(PurchaseOrderLineSchema);
  * One line of a supplier's bill (`Invoice.lines`). Loose about extra fields:
  * the seeded bills carry whole order lines.
  */
-export const InvoiceLineSchema = z.object(
-  PurchaseOrderLineSchema.pick({
+export const InvoiceLineSchema = z.object({
+  ...PurchaseOrderLineSchema.pick({
     ingredientId: true,
     quantity: true,
     unit: true,
     unitPriceRupiah: true,
     lineTotalRupiah: true,
   }).shape,
-);
+  /** What the supplier calls the goods on its bill. Free text, never matched on. */
+  listingName: z.string().nullable().optional(),
+});
 export type InvoiceLine = z.infer<typeof InvoiceLineSchema>;
 
 export const InvoiceLinesSchema = z.array(InvoiceLineSchema);

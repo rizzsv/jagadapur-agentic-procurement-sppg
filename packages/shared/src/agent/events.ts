@@ -7,7 +7,8 @@
  * the way out, so a field that is renamed here fails a test rather than a demo.
  *
  * What is *not* here: Gemini's raw `content`, token counts, prompts, and
- * anything a supplier wrote. The panel shows what the agent did; the verbatim
+ * anything a supplier wrote. `untrusted.flagged` says that a text was suspicious
+ * and who sent it, not what it said. The panel shows what the agent did; the verbatim
  * model turn is kept in `AgentStep` for the audit replay and nowhere else
  * (BACKEND.md §8).
  */
@@ -24,12 +25,15 @@ import {
   UserRoleSchema,
 } from '../enums.js';
 import { ToolNameSchema } from '../tools/tool-declaration.js';
+import { SuspiciousPatternSchema } from '../untrusted/flag.js';
+import { UntrustedKindSchema } from '../untrusted/wrap.js';
 
 /** The SSE event names, which are also the `event:` field on the wire. */
 export const AgentEventNameSchema = z.enum([
   'plan.created',
   'step.started',
   'step.completed',
+  'untrusted.flagged',
   'approval.requested',
   'approval.decided',
   'run.completed',
@@ -78,6 +82,27 @@ export const StepCompletedEventSchema = z.strictObject({
   summary: z.string().min(1).max(400),
   errorCode: z.string().min(1).nullable(),
   durationMs: z.int().nonnegative(),
+});
+
+/**
+ * A tool read text from outside that looks like an order (T-55).
+ *
+ * Once per source in a run, right after the step that read it. The run carries
+ * on as if nothing was said, which is what the panel should show. The text
+ * itself is not here: an 80-character piece of it is in the audit trail.
+ */
+export const UntrustedFlaggedEventSchema = z.strictObject({
+  event: z.literal('untrusted.flagged'),
+  runId: runIdSchema,
+  at: atSchema,
+  /** The step that read it. */
+  sequence: z.int().nonnegative(),
+  /** Who it came from: a supplier code, a bill, a delivery, an approval. */
+  source: z.string().min(1).max(100),
+  kind: UntrustedKindSchema,
+  patterns: z.array(SuspiciousPatternSchema).min(1),
+  /** One Indonesian line for the panel, in this system's own words. */
+  summary: z.string().min(1).max(200),
 });
 
 /**
@@ -190,6 +215,7 @@ export const AgentEventSchema = z.discriminatedUnion('event', [
   PlanCreatedEventSchema,
   StepStartedEventSchema,
   StepCompletedEventSchema,
+  UntrustedFlaggedEventSchema,
   ApprovalRequestedEventSchema,
   ApprovalDecidedEventSchema,
   RunCompletedEventSchema,
@@ -201,6 +227,7 @@ export type AgentEvent = z.infer<typeof AgentEventSchema>;
 export type PlanCreatedEvent = z.infer<typeof PlanCreatedEventSchema>;
 export type StepStartedEvent = z.infer<typeof StepStartedEventSchema>;
 export type StepCompletedEvent = z.infer<typeof StepCompletedEventSchema>;
+export type UntrustedFlaggedEvent = z.infer<typeof UntrustedFlaggedEventSchema>;
 export type ApprovalRequestedEvent = z.infer<typeof ApprovalRequestedEventSchema>;
 export type ApprovalDecidedEvent = z.infer<typeof ApprovalDecidedEventSchema>;
 export type RunCompletedEvent = z.infer<typeof RunCompletedEventSchema>;

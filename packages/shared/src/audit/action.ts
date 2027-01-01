@@ -49,6 +49,10 @@ export const AuditActionSchema = z.enum([
   'APPROVAL_EXPIRED',
   'APPROVAL_CONSUMED',
   'APPROVAL_GATE_REJECTED',
+  // Text from outside that reads like an order (T-55). Written with the step
+  // that read it, once per source in a run. A signal for people: nothing is
+  // blocked or changed because of it.
+  'UNTRUSTED_TEXT_FLAGGED',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 
