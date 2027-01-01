@@ -372,11 +372,18 @@ describe('golden run agen di atas Postgres', () => {
     // Printed before it is compared, so a mismatch hands over the new file in
     // the CI log instead of only reporting that two long arrays differ.
     // Regenerating is then a copy, and the diff is what somebody has to explain.
-    const goldenFrames = normaliseGoldenEvents(streamed);
+    //
+    // Compared without the flag on the trap quote: the fixture is the panel's
+    // recording of the shopping, and the flag has a test of its own (T-55).
+    const flags = streamed.filter((event) => event.event === 'untrusted.flagged');
+    const goldenFrames = normaliseGoldenEvents(
+      streamed.filter((event) => event.event !== 'untrusted.flagged'),
+    );
     process.stdout.write(
       `AGENT_GOLDEN_RUN_EVENTS${JSON.stringify(goldenFrames, null, 2)}AGENT_GOLDEN_RUN_EVENTS_END\n`,
     );
     expect(goldenFrames).toStrictEqual(readGoldenRunFixture());
+    expect(flags).toMatchObject([{ source: 'SUP-JEBAKAN-01', kind: 'supplier_note' }]);
 
     const run = await prisma.agentRun.findUniqueOrThrow({
       where: { id: runId },

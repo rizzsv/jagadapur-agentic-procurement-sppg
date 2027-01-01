@@ -9,8 +9,10 @@
  */
 
 import {
+  cleanUntrusted,
   findInvoiceNumbers,
   formatRupiah,
+  INVOICE_NUMBER_MAX_LENGTH,
   type InvoiceMatchResult,
   type InvoiceStatus,
   type MatchInvoiceResult,
@@ -81,7 +83,12 @@ export function addMatches(known: MatchFacts | null, result: MatchInvoiceResult)
 const NAMED_LIMIT = 10;
 
 /** What the summary says about matching: never more than the rows do. */
-export function describeMatches({ outcomes, remainingCount }: MatchFacts): string[] {
+export function describeMatches({ outcomes: rows, remainingCount }: MatchFacts): string[] {
+  // The supplier wrote the number; a person reads this.
+  const outcomes = rows.map((row) => ({
+    ...row,
+    invoiceNumber: cleanUntrusted(row.invoiceNumber, INVOICE_NUMBER_MAX_LENGTH),
+  }));
   const waiting = outcomes.filter(({ match }) => match?.verdict === 'WAITING');
   const disputed = outcomes.filter(
     (outcome) => outcome.status === 'DISPUTED' && !waiting.includes(outcome),

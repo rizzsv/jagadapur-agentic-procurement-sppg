@@ -119,6 +119,7 @@ describe('orkestrator: run yang terputus', () => {
       modelDurationMs: null,
       quotaWaitMs: null,
       audit: null,
+      alsoAudit: [],
     });
 
     await harness.orchestrator.recover(
@@ -193,6 +194,7 @@ describe('orkestrator: run yang terputus', () => {
         modelDurationMs: null,
         quotaWaitMs: null,
         audit: null,
+        alsoAudit: [],
       });
     }
 

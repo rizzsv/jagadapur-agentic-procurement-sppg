@@ -1,8 +1,10 @@
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import type { z } from 'zod';
 import {
+  cleanUntrusted,
   parseAgentPlan,
   RequestApprovalResultSchema,
+  UNTRUSTED_TEXT_LIMITS,
   type AgentEvent,
   type AgentPlan,
   type ApprovalPayload,
@@ -44,6 +46,7 @@ import {
   toUserTextContent,
   type ToolObservation,
 } from '../domain/observation.js';
+import { findSuspiciousTexts, flagAs, type FlaggedText } from '../domain/outside-text.js';
 import { rebuildConversation, type StoredStep } from '../domain/resume.js';
 import { RUN_HEARTBEAT_MS, RunTakenOverError } from '../domain/run-admission.js';
 import {
@@ -421,7 +424,7 @@ export class Orchestrator implements OnModuleDestroy {
       session.decideGate(input.approval);
 
       await this.runs.setStatus(session.runId, transition('RESUMABLE', 'RUNNING'), session.phase);
-      await this.tell(session, DECISION_KIND, approvalDecisionObservation(input.approval));
+      await this.tellDecision(session, input.approval, emit);
       return this.actOnDecision(session, input.approval, emit);
     });
   }
@@ -452,7 +455,7 @@ export class Orchestrator implements OnModuleDestroy {
       if (approval !== null && delivered !== null) {
         session.decideGate(approval);
         session.facts = { ...session.facts, ...delivered };
-        await this.note(session, RECOVERY_KIND, null);
+        await this.note(session, RECOVERY_KIND, { content: null });
         return this.finish(session, null, emit);
       }
       if (stored.filter((step) => isKind(step, RECOVERY_KIND)).length >= MAX_RECOVERIES) {
@@ -460,7 +463,7 @@ export class Orchestrator implements OnModuleDestroy {
         return this.stop(session, { reason, code: null }, emit);
       }
       // For the count only: the model is not told, so its conversation is unchanged.
-      await this.note(session, RECOVERY_KIND, null);
+      await this.note(session, RECOVERY_KIND, { content: null });
       if (planning) {
         return this.begin(session, emit);
       }
@@ -468,7 +471,7 @@ export class Orchestrator implements OnModuleDestroy {
       if (approval !== null) {
         session.decideGate(approval);
         if (!wasTold(stored, approval.approvalId)) {
-          await this.tell(session, DECISION_KIND, approvalDecisionObservation(approval));
+          await this.tellDecision(session, approval, emit);
         }
       }
       if (session.history.at(-1)?.role === 'model') {
@@ -497,7 +500,7 @@ export class Orchestrator implements OnModuleDestroy {
         session,
         {
           code: 'APPROVAL_REJECTED',
-          reason: `${auditedReason} Alasan: ${reason ?? 'tidak disebutkan'}`,
+          reason: `${auditedReason} Alasan: ${cleanUntrusted(reason ?? 'tidak disebutkan', UNTRUSTED_TEXT_LIMITS.alasan_penolak)}`,
           auditedReason,
         },
         emit,
@@ -610,6 +613,9 @@ export class Orchestrator implements OnModuleDestroy {
       errorMessage: observation.ok ? null : readMessage(observation),
     };
 
+    const flagged = session.takeUnflagged(
+      observation.ok ? findSuspiciousTexts(call.name, observation.payload.hasil) : [],
+    );
     await this.record(session, {
       agentRunId: session.runId,
       sequence,
@@ -630,6 +636,9 @@ export class Orchestrator implements OnModuleDestroy {
       model: session.model,
       ...turnCost(turn, session),
       audit: this.toolAudit({ session, call, observation, durationMs }),
+      // In the step's own transaction: what was read and that it was suspicious
+      // are one fact (T-55).
+      alsoAudit: flagged.map((text) => this.flagAudit(session, text)),
     });
 
     emit({
@@ -643,6 +652,7 @@ export class Orchestrator implements OnModuleDestroy {
       errorCode: observation.ok ? null : readCode(observation),
       durationMs,
     });
+    this.emitFlags(session, { sequence, flagged }, emit);
 
     session.push(toFunctionResponseContent(call.name, observation));
 
@@ -766,6 +776,47 @@ export class Orchestrator implements OnModuleDestroy {
     };
   }
 
+  /** A suspicious text on the trail: a cleaned piece of it, and nothing blocked. */
+  private flagAudit(
+    session: RunSession,
+    { source, kind, patterns, snippet }: FlaggedText,
+  ): Omit<AuditRecordInput, 'stepId'> {
+    return {
+      sppgId: session.ctx.sppgId,
+      occurredAt: this.runtime.clock(),
+      actorType: 'SYSTEM',
+      actorId: null,
+      actorRole: null,
+      action: 'UNTRUSTED_TEXT_FLAGGED',
+      entityType: 'AgentRun',
+      entityId: session.runId,
+      runId: session.runId,
+      beforeHash: null,
+      afterHash: null,
+      data: { runId: session.runId, source, kind, patterns, snippet },
+    };
+  }
+
+  /** Tells the panel, once the step that read the text is stored. */
+  private emitFlags(
+    session: RunSession,
+    { sequence, flagged }: { sequence: number; flagged: readonly FlaggedText[] },
+    emit: Emit,
+  ): void {
+    for (const { source, kind, patterns } of flagged) {
+      emit({
+        event: 'untrusted.flagged',
+        runId: session.runId,
+        at: this.now(),
+        sequence,
+        source,
+        kind,
+        patterns,
+        summary: `Teks mencurigakan dari ${source} ditandai. Isinya dibaca sebagai data dan tidak dijalankan.`,
+      });
+    }
+  }
+
   /** The tool's answer, after the checks that precede running it. */
   private async observe(request: {
     session: RunSession;
@@ -870,13 +921,37 @@ export class Orchestrator implements OnModuleDestroy {
    */
   private async tell(session: RunSession, kind: string, content: LlmContent): Promise<void> {
     session.push(content);
-    await this.note(session, kind, content);
+    await this.note(session, kind, { content });
   }
 
-  private async note(session: RunSession, kind: string, content: LlmContent | null): Promise<void> {
+  /** Tells the model what a person decided, and looks at the reason they gave. */
+  private async tellDecision(
+    session: RunSession,
+    approval: ResumeInput['approval'],
+    emit: Emit,
+  ): Promise<void> {
+    const { approved, approvalId, gate, reason } = approval;
+    const suspicious =
+      approved || reason === null
+        ? null
+        : flagAs(`${gate}/${approvalId}`, 'alasan_penolak', reason);
+    const flagged = session.takeUnflagged(suspicious === null ? [] : [suspicious]);
+    const content = approvalDecisionObservation(approval);
+    session.push(content);
+    const sequence = await this.note(session, DECISION_KIND, { content, flagged });
+    this.emitFlags(session, { sequence, flagged }, emit);
+  }
+
+  /** Stores a turn no model produced, and says which step it became. */
+  private async note(
+    session: RunSession,
+    kind: string,
+    { content, flagged = [] }: { content: LlmContent | null; flagged?: readonly FlaggedText[] },
+  ): Promise<number> {
+    const sequence = session.nextSequence();
     await this.record(session, {
       agentRunId: session.runId,
-      sequence: session.nextSequence(),
+      sequence,
       type: 'OBSERVATION',
       toolName: null,
       args: null,
@@ -890,7 +965,9 @@ export class Orchestrator implements OnModuleDestroy {
       model: null,
       ...NO_TURN_COST,
       audit: null,
+      alsoAudit: flagged.map((text) => this.flagAudit(session, text)),
     });
+    return sequence;
   }
 
   private async complete(

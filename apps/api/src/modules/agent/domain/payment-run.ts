@@ -8,8 +8,10 @@
  */
 
 import {
+  cleanUntrusted,
   findInvoiceNumbers,
   formatRupiah,
+  INVOICE_NUMBER_MAX_LENGTH,
   type PaymentStatus,
   type SchedulePaymentResult,
 } from '@dapurjaga/shared';
@@ -46,6 +48,9 @@ export interface PaymentOutcome {
   failureReason: string | null;
 }
 
+/** Most characters of the rail's own words that go into a summary. */
+const FAILURE_REASON_LIMIT = 200;
+
 /** What the summary says about payments: never more than the rows do. */
 export function describePayments(
   queued: Pick<SchedulePaymentResult, 'queuedCount' | 'totalRupiah'>,
@@ -53,18 +58,22 @@ export function describePayments(
 ): string[] {
   return [
     `Pembayaran: ${String(queued.queuedCount)} tagihan diantrekan, total ${formatRupiah(BigInt(queued.totalRupiah))}.`,
-    ...outcomes.map((outcome) => `${outcome.invoiceNumber}: ${describeOutcome(outcome)}`),
+    ...outcomes.map(
+      (outcome) =>
+        `${cleanUntrusted(outcome.invoiceNumber, INVOICE_NUMBER_MAX_LENGTH)}: ${describeOutcome(outcome)}`,
+    ),
   ];
 }
 
 function describeOutcome({ status, failureReason }: PaymentOutcome): string {
+  const reason = cleanUntrusted(failureReason ?? '', FAILURE_REASON_LIMIT);
   switch (status) {
     case 'SENT':
       return 'diterima simulator pembayaran.';
     case 'FAILED':
-      return `GAGAL. ${failureReason ?? 'Tanpa alasan.'}`;
+      return `GAGAL. ${reason === '' ? 'Tanpa alasan.' : reason}`;
     case 'CANCELLED':
-      return `DITAHAN, tidak dikirim. ${failureReason ?? ''}`.trim();
+      return `DITAHAN, tidak dikirim. ${reason}`.trim();
     case 'SCHEDULED':
       return 'masih di antrean, belum dibayar.';
   }
