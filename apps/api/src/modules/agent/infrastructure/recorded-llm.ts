@@ -11,6 +11,7 @@ import {
   type RunView,
 } from '../domain/llm-port.js';
 import { readClaimTargets } from '../domain/claim-run.js';
+import { isMatchRun } from '../domain/match-run.js';
 import { isPaymentRun } from '../domain/payment-run.js';
 import { asModelContent } from '../domain/resume.js';
 import { moveAfterGate } from '../domain/rule-based-plan.js';
@@ -68,10 +69,10 @@ export class RecordedLlm implements LlmPort {
       return toTurnResult(afterGate, run.model === '' ? 'replay' : run.model);
     }
 
-    if (isPaymentRun(run.goal) || readClaimTargets(run.goal) !== null) {
+    if (isPaymentRun(run.goal) || isMatchRun(run.goal) || readClaimTargets(run.goal) !== null) {
       throw new RunStopError(
         null,
-        'Mode replay hanya memutar run belanja. Untuk pembayaran dan klaim pakai AGENT_MODE=manual.',
+        'Mode replay hanya memutar run belanja. Untuk pembayaran, klaim, dan pencocokan tagihan pakai AGENT_MODE=manual.',
       );
     }
     const recordedRunId = await this.resolveSource(run);

@@ -3,6 +3,8 @@ import { Module } from '@nestjs/common';
 import { ApprovalModule } from '../approval/approval.module.js';
 import { ApprovalToolsService } from '../approval/application/approval-tools.service.js';
 import { AuditModule } from '../audit/audit.module.js';
+import { InvoiceToolsService } from '../invoice/application/invoice-tools.service.js';
+import { InvoiceModule } from '../invoice/invoice.module.js';
 import { MockModule } from '../mock/mock.module.js';
 import { ClaimToolsService } from '../outbox/claim-tools.service.js';
 import { OutboxModule } from '../outbox/outbox.module.js';
@@ -35,7 +37,8 @@ import { ToolsRepository } from './tools.repository.js';
  * sends RFQs, and `AllocationService` is the only one that writes purchase
  * order drafts. `PurchaseOrderToolsService` comes from `OutboxModule` and only
  * queues what G1 approved (T-39); `PaymentToolsService` does the same for G4
- * (T-43) and `ClaimToolsService` for G3 (T-49).
+ * (T-43) and `ClaimToolsService` for G3 (T-49). `InvoiceToolsService` writes what
+ * matching a bill found and needs no gate (T-50).
  *
  * `ApprovalModule` is imported for two things at once (T-38): `request_approval`
  * joins the registry like any other source, and `ApprovalGateService` is bound
@@ -45,7 +48,15 @@ import { ToolsRepository } from './tools.repository.js';
  * each other without a cycle.
  */
 @Module({
-  imports: [ApprovalModule, AuditModule, RulesModule, MockModule, QuoteModule, OutboxModule],
+  imports: [
+    ApprovalModule,
+    AuditModule,
+    RulesModule,
+    MockModule,
+    QuoteModule,
+    OutboxModule,
+    InvoiceModule,
+  ],
   providers: [
     ToolsRepository,
     AllocationRepository,
@@ -69,6 +80,7 @@ import { ToolsRepository } from './tools.repository.js';
         PurchaseOrderToolsService,
         PaymentToolsService,
         ClaimToolsService,
+        InvoiceToolsService,
       ],
     },
     ToolRegistryService,

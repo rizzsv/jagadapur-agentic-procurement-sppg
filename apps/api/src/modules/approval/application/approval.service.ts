@@ -484,7 +484,6 @@ export class ApprovalService {
     const current = await this.source.findG4Invoices({
       tx: undefined,
       sppgId: approval.sppgId,
-      periodId: payload.periodId,
       targets: payload.invoices.map((invoice) => invoice.invoiceId),
       includeLocked: true,
     });

@@ -513,10 +513,11 @@ describe('API untuk frontend (KAN-31)', () => {
       expect(dashboard.nextServiceDate?.budgetRupiah).toBe('27600000');
       // Ten service dates at that figure.
       expect(dashboard.budget.budgetTotalRupiah).toBe('276000000');
-      // The seed's three invoiced orders waiting for G4. The agent has drafted nothing yet.
-      expect(dashboard.budget.committedRupiah).toBe('2380000');
+      // The seed's three orders waiting for G4 and eight waiting to be matched. The agent
+      // has drafted nothing yet.
+      expect(dashboard.budget.committedRupiah).toBe('14028000');
       expect(dashboard.budget.draftedRupiah).toBe('0');
-      expect(dashboard.budget.remainingRupiah).toBe('273620000');
+      expect(dashboard.budget.remainingRupiah).toBe('261972000');
       expect(dashboard.lastRun).toBeNull();
     });
 

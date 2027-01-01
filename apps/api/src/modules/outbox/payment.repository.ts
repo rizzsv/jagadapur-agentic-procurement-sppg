@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   G4ApprovalPayloadSchema,
+  payableRupiahOf,
   type G4ApprovalPayload,
   type PaymentResult,
 } from '@dapurjaga/shared';
@@ -143,6 +144,7 @@ export class PaymentRepository {
           select: {
             status: true,
             amountRupiah: true,
+            matchResult: true,
             purchaseOrder: { select: { supplier: true } },
           },
         },
@@ -153,11 +155,12 @@ export class PaymentRepository {
     }
     const { invoice } = payment;
     const { supplier } = invoice.purchaseOrder;
+    const payable = payableRupiahOf(invoice);
     if (
       invoice.status !== 'MATCHED' ||
       supplier.id !== supplierId ||
-      invoice.amountRupiah.toString() !== amountRupiah ||
-      payment.amountRupiah !== invoice.amountRupiah
+      payable.toString() !== amountRupiah ||
+      payment.amountRupiah !== payable
     ) {
       return 'INVOICE_CHANGED';
     }

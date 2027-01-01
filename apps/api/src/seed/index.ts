@@ -83,6 +83,7 @@ export {
   PREVIOUS_PERIOD_SEQUENCE,
   utcDate,
 } from './periods.js';
+export { UNMATCHED_INVOICES, WRONG_INVOICES } from './invoices.js';
 export { PORTIONS_PER_DAY } from './menu.js';
 export { SPPG_CODE, SPPG_MAX_PORTIONS_DAILY, SPPG_PRICE_ZONE } from './sppg-users.js';
 export {

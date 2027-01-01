@@ -8,12 +8,13 @@ import type { AgentPhase, RunStopCode } from '@dapurjaga/shared';
 
 import { proposeReturnInstruction, readClaimTargets } from './claim-run.js';
 import type { RunView } from './llm-port.js';
+import { matchArgs, readMatchTargets } from './match-run.js';
 import { readPaymentTargets, schedulePaymentInstruction } from './payment-run.js';
 import { describeCompliance, nextStep, ordersQueued } from './sourcing-progress.js';
 
 /** The phase a run works in, which decides the tools its model is given. */
 export function workingPhase(run: Pick<RunView, 'gate' | 'goal'>): AgentPhase {
-  if (readSettlement(run.goal) !== null) {
+  if (readSettlement(run.goal) !== null || readMatchTargets(run.goal) !== null) {
     return 'SETTLE';
   }
   return run.gate === 'APPROVED' ? 'EXECUTE' : 'SOURCE';
@@ -38,6 +39,10 @@ export function findOpenWork(
   if (settlement !== null) {
     return findOpenSettlement(run, settlement);
   }
+  const matching = readMatchTargets(run.goal);
+  if (matching !== null) {
+    return findOpenMatching(run, matching);
+  }
   const { gate, approvalId, lastCall, sourcing } = run;
   if (gate !== 'APPROVED' || approvalId === null) {
     return {
@@ -61,6 +66,28 @@ export function findOpenWork(
         : 'send_purchase_orders belum berhasil dijalankan.',
     next: sendOrdersInstruction(approvalId),
   };
+}
+
+function findOpenMatching(
+  { lastCall, sourcing }: Pick<RunView, 'lastCall' | 'sourcing'>,
+  targets: readonly string[],
+): OpenWork | null {
+  if (sourcing.completedTools.includes('match_invoice')) {
+    return null;
+  }
+  return {
+    code: 'INVOICES_NOT_MATCHED',
+    undone: 'tanpa mencocokkan tagihan',
+    problem: 'Tagihan belum dicocokkan.',
+    state: describeLastError(lastCall) ?? 'match_invoice belum berhasil dijalankan.',
+    next: `Panggil match_invoice dengan argumen ${JSON.stringify(matchArgs(targets))}.`,
+  };
+}
+
+function describeLastError(lastCall: RunView['lastCall']): string | null {
+  return lastCall !== null && lastCall.errorCode !== null
+    ? `Panggilan terakhir ditolak: ${lastCall.errorCode}. ${lastCall.errorMessage ?? ''}`.trim()
+    : null;
 }
 
 /** What a run that pays or claims has to get done, in its own words. */
@@ -110,10 +137,7 @@ function findOpenSettlement(
 ): OpenWork | null {
   const { gate, approvalId, lastCall, sourcing } = run;
   const { tool, code, undone, problem } = settlement;
-  const lastError =
-    lastCall !== null && lastCall.errorCode !== null
-      ? `Panggilan terakhir ditolak: ${lastCall.errorCode}. ${lastCall.errorMessage ?? ''}`.trim()
-      : null;
+  const lastError = describeLastError(lastCall);
   if (gate !== 'APPROVED' || approvalId === null) {
     return {
       code: 'APPROVAL_NOT_REQUESTED',

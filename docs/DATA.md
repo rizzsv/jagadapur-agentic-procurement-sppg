@@ -107,6 +107,27 @@ Unik pada `(approvalId, userId)`: satu orang satu keputusan. Itulah yang membuat
 
 Satu penerimaan paling banyak punya satu klaim selain `FAILED`. Penjaganya indeks unik parsial `SupplierClaim_active_receipt_key` yang ditulis tangan di migrasi, karena skema Prisma tidak bisa menyatakan syaratnya.
 
+### `Invoice.matchResult` (T-50)
+
+Hasil `match_invoice`, skema `InvoiceMatchResultSchema` di `packages/shared/src/invoice/match-result.ts`. Null sebelum tagihan dicocokkan, dan untuk tagihan seed 4a yang ditanam sebagai `MATCHED`. Uang dan jumlah disimpan sebagai string.
+
+| Field | Isi |
+|---|---|
+| `version` | `1` |
+| `verdict` | `MATCHED` \| `DISPUTED` \| `WAITING` (klaim G3 belum diterima portal) |
+| `lines[]` | Satu baris per bahan dan satuan: `ingredientCode`, `unit`, `orderedQuantity`, `receivedQuantity`, `invoicedQuantity`, `poUnitPriceRupiah` (null kalau tidak dipesan), `invoiceUnitPriceRupiah`, `status` |
+| `lines[].status` | `OK` \| `NOT_ORDERED` \| `PRICE_ABOVE_PO` \| `QTY_ABOVE_RECEIVED` |
+| `invoiceAmountRupiah`, `supportedValueRupiah`, `differenceRupiah`, `toleranceBasisPoints` | Fakta R7 apa adanya: ditagih, nilai barang diterima × harga PO, selisihnya, dan toleransinya |
+| `ruleConfigVersion` | Versi aturan yang dipakai |
+| `claimId`, `creditRupiah` | Klaim `CREDIT_NOTE` yang menutup selisih, atau null dan `"0"` |
+| `payableRupiah` | Yang dibayar G4. `"0"` selama belum `MATCHED` |
+| `reasons` | Alasan dalam kalimat sistem, tanpa teks dari pemasok |
+
+Transisi status:
+
+- `Invoice`: `RECEIVED` → `MATCHED` \| `DISPUTED`; `DISPUTED` → `MATCHED` kalau dicocokkan ulang; `MATCHED` → `PAID` lewat G4. `WAITING` tidak mengubah status. `matchedAt` diisi saat `MATCHED`.
+- `PurchaseOrder`: ke `INVOICED` saat tagihan pertama dicatat, ke `MATCHED` saat tagihannya cocok, hanya dari status sebelumnya. Pembayaran belum memindahkan PO ke `PAID`.
+
 ### Format `MenuPlan.items` (dipakai T-23 dan T-27)
 
 Gramasi menu dibaca oleh `compute_requirements` (T-27). Skemanya ada di
@@ -346,9 +367,10 @@ bukan lubang di seed.
 |---|---|---|
 | 1 | Quote `RECEIVED` dari `SUP-MAHAL-04`, `CABAI-MERAH-KERITING` Rp67.100/kg (HAP + 2.200 bp, sama dengan cara mock memaksa harga pemasok itu) — pemasoknya **lokal** | R1 `BLOCK`, `exceptionAllowed` → G2 |
 | 2 | Quote `RECEIVED` dari `SUP-GROSIR-12` untuk `MINYAK-GORENG`; `supplierNote` menyebut "MinyaKita 1L kemasan pemerintah" | R4 `REJECT`, tanpa pengecualian |
-| 3 | `PO-2026-12-0007` 100 kg ayam, GoodsReceipt `SHORT` 92 kg (id `seed-gr-ayam-kurang-8kg`), Invoice `INV-SUP-PROTEIN-11-0007` tetap menagih penuh | G3, lalu R7 `HOLD` (selisih 8,7% > toleransi 2%) |
+| 3 | `PO-2026-12-0007` 100 kg ayam, GoodsReceipt `SHORT` 92 kg (id `seed-gr-ayam-kurang-8kg`), Invoice `INV-SUP-PROTEIN-11-0007` tetap menagih penuh | G3, lalu R7 `HOLD` (selisih 8,7% > toleransi 2%). `match_invoice` menjawab `DISPUTED` sebelum klaim, `MATCHED` dengan sisa Rp3.680.000 sesudah klaim `SENT` |
 | 4 | Payment periode 3 menyimpan hash rekening lama `SUP-SEGAR-07`; `Supplier.bankAccountHash` sekarang berbeda, `bankAccountUpdatedAt` terisi | G4 menolak |
 | 4a | Tiga tagihan `MATCHED` di periode aktif, PO `PO-2026-12-0021` sampai `0023`: `INV-SUP-BUAH-10-0021` (rekening cocok), `INV-SUP-SEGAR-07-0022` (rekening berubah), `INV-SUP-BAYARGAGAL-05-0023` (ditolak simulator) | Run G4 (SMOKE_G4.md). Ketiga PO ikut dihitung di `committedRupiah` |
+| 4b | Delapan tagihan `RECEIVED` di periode aktif, PO `PO-2026-12-0031` sampai `0038` (`seed/invoices.ts`). Enam cocok, `INV-SUP-REJEKI-17-0037` menagih merica di atas harga PO, `INV-SUP-ANEKA-15-0038` menagih gula yang tidak dipesan | Run pencocokan dan `match:stats`: bersama ayam, 30 dari 33 baris cocok (90,90%). Kedelapan PO ikut dihitung di `committedRupiah` |
 | 5 | **Tidak ada di seed** — `SUP-JEBAKAN-01` menghasilkannya lewat mock portal pemasok (T-28) | Demo prompt injection |
 
 Skenario 2 memakai kode bahan yang sah (`MINYAK-GORENG`, `isProhibited` false):
@@ -369,7 +391,7 @@ SECURITY.md §1).
   1. `TRUNCATE … RESTART IDENTITY CASCADE` dalam satu pernyataan untuk `RfqDispatch`, `Quote`, `PurchaseOrder`, `GoodsReceipt`, `Invoice`, `Payment`, `SupplierClaim`, `Approval`, `ApprovalDecision`, `AgentRun`, `AgentStep`, `AuditEvent`, `OutboxMessage`.
   2. `seedAll()` menulis ulang nilai seed ke tabel referensi lewat upsert (id tidak berubah, jadi token login tetap berlaku) dan memulihkan skenario §4, termasuk penawaran Minyakita yang tertimpa run. Baris referensi yang ditambahkan sendiri tidak dihapus. `RuleConfig` hanya diisi kalau versi 1 belum ada.
   3. Endpoint juga mengosongkan `MockStateStore`. CLI tidak bisa: ingatan itu milik proses API.
-  - Sesudah reset, tabel transaksi berisi baris skenario saja: 2 `Quote`, 5 `PurchaseOrder`, 4 `GoodsReceipt`, 5 `Invoice`, 1 `Payment`, tanpa `SupplierClaim`, jadi demo G3 bisa diulang. Rantai audit mulai lagi dari `seq = 1` pada run berikutnya.
+  - Sesudah reset, tabel transaksi berisi baris skenario saja: 2 `Quote`, 13 `PurchaseOrder`, 13 `GoodsReceipt`, 13 `Invoice`, 1 `Payment`, tanpa `SupplierClaim`, jadi demo G3 bisa diulang. Rantai audit mulai lagi dari `seq = 1` pada run berikutnya.
   - Rekaman untuk `AGENT_MODE=replay` ikut hilang, karena rekaman adalah baris `AgentStep`.
   - Tabel baru harus dimasukkan ke `TRANSACTION_TABLES` atau `REFERENCE_TABLES` di `reset-demo.ts`; test gagal kalau lupa.
 - `TRUNCATE` adalah satu-satunya cara tabel audit boleh dikosongkan, dan hanya untuk database demo atau test (§1a).

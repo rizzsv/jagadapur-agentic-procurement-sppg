@@ -78,6 +78,8 @@ describe('buildFunctionDeclaration', () => {
       'create_po_drafts',
       'send_purchase_orders',
       'propose_return',
+      // Between a claim and a payment: a bill is paid once it has been matched.
+      'match_invoice',
       'schedule_payment',
     ]);
   });

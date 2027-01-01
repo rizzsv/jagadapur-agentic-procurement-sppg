@@ -14,6 +14,7 @@ import { AuthModule } from './modules/auth/auth.module.js';
 import { DashboardModule } from './modules/dashboard/dashboard.module.js';
 import { DemoModule } from './modules/demo/demo.module.js';
 import { HealthModule } from './modules/health/health.module.js';
+import { InvoiceModule } from './modules/invoice/invoice.module.js';
 import { MockHttpModule } from './modules/mock/mock-http.module.js';
 import { MockModule } from './modules/mock/mock.module.js';
 import { RulesModule } from './modules/rules/rules.module.js';
@@ -46,6 +47,7 @@ export class AppModule {
         RulesModule,
         MockModule,
         ApprovalModule,
+        InvoiceModule,
         ToolsModule,
         AgentModule,
         // The mock services themselves are always registered: a tool calls

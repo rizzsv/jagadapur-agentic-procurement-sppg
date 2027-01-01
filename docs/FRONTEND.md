@@ -227,6 +227,15 @@ Semua uang adalah **string digit rupiah** dan semua kuantitas string 3 desimal â
 - `FAILED` berarti hasilnya belum pasti; tampilkan `failureReason` apa adanya.
 - Tidak ada event SSE baru. `run.stopped` punya satu `reasonCode` baru: `CLAIM_NOT_QUEUED`.
 
+**Antrean pengecualian** (T-50, catatan untuk Jonathan di T-52; skema `InvoiceListSchema`, `InvoiceDetailSchema`, `InvoiceMatchResultSchema`):
+
+- Isi antrean: `GET /invoices?status=DISPUTED`. Yang belum dicocokkan atau menunggu klaim: `GET /invoices?status=RECEIVED`; bedakan lewat `matchResult` null atau `matchResult.verdict === "WAITING"`.
+- Per baris antrean pakai `number`, `poNumber`, `supplierName`, `amountRupiah`, dan `matchResult.reasons` apa adanya. Detail per bahan ada di `matchResult.lines[]`; sorot yang `status`-nya bukan `OK`.
+- `payableRupiah` hanya berarti kalau `verdict` `MATCHED`. Kalau `creditRupiah` bukan `"0"`, tampilkan tiga angka: ditagih, potongan, sisa dibayar.
+- Tombol "Cocokkan lagi" memanggil `POST /invoices/:id/match` (hanya Pengawas Keuangan) dan mengembalikan tagihan yang sudah diperbarui. Aman ditekan dua kali.
+- `number` berasal dari pemasok. Render sebagai teks biasa.
+- Tidak ada event SSE baru; run pencocokan memakai `step.started`/`step.completed`. `run.stopped` punya satu `reasonCode` baru: `INVOICES_NOT_MATCHED`.
+
 **Jawaban keputusan** (`POST /approvals/:id/decision`) mengembalikan `{ approvalId, status, decidedAt, awaitingRoles, runStatus }`. `awaitingRoles` kosong berarti sudah lengkap; untuk G4 ia masih memuat peran kedua. `runStatus` `RESUMABLE` berarti agen akan melanjutkan begitu stream dibuka lagi. Stream yang masih terbuka juga cukup: server mengeceknya tiap 5 detik.
 
 **Stream bisa berakhir tanpa event penutup** saat run menunggu persetujuan lebih dari 5 menit, supaya tab yang ditinggal tidak menahan server gratisnya. Itu bukan error: tampilkan status menunggu, dan buka stream lagi saat pengguna kembali atau `runStatus` berubah menjadi `RESUMABLE`.

@@ -1,8 +1,9 @@
 /**
- * What a run may do, read out of its goal (T-43, T-49).
+ * What a run may do, read out of its goal (T-43, T-49, T-50).
  *
- * A run shops, pays or claims, and never two of them: each ends in a gate of
- * its own, and nobody should sign one while meaning another.
+ * A run shops, pays, claims or matches bills, and never two of them: the first
+ * three each end in a gate of their own, and nobody should sign one while
+ * meaning another. Matching ends in none.
  *
  * Pure module: no clock, no I/O.
  */
@@ -11,6 +12,7 @@ import type { ToolName } from '@dapurjaga/shared';
 import { z } from 'zod';
 
 import { readClaimTargets } from './claim-run.js';
+import { readMatchTargets } from './match-run.js';
 import { readPaymentTargets } from './payment-run.js';
 
 const UNNAMED_INVOICES =
@@ -86,11 +88,34 @@ export function findGateMisuse(goal: string, args: unknown): string | null {
   }
 }
 
-/** Paying and claiming share a phase, but neither run is offered the other's tool. */
+const MatchArgsSchema = z.looseObject({ invoiceIds: z.array(z.string()).default([]) });
+
+/**
+ * Why this run may not match these bills, or null when it may.
+ *
+ * A goal that names its bills is about those bills, whether it pays or matches.
+ */
+export function findMatchMisuse(goal: string, args: unknown): string | null {
+  const parsed = MatchArgsSchema.safeParse(args);
+  const named = readPaymentTargets(goal) ?? readMatchTargets(goal) ?? [];
+  if (!parsed.success || named.length === 0) {
+    return null;
+  }
+  const { invoiceIds } = parsed.data;
+  return invoiceIds.length === 0 || invoiceIds.some((id) => !named.includes(id.toUpperCase()))
+    ? `Isi invoiceIds dengan nomor tagihan yang disebut di tujuan: ${named.join(', ')}.`
+    : null;
+}
+
+/** These runs share a phase, but none is offered what belongs to another. */
 export function isToolOfRun(goal: string, tool: ToolName): boolean {
+  if (readMatchTargets(goal) !== null) {
+    return tool === 'match_invoice';
+  }
   switch (tool) {
     case 'propose_return':
       return readClaimTargets(goal) !== null;
+    case 'match_invoice':
     case 'schedule_payment':
       return readClaimTargets(goal) === null;
     default:

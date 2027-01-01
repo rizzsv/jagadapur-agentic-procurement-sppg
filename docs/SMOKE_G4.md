@@ -130,6 +130,52 @@ Harapkan run `STOPPED` dengan `BANK_ACCOUNT_CHANGED`, jejak `PAYMENT_BLOCKED`, t
 
 Untuk kegagalan simulator, ulangi langkah positif dengan `INV-SUP-BAYARGAGAL-05-0023`. Harapkan pembayaran `FAILED` dan ringkasan run menyebut alasannya.
 
+## Ayam kurang 8 kg: klaim, cocok, bayar sisanya (T-50)
+
+Tagihan `INV-SUP-PROTEIN-11-0007` menagih 100 kg (Rp4.000.000), yang datang 92 kg. Cocokkan dulu tanpa klaim:
+
+```bash
+goal43() {
+  curl -fsS "$api/agent-runs" -H "Authorization: Bearer $maker" -H 'Content-Type: application/json' \
+    -d "{\"goal\":\"$1\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0)).runId'
+}
+ayam43() {
+  curl -fsS "$api/invoices" -H "Authorization: Bearer $maker" | node -pe '
+const i=JSON.parse(require("fs").readFileSync(0)).invoices.find((x)=>x.number==="INV-SUP-PROTEIN-11-0007")
+JSON.stringify({status:i.status,matchResult:i.matchResult},null,2)'
+}
+run=$(goal43 'Cocokkan semua tagihan.')
+follow43
+ayam43
+```
+
+Harapkan 6 cocok dan 3 masuk antrean pengecualian. Tagihan ayam `DISPUTED` dengan saran mengajukan klaim G3.
+
+```bash
+run=$(goal43 'Tindak lanjuti barang kurang PO-2026-12-0007')
+follow43
+read -rp 'approvalId G3 ' g4
+decide43 KEPALA_SPPG
+follow43
+run=$(goal43 'Cocokkan tagihan INV-SUP-PROTEIN-11-0007')
+follow43
+ayam43
+```
+
+Harapkan klaim diterima portal, lalu tagihan ayam `MATCHED` dengan `creditRupiah` `320000` dan `payableRupiah` `3680000`.
+
+```bash
+run=$(start43 INV-SUP-PROTEIN-11-0007)
+follow43
+read -rp 'approvalId G4 ' g4
+decide43 KEPALA_SPPG
+decide43 MITRA
+follow43
+check43
+```
+
+Harapkan kartu G4 meminta Rp3.680.000, pembayaran `SENT`, dan tagihan `PAID`.
+
 ## Smoke Gemini
 
 Pakai database baru, lalu jalankan API dengan kunci Gemini:

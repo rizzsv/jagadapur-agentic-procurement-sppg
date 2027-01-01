@@ -58,7 +58,7 @@ Pembingkaian: **membantu petugas mematuhi aturan**, bukan menuduh. Lihat §12 da
 | F1 | Rencana belanja dari menu | Urai menu 10 hari, hitung kebutuhan + susut, kurangi stok | Daftar belanja per hari (kg, perkiraan biaya) |
 | F2 | Penawaran & alokasi pemasok | RFQ ke pemasok tiruan, banding HET/HAP, bagi ke ≥15 pemasok, prioritas lokal | Draf PO per pemasok + alasan |
 | F3 | Pemeriksa aturan | Jalankan R1–R10 (kode), cari jalan keluar dulu sebelum minta pengecualian | Daftar lolos/gagal + pasal aturan |
-| F4 | Cocok 3 dokumen & pembayaran | Cocokkan PO–terima–invoice, siapkan retur/potong tagihan, jadwalkan bayar | Antrean **pengecualian saja** |
+| F4 | Cocok 3 dokumen & pembayaran | Cocokkan PO–terima–invoice (`match_invoice`, invoice diketik manual, T-50), siapkan retur/potong tagihan, jadwalkan bayar sisanya | Antrean **pengecualian saja** |
 | F5 | Laporan periode & jejak audit | Susun realisasi, sisa dana, daftar pengecualian; replay setiap langkah agen | Laporan siap kunci + replay |
 
 ## 6. Gerbang persetujuan (HITL)
@@ -116,7 +116,7 @@ Parameter aturan = **data berversi**, bukan hardcode: model `RuleConfig`, satu b
 
 **US-3 (F4, G3)** Sebagai Rina, saya hanya mengurus dokumen yang tidak cocok.
 - [x] Ayam kurang 8 kg (skenario seed) → usulan potong tagihan di G3. Bukti: `apps/api/src/test/claim-run.int-spec.ts` (T-49).
-- [ ] ≥90% baris cocok otomatis di data seed.
+- [x] ≥90% baris cocok otomatis di data seed: 30 dari 33 baris (90,90%). Bukti: `pnpm --filter @dapurjaga/api match:stats` dan `apps/api/src/test/invoice.int-spec.ts` (T-50). Tagihannya sintetis, jadi angka ini membuktikan pencocokannya jalan, bukan ketelitian di dokumen nyata.
 
 **US-4 (G4)** Sebagai Dimas + Mitra, kami membayar hanya tagihan yang sudah cocok.
 - [ ] Butuh 2 penyetuju berbeda; pembuat tidak bisa menyetujui.

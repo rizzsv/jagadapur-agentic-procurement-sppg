@@ -170,7 +170,10 @@ export class ApprovalSourceRepository {
   }
 
   /**
-   * The named invoices of one unlocked period, with what G4 has to judge (T-43).
+   * The kitchen's named invoices, with what G4 has to judge (T-43).
+   *
+   * Of any period that is still open, as a claim is (T-49): a bill settled by a
+   * credit note is often paid in the period after its goods arrived (T-50).
    *
    * By id or by number: a person asks for an invoice by its number. Inside a
    * transaction the invoices and their suppliers are locked first, in that
@@ -179,7 +182,6 @@ export class ApprovalSourceRepository {
   public async findG4Invoices(request: {
     tx: ApprovalTx | undefined;
     sppgId: string;
-    periodId: string;
     targets: readonly string[];
     /** For reading a card later: a locked period takes no new payment. */
     includeLocked?: boolean;
@@ -192,7 +194,6 @@ export class ApprovalSourceRepository {
       OR: [{ id: { in: [...targets] } }, { number: { in: [...targets] } }],
       purchaseOrder: {
         period: {
-          id: request.periodId,
           sppgId: request.sppgId,
           ...(request.includeLocked === true ? {} : { lockedAt: null }),
         },
@@ -220,6 +221,7 @@ export class ApprovalSourceRepository {
         number: true,
         status: true,
         amountRupiah: true,
+        matchResult: true,
         payment: { select: { status: true, failureReason: true, sentAt: true } },
         purchaseOrder: {
           select: {

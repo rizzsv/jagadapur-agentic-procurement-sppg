@@ -232,7 +232,6 @@ export class G4PayloadBuilder implements ApprovalPayloadBuilder {
       invoices: await this.source.findG4Invoices({
         tx,
         sppgId: run.sppgId,
-        periodId: run.periodId,
         targets,
       }),
       signed,

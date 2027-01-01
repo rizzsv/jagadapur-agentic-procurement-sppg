@@ -10,6 +10,8 @@
  * already match (T-43): one that can be paid, one from scenario 4's supplier,
  * and one the payment rail always refuses. G4 has nothing to pay without them.
  *
+ * Eight more orders have a bill nobody has matched yet (T-50, `invoices.ts`).
+ *
  * None of these is a draft purchase order for the active period. Drafting those
  * is the agent's job (`create_po_drafts`, T-31/T-32); seeding them would mean
  * the demo proved the seed could write rows, not that the agent could plan.
@@ -30,6 +32,7 @@ import { PurchaseOrderLinesSchema, GoodsReceiptLinesSchema } from '@dapurjaga/sh
 
 import type { Prisma } from '../generated/prisma/client.js';
 
+import { seedUnmatchedInvoices } from './invoices.js';
 import { CHANGED_ACCOUNT_SUPPLIER_CODE, previousBankAccountHash } from './suppliers.js';
 
 /** Readable, stable ids for the rows with no natural key. */
@@ -183,7 +186,6 @@ async function seedShortfallScenario(
   const poData = {
     periodId: ids.previousPeriodId,
     supplierId,
-    status: 'INVOICED' as const,
     lines,
     subtotalRupiah: totalRupiah,
     totalRupiah,
@@ -192,7 +194,9 @@ async function seedShortfallScenario(
   };
   const purchaseOrder = await prisma.purchaseOrder.upsert({
     where: { number: SHORTFALL_PO_NUMBER },
-    create: { number: SHORTFALL_PO_NUMBER, ...poData },
+    create: { number: SHORTFALL_PO_NUMBER, status: 'INVOICED', ...poData },
+    // Like the bill's below, the status is left alone: this order can be matched
+    // and paid now, and seeding again must not undo that (T-50).
     update: poData,
     select: { id: true },
   });
@@ -224,7 +228,6 @@ async function seedShortfallScenario(
   // what was billed and what arrived is what R7 is for, and an invoice that
   // already agreed with the receipt would test nothing.
   const invoiceData = {
-    status: 'RECEIVED' as const,
     amountRupiah: totalRupiah,
     lines,
     issuedAt: new Date('2026-12-19T02:00:00.000Z'),
@@ -236,7 +239,12 @@ async function seedShortfallScenario(
         number: SHORTFALL_INVOICE_NUMBER,
       },
     },
-    create: { purchaseOrderId: purchaseOrder.id, number: SHORTFALL_INVOICE_NUMBER, ...invoiceData },
+    create: {
+      purchaseOrderId: purchaseOrder.id,
+      number: SHORTFALL_INVOICE_NUMBER,
+      status: 'RECEIVED',
+      ...invoiceData,
+    },
     update: invoiceData,
   });
 }
@@ -423,4 +431,5 @@ export async function seedScenarios(
   await seedShortfallScenario(prisma, ids);
   await seedChangedAccountScenario(prisma, ids);
   await seedPayableInvoices(prisma, ids);
+  await seedUnmatchedInvoices(prisma, ids);
 }

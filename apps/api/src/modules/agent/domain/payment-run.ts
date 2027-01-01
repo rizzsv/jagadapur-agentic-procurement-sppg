@@ -7,10 +7,14 @@
  * Pure module: no clock, no I/O.
  */
 
-import { formatRupiah, type PaymentStatus, type SchedulePaymentResult } from '@dapurjaga/shared';
+import {
+  findInvoiceNumbers,
+  formatRupiah,
+  type PaymentStatus,
+  type SchedulePaymentResult,
+} from '@dapurjaga/shared';
 
 const PAY = /\b(?:bayar|bayarkan|membayar|pembayaran|lunasi|melunasi|pelunasan)\b/iu;
-const INVOICE_NUMBER = /\bINV(?:-[A-Z0-9]+)+\b/giu;
 const INVOICE_WORD = /\b(?:tagihan|invoice|faktur)\b/iu;
 const SHOPPING = /\bbelanja\b/iu;
 
@@ -22,9 +26,9 @@ export function readPaymentTargets(goal: string): string[] | null {
   if (!PAY.test(goal)) {
     return null;
   }
-  const numbers = [...goal.matchAll(INVOICE_NUMBER)].map(([number]) => number.toUpperCase());
+  const numbers = findInvoiceNumbers(goal);
   if (numbers.length > 0) {
-    return [...new Set(numbers)];
+    return numbers;
   }
   return INVOICE_WORD.test(goal) && !SHOPPING.test(goal) ? [] : null;
 }

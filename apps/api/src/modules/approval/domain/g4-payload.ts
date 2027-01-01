@@ -8,7 +8,12 @@
  * Pure module (ARCHITECTURE.md §3): no clock, no Prisma, no Nest.
  */
 
-import { formatRupiah, type G4ApprovalPayload, type PaymentStatus } from '@dapurjaga/shared';
+import {
+  formatRupiah,
+  payableRupiahOf,
+  type G4ApprovalPayload,
+  type PaymentStatus,
+} from '@dapurjaga/shared';
 
 import { ApprovalError } from './errors.js';
 import { judgeAccount, type SupplierAccount } from './supplier-account.js';
@@ -18,6 +23,8 @@ export interface G4Invoice {
   number: string;
   status: string;
   amountRupiah: bigint;
+  /** `Invoice.matchResult`: what is left to pay, after a credit note (T-50). */
+  matchResult?: unknown;
   poNumber: string;
   supplierCode: string;
   supplierName: string;
@@ -42,7 +49,7 @@ export function buildG4Payload(input: G4PayloadInput): {
   const invoices = selectPayable(input);
   assertAccounts(invoices, input.signed);
 
-  const total = invoices.reduce((sum, invoice) => sum + invoice.amountRupiah, 0n);
+  const total = invoices.reduce((sum, invoice) => sum + payableRupiahOf(invoice), 0n);
   return {
     payload: {
       gate: 'G4',
@@ -57,7 +64,7 @@ export function buildG4Payload(input: G4PayloadInput): {
         poNumber: invoice.poNumber,
         supplierCode: invoice.supplierCode,
         supplierName: invoice.supplierName,
-        amountRupiah: invoice.amountRupiah.toString(),
+        amountRupiah: payableRupiahOf(invoice).toString(),
         bankAccountHash: invoice.account.currentHash,
         bankAccountLast4: invoice.account.last4,
       })),
@@ -94,7 +101,7 @@ function selectPayable(input: G4PayloadInput): G4Invoice[] {
     throw signed === undefined
       ? new ApprovalError(
           'APPROVAL_TARGET_EMPTY',
-          `Tagihan tidak bisa dibayar di periode ini: ${problems.join('; ')}.`,
+          `Tagihan tidak bisa dibayar: ${problems.join('; ')}.`,
         )
       : new ApprovalError(
           'APPROVAL_HASH_MISMATCH',

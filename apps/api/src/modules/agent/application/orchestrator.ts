@@ -46,7 +46,12 @@ import {
 } from '../domain/observation.js';
 import { rebuildConversation, type StoredStep } from '../domain/resume.js';
 import { RUN_HEARTBEAT_MS, RunTakenOverError } from '../domain/run-admission.js';
-import { findGateMisuse, findGoalRefusal, isToolOfRun } from '../domain/run-kind.js';
+import {
+  findGateMisuse,
+  findGoalRefusal,
+  findMatchMisuse,
+  isToolOfRun,
+} from '../domain/run-kind.js';
 import { scopeArgsToRun, type ScopedArgs } from '../domain/run-dates.js';
 import { composeRunSummary, readUsedApproval, type RunFacts } from '../domain/run-summary.js';
 import { transition } from '../domain/run-state.js';
@@ -69,6 +74,7 @@ import {
   buildPlanRetryPrompt,
   CLAIM_SUMMARY_PROMPT,
   FINAL_SUMMARY_PROMPT,
+  MATCH_SUMMARY_PROMPT,
   PAYMENT_SUMMARY_PROMPT,
   PROMPT_VERSION,
 } from '../prompts/system.js';
@@ -782,8 +788,7 @@ export class Orchestrator implements OnModuleDestroy {
       session.recordFailure(call.name);
       return dateOutOfScopeObservation(scoped.outside, session.serviceDates ?? []);
     }
-    const misuse =
-      call.name === 'request_approval' ? findGateMisuse(session.goal, call.args) : null;
+    const misuse = findMisuse(session.goal, call);
     if (misuse !== null) {
       session.recordFailure(call.name);
       return errorObservation('INVALID_ARGUMENTS', misuse);
@@ -945,7 +950,7 @@ export class Orchestrator implements OnModuleDestroy {
    */
   private async withOutcomes(session: RunSession): Promise<RunFacts> {
     const { facts, approvalId } = session;
-    const { payments, claim } = facts;
+    const { payments, claim, matching } = facts;
     if (payments !== null) {
       const invoiceIds = payments.queued.payments.map((payment) => payment.invoiceId);
       const outcomes = await waitFor(
@@ -960,6 +965,10 @@ export class Orchestrator implements OnModuleDestroy {
         (found) => found?.status !== 'QUEUED',
       );
       return { ...facts, claim: { ...claim, outcome } };
+    }
+    if (matching !== null) {
+      const outcomes = await this.runs.findMatchOutcomes(matching.invoiceIds);
+      return { ...facts, matching: { ...matching, outcomes } };
     }
     return facts;
   }
@@ -1146,11 +1155,26 @@ async function waitFor<T>(read: () => Promise<T>, isSettled: (found: T) => boole
   }
 }
 
+/** Why this run may not make this call, or null when it may. */
+function findMisuse(goal: string, { name, args }: LlmFunctionCall): string | null {
+  switch (name) {
+    case 'request_approval':
+      return findGateMisuse(goal, args);
+    case 'match_invoice':
+      return findMatchMisuse(goal, args);
+    default:
+      return null;
+  }
+}
+
 function summaryPromptFor(facts: RunFacts): string {
   if (facts.claim !== null) {
     return CLAIM_SUMMARY_PROMPT;
   }
-  return facts.payments === null ? FINAL_SUMMARY_PROMPT : PAYMENT_SUMMARY_PROMPT;
+  if (facts.payments !== null) {
+    return PAYMENT_SUMMARY_PROMPT;
+  }
+  return facts.matching === null ? FINAL_SUMMARY_PROMPT : MATCH_SUMMARY_PROMPT;
 }
 
 function interrupted(session: RunSession): RunOutcome {

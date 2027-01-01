@@ -36,6 +36,6 @@ import { PurchaseOrderToolsService } from './purchase-order-tools.service.js';
     PaymentToolsService,
     ClaimToolsService,
   ],
-  exports: [PurchaseOrderToolsService, PaymentToolsService, ClaimToolsService],
+  exports: [PurchaseOrderToolsService, PaymentToolsService, ClaimToolsService, ClaimRepository],
 })
 export class OutboxModule {}
