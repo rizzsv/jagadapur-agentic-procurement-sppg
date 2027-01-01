@@ -73,6 +73,7 @@ export class OutboxDispatcher {
     await this.outbox.withClaimed(
       { id, timeoutMs: this.deadlineMs + RECORD_MARGIN_MS },
       async (tx, message) => {
+        await this.outbox.assertWritable(tx, message);
         if (message.type === PAYMENT_MESSAGE) {
           await this.channels.payments.send(tx, message, this.deadlineMs);
           return;

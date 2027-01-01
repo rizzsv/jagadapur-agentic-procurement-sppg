@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { serializeQuantity, type Unit } from '@dapurjaga/shared';
 
 import { AuditService } from '../audit/application/audit.service.js';
+import { assertPeriodWritable } from '../../common/period/period-lock.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
@@ -129,6 +130,7 @@ export class QuoteRepository {
   public async claimRfq(request: RfqClaimRequest): Promise<RfqClaim | null> {
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await assertPeriodWritable(tx, request.periodId);
         const dispatch = await tx.rfqDispatch.create({
           data: {
             sppgId: request.sppgId,
@@ -201,6 +203,7 @@ export class QuoteRepository {
       return null;
     }
     return this.prisma.$transaction(async (tx) => {
+      await assertPeriodWritable(tx, request.periodId);
       const [dispatch] = await tx.$queryRaw<{ rfqId: string }[]>`
         SELECT "rfqId" FROM "RfqDispatch"
         WHERE "supplierId" = ${request.supplierId}
@@ -289,9 +292,13 @@ export class QuoteRepository {
       return 0;
     }
 
-    await this.prisma.$transaction(
-      lines.map((line) =>
-        this.prisma.quote.update({
+    await this.prisma.$transaction(async (tx) => {
+      await assertQuotesWritable(
+        tx,
+        lines.map((line) => line.quoteId),
+      );
+      for (const line of lines) {
+        await tx.quote.update({
           where: { id: line.quoteId },
           data: {
             status: 'RECEIVED',
@@ -301,9 +308,9 @@ export class QuoteRepository {
             supplierNote: line.supplierNote,
             receivedAt: line.receivedAt,
           },
-        }),
-      ),
-    );
+        });
+      }
+    });
 
     return lines.length;
   }
@@ -318,17 +325,31 @@ export class QuoteRepository {
       return 0;
     }
 
-    const result = await this.prisma.quote.updateMany({
-      where: { id: { in: [...request.quoteIds] } },
-      data: {
-        status: 'REJECTED',
-        supplierNote: request.supplierNote,
-        receivedAt: request.receivedAt,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      await assertQuotesWritable(tx, request.quoteIds);
+      const result = await tx.quote.updateMany({
+        where: { id: { in: [...request.quoteIds] } },
+        data: {
+          status: 'REJECTED',
+          supplierNote: request.supplierNote,
+          receivedAt: request.receivedAt,
+        },
+      });
+      return result.count;
     });
-
-    return result.count;
   }
+}
+
+async function assertQuotesWritable(
+  tx: Prisma.TransactionClient,
+  quoteIds: readonly string[],
+): Promise<void> {
+  const quotes = await tx.quote.findMany({
+    where: { id: { in: [...quoteIds] } },
+    distinct: ['periodId'],
+    select: { periodId: true },
+  });
+  await assertPeriodWritable(tx, ...quotes.map((quote) => quote.periodId));
 }
 
 /**

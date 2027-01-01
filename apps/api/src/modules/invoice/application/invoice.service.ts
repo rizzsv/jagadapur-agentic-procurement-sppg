@@ -90,6 +90,9 @@ export class InvoiceService {
         rules: { asOf: this.demoClock.at(new Date()) },
         actor: { user, runId: null },
       });
+    } else {
+      // Nothing to write, but a locked period answers the same for every bill.
+      await this.invoices.assertWritable(id);
     }
     return this.findDetail(id, user);
   }

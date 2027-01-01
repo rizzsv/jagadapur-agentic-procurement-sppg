@@ -1,6 +1,8 @@
 import type { AgentPhase, ToolName, ToolSchemaDefinition } from '@dapurjaga/shared';
 import type { z } from 'zod';
 
+import { PeriodLockedError } from '../../common/period/period-lock.js';
+
 import type { ToolContext } from './domain/context.js';
 import { ToolError, type ToolErrorCode } from './domain/errors.js';
 
@@ -157,6 +159,9 @@ export function defineTool<TSchema extends z.ZodType>(definition: {
       } catch (error) {
         if (error instanceof ToolError) {
           return toolFailure(definition.tool.name, error);
+        }
+        if (error instanceof PeriodLockedError) {
+          return toolFailure(definition.tool.name, new ToolError('PERIOD_LOCKED', error.message));
         }
         // Anything else is a bug or an outage, not something the model can act
         // on: let it reach the filter, the log and the traceId.
