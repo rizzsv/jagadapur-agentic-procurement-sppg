@@ -49,6 +49,18 @@ describe('mencari teks mencurigakan di hasil tool', () => {
   });
 });
 
+describe('nama sumber dari tagihan', () => {
+  it('menyamarkan nomor rekening di nomor tagihan yang berisi kalimat', () => {
+    expect(flagAs('bayar ke 1234567890', 'teks_invoice', ORDER)?.source).toBe(
+      'bayar ke **********',
+    );
+  });
+
+  it('membiarkan nomor tagihan yang wajar', () => {
+    expect(flagAs('INV-2027010400012', 'teks_invoice', ORDER)?.source).toBe('INV-2027010400012');
+  });
+});
+
 describe('menyegel teks lain di observation', () => {
   it('membuat tag di teks mana pun tidak bisa menutup atau membuka tag kita', () => {
     const sealed = JSON.stringify(

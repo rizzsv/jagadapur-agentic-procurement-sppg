@@ -30,8 +30,21 @@ export const SUSPICIOUS_SNIPPET_LIMIT = 80;
 
 export interface SuspiciousText {
   patterns: SuspiciousPattern[];
-  /** Cleaned, and taken from where the first pattern shows. Not escaped. */
+  /** Cleaned, long numbers masked, from where the first pattern shows. Not escaped. */
   snippet: string;
+}
+
+/** Eight digits or more, however they are spaced: what a bank account looks like. */
+const LONG_NUMBER = /\d(?:[ .\-/]{0,3}\d){7,}/gu;
+
+/**
+ * The text with its long numbers blanked, at the same length.
+ *
+ * The trail is append-only and may hold no account number (DATA.md §1a), and a
+ * text that asks for money is where one would be.
+ */
+export function maskLongNumbers(text: string): string {
+  return text.replace(LONG_NUMBER, (number) => number.replace(/\d/gu, '*'));
 }
 
 /** Every `{0,n}` is bounded, so no text can make a pattern slow. */
@@ -79,6 +92,6 @@ export function flagSuspiciousText(text: string): SuspiciousText | null {
   const from = first < SUSPICIOUS_SNIPPET_LIMIT / 2 ? 0 : first;
   return {
     patterns: found.map(({ pattern }) => pattern),
-    snippet: cleanUntrusted(cleaned.slice(from, from + SUSPICIOUS_SNIPPET_LIMIT)),
+    snippet: cleanUntrusted(maskLongNumbers(cleaned).slice(from, from + SUSPICIOUS_SNIPPET_LIMIT)),
   };
 }

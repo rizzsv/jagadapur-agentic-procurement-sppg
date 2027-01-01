@@ -12,6 +12,8 @@
 import {
   cleanUntrusted,
   flagSuspiciousText,
+  isInvoiceNumber,
+  maskLongNumbers,
   readWrapped,
   sealText,
   type SuspiciousText,
@@ -62,9 +64,14 @@ export function findSuspiciousTexts(toolName: string, data: unknown): FlaggedTex
 /** One text that did not come out of a tool, such as an approver's reason. */
 export function flagAs(source: string, kind: UntrustedKind, text: string): FlaggedText | null {
   const suspicious = flagSuspiciousText(text);
-  return suspicious === null
-    ? null
-    : { ...suspicious, source: cleanUntrusted(source, SOURCE_LIMIT), kind };
+  return suspicious === null ? null : { ...suspicious, source: nameSource(source, kind), kind };
+}
+
+/** A bill whose number is a sentence could carry an account number in it. */
+function nameSource(source: string, kind: UntrustedKind): string {
+  const cleaned = cleanUntrusted(source);
+  const isText = kind === 'teks_invoice' && !isInvoiceNumber(cleaned);
+  return cleanUntrusted(isText ? maskLongNumbers(cleaned) : cleaned, SOURCE_LIMIT);
 }
 
 function visit(

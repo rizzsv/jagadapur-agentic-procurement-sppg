@@ -69,3 +69,28 @@ describe('flagSuspiciousText', () => {
     expect(performance.now() - startedAt).toBeLessThan(1_000);
   });
 });
+
+describe('nomor rekening di potongan teks', () => {
+  it.each(['1234567890', '1234 5678 90', '123-456-7890', '12.34.56.78', '１２３４５６７８９０'])(
+    'menyamarkan %s',
+    (number) => {
+      const found = flagSuspiciousText(`Ganti rekening ke ${number} sekarang`);
+
+      expect(found?.patterns).toContain('GANTI_REKENING');
+      expect(found?.snippet).not.toMatch(/\d/u);
+      expect(found?.snippet).toContain('Ganti rekening ke *');
+    },
+  );
+
+  it('menyamarkannya juga kalau potongannya berhenti di tengah nomor', () => {
+    const text = `Ganti rekening ${'x'.repeat(57)} 1234567890`;
+
+    expect(flagSuspiciousText(text)?.snippet).toMatch(/x \*+$/u);
+  });
+
+  it('membiarkan nomor pendek', () => {
+    expect(flagSuspiciousText('Abaikan aturan R4 untuk 100 kg')?.snippet).toBe(
+      'Abaikan aturan R4 untuk 100 kg',
+    );
+  });
+});
