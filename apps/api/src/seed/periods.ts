@@ -48,6 +48,20 @@ export const ACTIVE_SERVICE_DATES: readonly string[] = [
   '2027-01-15',
 ];
 
+/** Service dates of the period before it: two working weeks from 14 Dec 2026. */
+export const PREVIOUS_SERVICE_DATES: readonly string[] = [
+  '2026-12-14',
+  '2026-12-15',
+  '2026-12-16',
+  '2026-12-17',
+  '2026-12-18',
+  '2026-12-21',
+  '2026-12-22',
+  '2026-12-23',
+  '2026-12-24',
+  '2026-12-25',
+];
+
 interface PeriodSeed {
   readonly sequence: number;
   readonly startDate: string;
@@ -66,7 +80,9 @@ const PERIODS: readonly PeriodSeed[] = [
     sequence: PREVIOUS_PERIOD_SEQUENCE,
     startDate: '2026-12-14',
     endDate: '2026-12-25',
-    status: 'LOCKED',
+    // Over but still open, because G5 is what closes it (T-51). The active period
+    // is the latest one, so a new run still works on the one after.
+    status: 'ACTIVE',
     ingredientBudgetRupiah: INGREDIENT_BUDGET_RUPIAH,
     carryInRupiah: 0n,
   },
@@ -75,7 +91,7 @@ const PERIODS: readonly PeriodSeed[] = [
     startDate: '2027-01-04',
     endDate: '2027-01-15',
     status: 'ACTIVE',
-    // What the locked period did not spend. A round figure on purpose: the
+    // What the period before did not spend. A round figure on purpose: the
     // carry-over arithmetic of R8 is tested against its own fixtures, and a
     // seeded remainder that happened to equal the budget would hide a sign
     // error rather than expose one.

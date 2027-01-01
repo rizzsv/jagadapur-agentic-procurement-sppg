@@ -25,7 +25,7 @@ describe('seedIfEmpty', () => {
     expect(await seedIfEmpty(prisma)).toBe('seeded');
 
     expect(await prisma.user.count()).toBe(3);
-    expect(await prisma.period.count({ where: { status: 'ACTIVE' } })).toBe(1);
+    expect(await prisma.period.count({ where: { lockedAt: null } })).toBe(2);
   });
 
   it('should change nothing in a database that has data', async () => {
