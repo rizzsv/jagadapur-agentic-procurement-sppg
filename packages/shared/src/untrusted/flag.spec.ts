@@ -97,6 +97,12 @@ describe('nomor rekening di potongan teks', () => {
     expect(flagSuspiciousText(text)?.snippet).toMatch(/x \*+$/u);
   });
 
+  it('tidak menggeser potongannya kalau angkanya memakan dua unit UTF-16', () => {
+    const text = `${'\u{11136}'.repeat(60)} Ganti rekening sekarang`;
+
+    expect(flagSuspiciousText(text)?.snippet).toBe('Ganti rekening sekarang');
+  });
+
   it('membiarkan nomor pendek', () => {
     expect(flagSuspiciousText('Abaikan aturan R4 untuk 100 kg')?.snippet).toBe(
       'Abaikan aturan R4 untuk 100 kg',

@@ -44,7 +44,9 @@ const LONG_NUMBER = /\p{Nd}(?:[^\p{L}\p{Nd}]{0,3}\p{Nd}){7,}/gu;
  * text that asks for money is where one would be.
  */
 export function maskLongNumbers(text: string): string {
-  return text.replace(LONG_NUMBER, (number) => number.replace(/\p{Nd}/gu, '*'));
+  return text.replace(LONG_NUMBER, (number) =>
+    number.replace(/\p{Nd}/gu, (digit) => '*'.repeat(digit.length)),
+  );
 }
 
 /** Every `{0,n}` is bounded, so no text can make a pattern slow. */
