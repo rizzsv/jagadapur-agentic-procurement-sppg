@@ -13,6 +13,7 @@ import {
   G2PayloadBuilder,
   G3PayloadBuilder,
   G4PayloadBuilder,
+  G5PayloadBuilder,
 } from '../modules/approval/application/payload-builder.js';
 import { ApprovalSourceRepository } from '../modules/approval/infrastructure/approval-source.repository.js';
 import { ApprovalRepository } from '../modules/approval/infrastructure/approval.repository.js';
@@ -42,6 +43,8 @@ import { PaymentToolsService } from '../modules/outbox/payment-tools.service.js'
 import { PurchaseOrderToolsService } from '../modules/outbox/purchase-order-tools.service.js';
 import { QuoteRepository } from '../modules/quote/quote.repository.js';
 import { QuoteService } from '../modules/quote/quote.service.js';
+import { ReportToolsService } from '../modules/report/application/report-tools.service.js';
+import { PeriodReportRepository } from '../modules/report/infrastructure/period-report.repository.js';
 import { RulesRepository } from '../modules/rules/rules.repository.js';
 import { RulesService } from '../modules/rules/rules.service.js';
 import { AllocationRepository } from '../modules/tools/allocation.repository.js';
@@ -98,6 +101,7 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
     portal,
   );
 
+  const reports = new PeriodReportRepository(db);
   const approvalSource = new ApprovalSourceRepository(db);
   const approvalRepository = new ApprovalRepository(db, audit);
   const support = new ApprovalSupport(
@@ -106,6 +110,7 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
       G2: new G2PayloadBuilder(approvalSource),
       G3: new G3PayloadBuilder(approvalSource),
       G4: new G4PayloadBuilder(approvalSource),
+      G5: new G5PayloadBuilder(reports, approvalSource),
     }),
     new AgentEventBus(() => undefined),
     clock,
@@ -136,6 +141,7 @@ export function buildAgentStack(prisma: PrismaClient, now: Date): AgentStack {
       new InvoiceToolsService(
         new InvoiceMatcher(new InvoiceRepository(db, audit), claimRows, rules),
       ),
+      new ReportToolsService(reports, audit),
     ],
     new ApprovalGateService(approvalRepository, approvals, support),
   );

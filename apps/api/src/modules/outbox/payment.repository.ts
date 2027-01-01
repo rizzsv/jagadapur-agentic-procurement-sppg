@@ -6,6 +6,7 @@ import {
   type PaymentResult,
 } from '@dapurjaga/shared';
 
+import { assertOrdersWritable } from '../../common/period/period-lock.js';
 import { judgeAccount } from '../approval/domain/supplier-account.js';
 import { findLastPaidHashes } from '../approval/infrastructure/approval-source.repository.js';
 import { AuditService } from '../audit/application/audit.service.js';
@@ -64,6 +65,8 @@ export class PaymentRepository {
     request: { sppgId: string; approvalId: string; signed: G4ApprovalPayload },
   ): Promise<void> {
     const { approvalId, signed } = request;
+    const invoiceIds = signed.invoices.map(({ invoiceId }) => invoiceId);
+    await assertOrdersWritable(tx, { invoices: { some: { id: { in: invoiceIds } } } });
     const queued: { id: string; number: string }[] = [];
     for (const invoice of signed.invoices) {
       const { id: paymentId, invoice: row } = await tx.payment.create({

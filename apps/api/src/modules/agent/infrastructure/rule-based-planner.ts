@@ -4,11 +4,13 @@ import {
   type LlmTurnRequest,
   type LlmTurnResult,
 } from '../domain/llm-port.js';
+import { isClosingRun } from '../domain/close-run.js';
 import { readClaimTargets } from '../domain/claim-run.js';
 import { readMatchTargets } from '../domain/match-run.js';
 import { readPaymentTargets } from '../domain/payment-run.js';
 import {
   buildClaimPlan,
+  buildClosePlan,
   buildMatchPlan,
   buildPaymentPlan,
   buildTemplatePlan,
@@ -37,6 +39,9 @@ export class RuleBasedPlanner implements LlmPort {
 }
 
 function planMove(run: LlmTurnRequest['run']): NextMove {
+  if (isClosingRun(run.goal)) {
+    return { kind: 'text', text: buildClosePlan() };
+  }
   const claimed = readClaimTargets(run.goal);
   if (claimed !== null) {
     return { kind: 'text', text: buildClaimPlan(claimed) };

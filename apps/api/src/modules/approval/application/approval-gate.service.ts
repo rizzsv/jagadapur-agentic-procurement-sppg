@@ -5,10 +5,12 @@ import {
   type ApprovalGate,
   type G3ApprovalPayload,
   type G4ApprovalPayload,
+  type G5ApprovalPayload,
   type ToolName,
 } from '@dapurjaga/shared';
 import { z } from 'zod';
 
+import { PeriodLockedError } from '../../../common/period/period-lock.js';
 import { hashPayload, hashesMatch } from '../../../common/hashing/payload-hash.js';
 import type { ToolContext } from '../../tools/domain/context.js';
 import { ToolError, type ToolErrorCode } from '../../tools/domain/errors.js';
@@ -78,7 +80,12 @@ export class ApprovalGateService implements ApprovalGatePort {
     try {
       const approval = await this.authorize(request);
       return await this.spendAndRun(approval, request);
-    } catch (error) {
+    } catch (thrown) {
+      // Found while rebuilding what was signed: the gate's own refusal.
+      const error =
+        thrown instanceof PeriodLockedError
+          ? new ApprovalError('PERIOD_LOCKED', thrown.message)
+          : thrown;
       if (isApprovalError(error)) {
         await this.recordRejection(request, error);
         return toolFailure(request.toolName, new ToolError(toToolErrorCode(error), error.message));
@@ -350,9 +357,11 @@ export class ApprovalGateService implements ApprovalGatePort {
 }
 
 /** The whole payload, for the gates whose rebuild is scoped by what was signed. */
-function readSigned(payload: unknown): G3ApprovalPayload | G4ApprovalPayload | undefined {
+function readSigned(
+  payload: unknown,
+): G3ApprovalPayload | G4ApprovalPayload | G5ApprovalPayload | undefined {
   const signed = ApprovalPayloadSchema.safeParse(payload).data;
-  return signed?.gate === 'G3' || signed?.gate === 'G4' ? signed : undefined;
+  return signed === undefined || signed.gate === 'G1' || signed.gate === 'G2' ? undefined : signed;
 }
 
 /**
@@ -407,6 +416,8 @@ function toToolErrorCode(error: ApprovalError): ToolErrorCode {
       return 'APPROVAL_HASH_MISMATCH';
     case 'BANK_ACCOUNT_CHANGED':
       return 'BANK_ACCOUNT_CHANGED';
+    case 'PERIOD_LOCKED':
+      return 'PERIOD_LOCKED';
     default:
       return 'APPROVAL_REQUIRED';
   }

@@ -114,7 +114,10 @@ describe('batas pemakaian demo publik', () => {
   async function givenRun(status: RunStatus, ageMs: number): Promise<string> {
     const at = new Date(Date.now() - ageMs);
     const [period, user] = await Promise.all([
-      prisma.period.findFirstOrThrow({ where: { status: 'ACTIVE' } }),
+      prisma.period.findFirstOrThrow({
+        where: { status: 'ACTIVE' },
+        orderBy: { sequence: 'desc' },
+      }),
       prisma.user.findFirstOrThrow({ where: { role: 'PENGAWAS_KEUANGAN' } }),
     ]);
     const { id } = await prisma.agentRun.create({

@@ -18,8 +18,6 @@
  *    account is part of what is approved (BACKEND.md §6). The hash stays on the
  *    server: the card is served `G4ApprovalViewPayloadSchema`, which has none.
  *
- * G5 adds a member to the union when its builder arrives.
- *
  * Pure module: Zod only.
  */
 
@@ -33,6 +31,7 @@ import {
   SupplierClaimStatusSchema,
   UnitSchema,
 } from '../enums.js';
+import { PeriodReportSchema } from '../report/period-report.js';
 import {
   ComplianceVerdictSchema,
   RuleCodeSchema,
@@ -303,12 +302,28 @@ export const G4ApprovalPayloadSchema = z.strictObject({
 });
 export type G4ApprovalPayload = z.infer<typeof G4ApprovalPayloadSchema>;
 
+/**
+ * G5 — locking a period (T-51, PRD.md §6).
+ *
+ * The whole report, so one rupiah or one exception more is another decision.
+ * After the lock this snapshot is the period's report.
+ */
+export const G5ApprovalPayloadSchema = z.strictObject({
+  gate: z.literal('G5'),
+  periodId: z.string().min(1),
+  periodSequence: z.int().positive(),
+  summary: z.string().min(1),
+  report: PeriodReportSchema,
+});
+export type G5ApprovalPayload = z.infer<typeof G5ApprovalPayloadSchema>;
+
 /** Any gate's payload, as it is stored and hashed. */
 export const ApprovalPayloadSchema = z.discriminatedUnion('gate', [
   G1ApprovalPayloadSchema,
   G2ApprovalPayloadSchema,
   G3ApprovalPayloadSchema,
   G4ApprovalPayloadSchema,
+  G5ApprovalPayloadSchema,
 ]);
 export type ApprovalPayload = z.infer<typeof ApprovalPayloadSchema>;
 
@@ -360,5 +375,6 @@ export const ApprovalViewPayloadSchema = z.discriminatedUnion('gate', [
   G2ApprovalPayloadSchema,
   G3ApprovalViewPayloadSchema,
   G4ApprovalViewPayloadSchema,
+  G5ApprovalPayloadSchema,
 ]);
 export type ApprovalViewPayload = z.infer<typeof ApprovalViewPayloadSchema>;

@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { G1ApprovalPayloadSchema, type G1ApprovalPayload } from '@dapurjaga/shared';
+import { z } from 'zod';
 
+import { assertOrdersWritable } from '../../common/period/period-lock.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 import { AuditService } from '../audit/application/audit.service.js';
@@ -14,6 +16,15 @@ import {
 } from './domain/purchase-order-message.js';
 
 export type OutboxTx = Prisma.TransactionClient;
+
+/** What any message is about: an order, a bill or a claim. */
+const SubjectSchema = z.looseObject({
+  request: z.looseObject({
+    poId: z.string().optional(),
+    invoiceId: z.string().optional(),
+    claimId: z.string().optional(),
+  }),
+});
 
 /** A message this transaction holds the lock on. */
 export interface ClaimedMessage {
@@ -53,8 +64,8 @@ export class OutboxRepository {
   /**
    * Moves the signed orders to `APPROVED` and queues one message for each.
    *
-   * False when an order is no longer a draft or its period is locked, in which
-   * case the caller has to roll the transaction back.
+   * False when an order is no longer a draft, in which case the caller has to
+   * roll the transaction back.
    */
   public async queueOrders(
     tx: OutboxTx,
@@ -62,8 +73,9 @@ export class OutboxRepository {
   ): Promise<boolean> {
     const { approvalId, signed } = request;
     const ids = signed.orders.map((order) => order.poDraftId);
+    await assertOrdersWritable(tx, { id: { in: ids } });
     const moved = await tx.purchaseOrder.updateMany({
-      where: { id: { in: ids }, status: 'DRAFT', period: { lockedAt: null } },
+      where: { id: { in: ids }, status: 'DRAFT' },
       data: { status: 'APPROVED' },
     });
     if (moved.count !== ids.length) {
@@ -176,6 +188,23 @@ export class OutboxRepository {
       },
       { timeout: timeoutMs },
     );
+  }
+
+  /**
+   * Refuses to send anything about a locked period, before anyone is called.
+   *
+   * G5 refuses to lock while a message is pending, so this is the second lock on
+   * the door. It also holds the period open until this dispatch has committed.
+   */
+  public async assertWritable(tx: OutboxTx, message: ClaimedMessage): Promise<void> {
+    const { request } = SubjectSchema.parse(message.payload);
+    await assertOrdersWritable(tx, {
+      OR: [
+        { id: request.poId ?? '' },
+        { invoices: { some: { id: request.invoiceId ?? '' } } },
+        { supplierClaims: { some: { id: request.claimId ?? '' } } },
+      ],
+    });
   }
 
   /** The supplier has the order: message, order and trail in one commit. */

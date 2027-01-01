@@ -546,5 +546,13 @@ function countPayload(payload: ApprovalPayload): Record<string, string | number>
       };
     case 'G4':
       return { invoiceCount: payload.invoiceCount, totalRupiah: payload.totalRupiah };
+    case 'G5':
+      return {
+        periodSequence: payload.periodSequence,
+        realisasiRupiah: payload.report.realisasiRupiah,
+        carryOutRupiah: payload.report.carryOutRupiah,
+        exceptionCount: payload.report.exceptions.length,
+        reportHash: payload.report.reportHash,
+      };
   }
 }

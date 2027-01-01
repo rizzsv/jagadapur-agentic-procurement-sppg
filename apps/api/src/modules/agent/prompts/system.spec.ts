@@ -94,7 +94,7 @@ describe('prompt sistem v8', () => {
   });
 
   it('diberi versi yang bisa dicatat di AgentRun', () => {
-    expect(PROMPT_VERSION).toBe('v11');
+    expect(PROMPT_VERSION).toBe('v12');
   });
 
   it('menyebut dapur, hari layanan, dan versi aturan run ini', () => {
@@ -200,6 +200,27 @@ describe('prompt sistem v8', () => {
   it('memuat bentuk rencana yang sama dengan yang diterima skema', () => {
     const shape = /\{"steps":\[[^\n]*\]\}/u.exec(prompt)?.[0];
     expect(shape).toBeDefined();
+    expect(parseAgentPlan(shape ?? '').ok).toBe(true);
+  });
+});
+
+describe('prompt run penutupan (T-51)', () => {
+  const prompt = buildSystemPrompt({
+    sppgName: 'SPPG Melati',
+    goal: 'Tutup periode 3',
+    serviceDates: [],
+    ruleConfigVersion: 1,
+  });
+
+  it('hanya menyebut tiga tool penutupan', () => {
+    const named = TOOL_SCHEMAS.map((tool) => tool.name).filter((name) => prompt.includes(name));
+
+    expect(named.sort()).toEqual(['draft_period_report', 'lock_period', 'request_approval']);
+  });
+
+  it('memuat contoh rencana yang diterima skema', () => {
+    const shape = /\{"steps":\[[^\n]*\]\}/u.exec(prompt)?.[0];
+
     expect(parseAgentPlan(shape ?? '').ok).toBe(true);
   });
 });

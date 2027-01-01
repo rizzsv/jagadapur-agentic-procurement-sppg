@@ -1,11 +1,13 @@
 import { Injectable } from '@nestjs/common';
-import type {
-  ApprovalDecisionType,
-  ApprovalGate,
-  ApprovalStatus,
-  UserRole,
+import {
+  ApprovalPayloadSchema,
+  type ApprovalDecisionType,
+  type ApprovalGate,
+  type ApprovalStatus,
+  type UserRole,
 } from '@dapurjaga/shared';
 
+import { assertOrdersWritable, assertPeriodWritable } from '../../../common/period/period-lock.js';
 import { AuditService } from '../../audit/application/audit.service.js';
 import type { AuditData, AuditRecordInput } from '../../audit/domain/event.js';
 import { canTransition } from '../../agent/domain/run-state.js';
@@ -239,6 +241,7 @@ export class ApprovalRepository {
    */
   public async create(input: CreateApprovalInput): Promise<ApprovalRow> {
     return this.prisma.$transaction(async (tx) => {
+      await assertTargetWritable(tx, input);
       const created = await tx.approval.create({
         data: {
           sppgId: input.sppgId,
@@ -286,7 +289,12 @@ export class ApprovalRepository {
       await tx.$queryRaw`SELECT id FROM "Approval" WHERE id = ${input.approvalId} FOR UPDATE`;
       const before = await tx.approval.findUniqueOrThrow({
         where: { id: input.approvalId },
-        select: { status: true, decisions: { select: { userId: true } } },
+        select: {
+          status: true,
+          runId: true,
+          payload: true,
+          decisions: { select: { userId: true } },
+        },
       });
       if (before.status === 'EXPIRED') {
         throw new ApprovalError('APPROVAL_EXPIRED', 'Approval ini sudah lewat 12 jam.', {
@@ -301,6 +309,7 @@ export class ApprovalRepository {
           approvalId: input.approvalId,
         });
       }
+      await assertTargetWritable(tx, before);
 
       await tx.approvalDecision.create({
         data: {
@@ -490,4 +499,32 @@ export class ApprovalRepository {
       afterHash: null,
     };
   }
+}
+
+/**
+ * Refuses an approval about a locked period, whether it is being asked for,
+ * approved or rejected (T-51).
+ *
+ * For a claim or a payment that is the period the goods were bought in, which can
+ * be an earlier one than the run's.
+ */
+async function assertTargetWritable(
+  tx: ApprovalTx,
+  approval: { runId: string; payload: unknown },
+): Promise<void> {
+  const payload = ApprovalPayloadSchema.safeParse(approval.payload).data;
+  if (payload?.gate === 'G3') {
+    await assertOrdersWritable(tx, { goodsReceipts: { some: { id: payload.goodsReceiptId } } });
+    return;
+  }
+  if (payload?.gate === 'G4') {
+    const invoiceIds = payload.invoices.map(({ invoiceId }) => invoiceId);
+    await assertOrdersWritable(tx, { invoices: { some: { id: { in: invoiceIds } } } });
+    return;
+  }
+  const { periodId } = await tx.agentRun.findUniqueOrThrow({
+    where: { id: approval.runId },
+    select: { periodId: true },
+  });
+  await assertPeriodWritable(tx, periodId);
 }

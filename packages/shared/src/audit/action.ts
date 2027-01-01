@@ -42,6 +42,10 @@ export const AuditActionSchema = z.enum([
   'INVOICE_RECORDED',
   'INVOICE_MATCHED',
   'INVOICE_DISPUTED',
+  // Closing a period (T-51): the report drafted, then the period locked inside
+  // G5's transaction.
+  'PERIOD_REPORT_DRAFTED',
+  'PERIOD_LOCKED',
   // The approval gate (T-38). `APPROVAL_DECIDED` is the only one a person
   // causes; the rest are the agent or the system acting on a gate.
   'APPROVAL_REQUESTED',

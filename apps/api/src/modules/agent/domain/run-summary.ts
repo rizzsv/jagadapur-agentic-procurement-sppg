@@ -15,6 +15,7 @@
 
 import {
   formatRupiah,
+  LockPeriodResultSchema,
   MatchInvoiceResultSchema,
   ProposeReturnResultSchema,
   SchedulePaymentResultSchema,
@@ -24,6 +25,7 @@ import {
   type SchedulePaymentResult,
 } from '@dapurjaga/shared';
 
+import { describeLock, type LockFacts } from './close-run.js';
 import { describeClaim, type ClaimOutcome } from './claim-run.js';
 import { addMatches, describeMatches, type MatchFacts } from './match-run.js';
 import { describePayments, type PaymentOutcome } from './payment-run.js';
@@ -52,6 +54,8 @@ export interface RunFacts {
   } | null;
   /** The bills `match_invoice` looked at, and where each stood at the end. */
   matching: MatchFacts | null;
+  /** The period `lock_period` closed, as its row stood at the end. */
+  locked: LockFacts | null;
 }
 
 export const EMPTY_RUN_FACTS: RunFacts = {
@@ -61,6 +65,7 @@ export const EMPTY_RUN_FACTS: RunFacts = {
   payments: null,
   claim: null,
   matching: null,
+  locked: null,
 };
 
 /** Reads the allocation summary out of a tool result, or null. */
@@ -111,6 +116,12 @@ export function readQueuedClaim(result: unknown): RunFacts['claim'] {
   return parsed.success ? { queued: parsed.data, outcome: null } : null;
 }
 
+/** Reads what a `lock_period` result locked, or null. */
+export function readLock(result: unknown): RunFacts['locked'] {
+  const parsed = LockPeriodResultSchema.safeParse(result);
+  return parsed.success ? { ...parsed.data, isLocked: false } : null;
+}
+
 /** Adds what a `match_invoice` result matched; unreadable, nothing is added. */
 export function readMatches(known: MatchFacts | null, result: unknown): MatchFacts | null {
   const parsed = MatchInvoiceResultSchema.safeParse(result);
@@ -150,6 +161,13 @@ export function readUsedApproval(
       },
     };
   }
+  if (payload?.gate === 'G5') {
+    const { periodSequence, realisasiRupiah, carryOutRupiah, exceptions } = payload.report;
+    const exceptionCount = exceptions.length;
+    return {
+      locked: { periodSequence, realisasiRupiah, carryOutRupiah, exceptionCount, isLocked: false },
+    };
+  }
   return null;
 }
 
@@ -167,6 +185,9 @@ const CLAIMS_BILL_PAID =
 /** And for a claim: only the `SupplierClaim` row may say the supplier has it. */
 const CLAIMS_ACCEPTED =
   /(?<!belum\s+)(?:terkirim|(?:diterima|disetujui)\s+(?:oleh\s+)?(?:portal|pemasok))|(?:sudah|telah|berhasil)\s+(?:dikirim|diterima|dipotong|diretur)/iu;
+
+/** And for a period: only its row may say that it is locked. */
+const CLAIMS_LOCKED = /(?<!belum\s+)(?:terkunci|dikunci|ditutup|tertutup)/iu;
 
 /**
  * The closing summary: what the model said, plus what actually happened.
@@ -186,7 +207,8 @@ export function composeRunSummary(modelText: string | null, facts: RunFacts): st
     (facts.queued !== null && CLAIMS_DELIVERY.test(prose)) ||
     (facts.payments !== null && CLAIMS_PAID.test(prose)) ||
     (facts.claim !== null && CLAIMS_ACCEPTED.test(prose)) ||
-    (facts.matching !== null && CLAIMS_BILL_PAID.test(prose));
+    (facts.matching !== null && CLAIMS_BILL_PAID.test(prose)) ||
+    (facts.locked?.isLocked === false && CLAIMS_LOCKED.test(prose));
   if (prose !== '' && !overclaims) {
     lines.push(prose);
   }
@@ -216,6 +238,9 @@ export function composeRunSummary(modelText: string | null, facts: RunFacts): st
   }
   if (facts.claim !== null) {
     lines.push(describeClaim(facts.claim.queued, facts.claim.outcome));
+  }
+  if (facts.locked !== null) {
+    lines.push(describeLock(facts.locked));
   }
   if (lines.length === 0) {
     lines.push('Run selesai tanpa ringkasan dari model.');

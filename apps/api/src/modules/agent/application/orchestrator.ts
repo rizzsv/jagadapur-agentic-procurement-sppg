@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import type { z } from 'zod';
 import {
+  DraftPeriodReportResultSchema,
   parseAgentPlan,
   RequestApprovalResultSchema,
   type AgentEvent,
@@ -11,7 +12,9 @@ import {
 } from '@dapurjaga/shared';
 
 import type { AuditRecordInput } from '../../audit/domain/event.js';
+import { describeOpenItems } from '../../report/domain/period-report.js';
 import { ToolRegistryService } from '../../tools/tool-registry.service.js';
+import { isClosingRun } from '../domain/close-run.js';
 import { findOpenWork } from '../domain/closing.js';
 import {
   findLimitBreach,
@@ -73,6 +76,7 @@ import { INTERRUPTED_AFTER_MS } from '../infrastructure/process-pulse.js';
 import {
   buildPlanRetryPrompt,
   CLAIM_SUMMARY_PROMPT,
+  CLOSE_SUMMARY_PROMPT,
   FINAL_SUMMARY_PROMPT,
   MATCH_SUMMARY_PROMPT,
   PAYMENT_SUMMARY_PROMPT,
@@ -514,6 +518,18 @@ export class Orchestrator implements OnModuleDestroy {
         emit,
       );
     }
+    if (!approved && gate === 'G5') {
+      const auditedReason = 'G5 ditolak. Periode tetap terbuka.';
+      return await this.stop(
+        session,
+        {
+          code: 'APPROVAL_REJECTED',
+          reason: `${auditedReason} Alasan: ${reason ?? 'tidak disebutkan'}`,
+          auditedReason,
+        },
+        emit,
+      );
+    }
     if (!approved && rejectionCount > MAX_REPLANS_AFTER_REJECTION) {
       return await this.stop(
         session,
@@ -661,6 +677,11 @@ export class Orchestrator implements OnModuleDestroy {
         { code: 'BANK_ACCOUNT_CHANGED', reason: readMessage(observation) },
         emit,
       );
+    }
+
+    const unclosable = findClosingObstacle(session.goal, call.name, observation);
+    if (unclosable !== null) {
+      return this.stop(session, unclosable, emit);
     }
 
     const { maxRepairRounds } = this.runtime;
@@ -950,7 +971,11 @@ export class Orchestrator implements OnModuleDestroy {
    */
   private async withOutcomes(session: RunSession): Promise<RunFacts> {
     const { facts, approvalId } = session;
-    const { payments, claim, matching } = facts;
+    const { payments, claim, matching, locked } = facts;
+    if (locked !== null) {
+      const row = await this.runs.findLock(session.ctx.periodId);
+      return { ...facts, locked: { ...locked, ...row } };
+    }
     if (payments !== null) {
       const invoiceIds = payments.queued.payments.map((payment) => payment.invoiceId);
       const outcomes = await waitFor(
@@ -1167,7 +1192,61 @@ function findMisuse(goal: string, { name, args }: LlmFunctionCall): string | nul
   }
 }
 
+/** What no further turn of a closing run could put right, and what to say of each. */
+const CLOSING_OBSTACLES = {
+  PERIOD_LOCKED: 'Periode sudah dikunci.',
+  PERIOD_NOT_CLOSABLE: 'Periode belum bisa dikunci.',
+  APPROVAL_HASH_MISMATCH: 'Data periode berubah setelah G5 disetujui. Periode tetap terbuka.',
+} as const;
+
+/**
+ * Why a closing run ends here, or null when it may go on.
+ *
+ * The work that is missing belongs to other runs, so a report with open items
+ * ends this one as a refused G5 would. The trail gets our own sentence only:
+ * the reason itself can name a supplier's bill.
+ */
+function findClosingObstacle(
+  goal: string,
+  tool: ToolName,
+  observation: ToolObservation,
+): StopCause | null {
+  if (!isClosingRun(goal)) {
+    return null;
+  }
+  if (observation.ok) {
+    const report =
+      tool === 'draft_period_report'
+        ? DraftPeriodReportResultSchema.safeParse(observation.payload.hasil).data
+        : undefined;
+    return report === undefined || report.openItems.length === 0
+      ? null
+      : {
+          code: 'PERIOD_NOT_CLOSABLE',
+          reason: `Periode ${String(report.periodSequence)} belum bisa dikunci, masih ada ${String(report.openItems.length)} pekerjaan: ${describeOpenItems(report.openItems)}.`,
+          auditedReason: `${CLOSING_OBSTACLES.PERIOD_NOT_CLOSABLE} Pekerjaan terbuka: ${String(report.openItems.length)}.`,
+        };
+  }
+  const code = readCode(observation);
+  switch (code) {
+    case 'PERIOD_LOCKED':
+    case 'PERIOD_NOT_CLOSABLE':
+      return { code, reason: readMessage(observation), auditedReason: CLOSING_OBSTACLES[code] };
+    case 'APPROVAL_HASH_MISMATCH':
+      return {
+        code: 'PERIOD_NOT_LOCKED',
+        reason: `${CLOSING_OBSTACLES[code]} Mulai run penutupan baru untuk menyusun laporan yang sekarang.`,
+        auditedReason: CLOSING_OBSTACLES[code],
+      };
+    default:
+      return null;
+  }
+}
+
 function summaryPromptFor(facts: RunFacts): string {
+  if (facts.locked !== null) {
+    return CLOSE_SUMMARY_PROMPT;
+  }
   if (facts.claim !== null) {
     return CLAIM_SUMMARY_PROMPT;
   }

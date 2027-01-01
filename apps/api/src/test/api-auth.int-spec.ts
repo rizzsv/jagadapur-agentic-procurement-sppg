@@ -384,7 +384,10 @@ describe('API untuk frontend (KAN-31)', () => {
       // streaming (ADR-005). This asserts the header path works end to end.
       app = await startApp();
       const token = await login(app, 'MITRA');
-      const period = await prisma.period.findFirstOrThrow({ where: { status: 'ACTIVE' } });
+      const period = await prisma.period.findFirstOrThrow({
+        where: { status: 'ACTIVE' },
+        orderBy: { sequence: 'desc' },
+      });
       const user = await prisma.user.findFirstOrThrow({ where: { role: 'PENGAWAS_KEUANGAN' } });
       const run = await prisma.agentRun.create({
         data: {

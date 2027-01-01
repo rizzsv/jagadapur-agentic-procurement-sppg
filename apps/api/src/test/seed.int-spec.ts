@@ -235,6 +235,7 @@ describe('synthetic seed against Postgres', () => {
 
   it('should plan ten service days at the portion cap for two budget groups', async () => {
     const days = await prisma.menuPlan.findMany({
+      where: { period: { sequence: ACTIVE_PERIOD_SEQUENCE } },
       orderBy: { serviceDate: 'asc' },
       select: { serviceDate: true, portions: true, items: true, portionGroups: true },
     });
@@ -260,6 +261,7 @@ describe('synthetic seed against Postgres', () => {
     // only in `notes` as prose, so `check_compliance` divided the day evenly
     // and judged a 1.200/1.800 day against a budget Rp600.000 too small.
     const days = await prisma.menuPlan.findMany({
+      where: { period: { sequence: ACTIVE_PERIOD_SEQUENCE } },
       orderBy: { serviceDate: 'asc' },
       select: { serviceDate: true, portions: true, portionGroups: true, notes: true },
     });

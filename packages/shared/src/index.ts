@@ -13,5 +13,6 @@ export * from './menu/index.js';
 export * from './mock/index.js';
 export * from './money.js';
 export * from './purchase-order.js';
+export * from './report/index.js';
 export * from './rules/index.js';
 export * from './tools/index.js';

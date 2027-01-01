@@ -3,7 +3,7 @@
  * what arrived. It opens no gate and calls nobody outside.
  *
  * Read out of the goal, like a payment or a claim run. Those two win: a goal
- * that also pays or claims is one of them.
+ * that also pays or claims is one of them. So does closing a period.
  *
  * Pure module: no clock, no I/O.
  */
@@ -16,6 +16,7 @@ import {
   type MatchInvoiceResult,
 } from '@dapurjaga/shared';
 
+import { isClosingRun } from './close-run.js';
 import { readClaimTargets } from './claim-run.js';
 import { readPaymentTargets } from './payment-run.js';
 
@@ -29,7 +30,12 @@ const SHOPPING = /\b(?:belanja|beli|membeli)\b/iu;
  * matched yet, or null when it is not about matching.
  */
 export function readMatchTargets(goal: string): string[] | null {
-  if (!CHECK.test(goal) || readPaymentTargets(goal) !== null || readClaimTargets(goal) !== null) {
+  if (
+    !CHECK.test(goal) ||
+    isClosingRun(goal) ||
+    readPaymentTargets(goal) !== null ||
+    readClaimTargets(goal) !== null
+  ) {
     return null;
   }
   const numbers = findInvoiceNumbers(goal);

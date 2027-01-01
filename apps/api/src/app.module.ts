@@ -17,6 +17,7 @@ import { HealthModule } from './modules/health/health.module.js';
 import { InvoiceModule } from './modules/invoice/invoice.module.js';
 import { MockHttpModule } from './modules/mock/mock-http.module.js';
 import { MockModule } from './modules/mock/mock.module.js';
+import { ReportModule } from './modules/report/report.module.js';
 import { RulesModule } from './modules/rules/rules.module.js';
 import { ToolsModule } from './modules/tools/tools.module.js';
 import { PrismaModule } from './prisma/prisma.module.js';
@@ -48,6 +49,7 @@ export class AppModule {
         MockModule,
         ApprovalModule,
         InvoiceModule,
+        ReportModule,
         ToolsModule,
         AgentModule,
         // The mock services themselves are always registered: a tool calls

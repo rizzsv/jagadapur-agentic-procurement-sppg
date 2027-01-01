@@ -2,9 +2,8 @@
  * R8 — unspent ingredient funds carry to the next period (PRD.md §7).
  *
  * `computeCarryover` is exported on its own because the period report (US-5,
- * `Period.carryOutRupiah`) needs the number, not a `RuleResult`. Nothing reads
- * it yet; the rule and its arithmetic are here so the report has one definition
- * to call rather than its own.
+ * `Period.carryOutRupiah`) needs the number, not a `RuleResult`. The report
+ * (`report/domain/period-report.ts`) calls it rather than having its own.
  *
  * Overspend is a `BLOCK` with no exception: `realisasi > pagu` is arithmetic,
  * and an approval cannot create money. The carryover is then zero rather than

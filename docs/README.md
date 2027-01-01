@@ -14,7 +14,7 @@ Ini adalah **dokumen internal tim** (folder `docs/` di repo). README publik repo
 | [DECISIONS.md](DECISIONS.md) | ADR-001..007 (termasuk ADR-004 dispatcher yang **masih terbuka**) | Semua dev |
 | [BACKEND.md](BACKEND.md) | Struktur NestJS, konvensi API, endpoint, tool executor, outbox | Valeant, Abiyi |
 | [FRONTEND.md](FRONTEND.md) | Route, struktur Next.js, panel langkah agen (SSE), kartu approval | Jonathan |
-| [AI_AGENT.md](AI_AGENT.md) | Loop agen, 17 tool, prompt, guardrail, mode live/replay/manual, evaluasi | Abiyi, Valeant |
+| [AI_AGENT.md](AI_AGENT.md) | Loop agen, 18 tool, prompt, guardrail, mode live/replay/manual, evaluasi | Abiyi, Valeant |
 | [DATA.md](DATA.md) | Model data, konvensi uang/waktu, ERD, seed sintetis, skenario gangguan | Valeant, Abiyi |
 | [INFRA.md](INFRA.md) | Cloud Run, Neon, Vercel, env var, Docker, CI/CD, kalender ops, runbook | Valeant, Jonathan |
 | [SECURITY.md](SECURITY.md) | Ancaman dan kontrol, auth, aturan wajib, insiden | Semua dev |

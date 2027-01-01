@@ -108,6 +108,7 @@ describe('RecordedLlm', () => {
     'Bayar tagihan INV-SUP-BUAH-10-0021.',
     'Tindak lanjuti barang kurang PO-2026-12-0007.',
     'Cocokkan semua tagihan.',
+    'Tutup periode 3.',
   ])('tidak memutar rekaman belanja untuk: %s', async (goal) => {
     const { llm, asked } = llmWith();
 

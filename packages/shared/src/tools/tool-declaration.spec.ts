@@ -16,6 +16,8 @@ import {
   schedulePaymentTool,
   proposeReturnTool,
   ProposeReturnResultSchema,
+  draftPeriodReportTool,
+  lockPeriodTool,
 } from './index.js';
 
 /**
@@ -81,6 +83,9 @@ describe('buildFunctionDeclaration', () => {
       // Between a claim and a payment: a bill is paid once it has been matched.
       'match_invoice',
       'schedule_payment',
+      // Closing: the report, then the lock its G5 allows.
+      'draft_period_report',
+      'lock_period',
     ]);
   });
 
@@ -238,6 +243,15 @@ describe('external flow tools', () => {
     expect(sendPurchaseOrdersTool.argsSchema.safeParse({}).success).toBe(false);
     expect(schedulePaymentTool.argsSchema.safeParse({}).success).toBe(false);
     expect(proposeReturnTool.argsSchema.safeParse({}).success).toBe(false);
+    expect(lockPeriodTool.argsSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('should give the model no way to choose the period being closed', () => {
+    expect(draftPeriodReportTool.argsSchema.safeParse({}).success).toBe(true);
+    expect(draftPeriodReportTool.argsSchema.safeParse({ periodSequence: 3 }).success).toBe(false);
+    expect(
+      lockPeriodTool.argsSchema.safeParse({ approvalId: 'approval-1', periodSequence: 3 }).success,
+    ).toBe(false);
   });
 
   it('should not require an approvalId on the internal draft writer', () => {

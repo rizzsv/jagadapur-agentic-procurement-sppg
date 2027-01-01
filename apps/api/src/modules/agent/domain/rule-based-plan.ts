@@ -16,6 +16,7 @@ import {
   type ToolName,
 } from '@dapurjaga/shared';
 
+import { isClosingRun } from './close-run.js';
 import { readClaimTargets } from './claim-run.js';
 import { findOpenWork } from './closing.js';
 import type { RunView } from './llm-port.js';
@@ -70,6 +71,17 @@ export function buildMatchPlan(targets: readonly string[]): string {
   });
 }
 
+/** And for a run that closes a period (T-51). */
+export function buildClosePlan(): string {
+  return JSON.stringify({
+    steps: [
+      { id: 's1', tujuan: 'Susun laporan periode', tool: 'draft_period_report' },
+      { id: 's2', tujuan: 'Minta G5 untuk mengunci laporan itu', tool: 'request_approval' },
+      { id: 's3', tujuan: 'Kunci periode yang disetujui', tool: 'lock_period' },
+    ],
+  });
+}
+
 /** The plan, as the JSON a model would have written. */
 export function buildTemplatePlan(serviceDates: readonly string[]): string {
   const days = serviceDates.length === 0 ? 'seluruh periode aktif' : serviceDates.join(', ');
@@ -91,6 +103,9 @@ export function buildTemplatePlan(serviceDates: readonly string[]): string {
 
 /** The tool that acts on this run's approval, and what is true once it has. */
 function deliveryOf(goal: string): { tool: ToolName; done: string } {
+  if (isClosingRun(goal)) {
+    return { tool: 'lock_period', done: 'Laporan periode selesai.' };
+  }
   if (readClaimTargets(goal) !== null) {
     return {
       tool: 'propose_return',
@@ -153,6 +168,14 @@ export function decideNextMove(run: RunView): NextMove {
     return stop(
       `Mode manual berhenti di langkah #${String(lastCall.sequence)} ${lastCall.toolName}: ${lastCall.errorCode}. ${lastCall.errorMessage ?? ''}`.trim(),
     );
+  }
+  if (isClosingRun(run.goal)) {
+    return sourcing.completedTools.includes('draft_period_report')
+      ? call('request_approval', {
+          gate: 'G5',
+          reason: 'Periode sudah berakhir dan semua tagihannya beres. Laporannya siap dikunci.',
+        })
+      : call('draft_period_report', {});
   }
   const matching = readMatchTargets(run.goal);
   if (matching !== null) {
