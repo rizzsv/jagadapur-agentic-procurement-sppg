@@ -14,6 +14,7 @@ import { ClaimRepository } from '../../outbox/claim.repository.js';
 import type { RuleParams } from '../../rules/domain/rule-params.js';
 import { RulesService } from '../../rules/rules.service.js';
 import { InvoiceError } from '../domain/errors.js';
+import { wrapBillTexts } from '../domain/bill-texts.js';
 import { scoreLines } from '../domain/match-summary.js';
 import { isSettled, matchInvoice, type MatchClaim } from '../domain/three-way-match.js';
 import { InvoiceRepository, type MatchActor } from '../infrastructure/invoice.repository.js';
@@ -153,6 +154,7 @@ export class InvoiceMatcher {
 /** Without a result it was matched before there was one: the whole bill is due. */
 function toRow(source: MatchSource, result: InvoiceMatchResult | null): MatchedInvoice {
   const amountRupiah = source.input.amountRupiah.toString();
+  const outsideTexts = wrapBillTexts(source.number, source.lines);
   return {
     invoiceId: source.id,
     number: source.number,
@@ -162,5 +164,6 @@ function toRow(source: MatchSource, result: InvoiceMatchResult | null): MatchedI
     creditRupiah: result?.creditRupiah ?? '0',
     payableRupiah: result?.payableRupiah ?? amountRupiah,
     reason: result?.reasons.join(' ') ?? '',
+    ...(outsideTexts.length === 0 ? {} : { outsideTexts }),
   };
 }

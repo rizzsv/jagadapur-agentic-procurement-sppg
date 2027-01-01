@@ -9,9 +9,13 @@
  * Pure module: `asOf` is an argument, never the clock (ARCHITECTURE.md §3).
  */
 
-import { serializeQuantity, serializeRupiah, type QuoteStatus, type Unit } from '@dapurjaga/shared';
-
-import { wrapSupplierNote } from './result.js';
+import {
+  serializeQuantity,
+  serializeRupiah,
+  wrapUntrusted,
+  type QuoteStatus,
+  type Unit,
+} from '@dapurjaga/shared';
 
 export interface QuoteInput {
   id: string;
@@ -118,7 +122,7 @@ function toOffer(quote: QuoteInput): QuoteOffer {
         ? null
         : serializeQuantity(quote.quantityAvailableMilli),
     validUntil: quote.validUntil === null ? null : quote.validUntil.toISOString(),
-    supplierNote: wrapSupplierNote(quote.supplierNote),
+    supplierNote: wrapUntrusted('supplier_note', quote.supplierNote),
   };
 }
 

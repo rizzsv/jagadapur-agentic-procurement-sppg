@@ -35,21 +35,6 @@ export function limitRows<T>(rows: readonly T[], limit: number = TOOL_ROW_LIMIT)
   };
 }
 
-/**
- * Wraps text written by a supplier so the model reads it as data
- * (AI_AGENT.md §7). `<` and `>` are escaped first: without that, a note
- * containing `</supplier_note>` would close the tag and continue as if it were
- * the system's own words, which is exactly the injection the tag exists to
- * prevent.
- */
-export function wrapSupplierNote(note: string | null): string | null {
-  if (note === null || note.trim() === '') {
-    return null;
-  }
-  const escaped = note.replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-  return `<supplier_note>${escaped}</supplier_note>`;
-}
-
 /** A calendar date as `YYYY-MM-DD`, the form every tool argument uses. */
 export function toServiceDate(value: Date): string {
   return value.toISOString().slice(0, 10);

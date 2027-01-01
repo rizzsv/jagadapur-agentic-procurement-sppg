@@ -34,6 +34,11 @@ export interface SupplierRfqOutcome {
   rfqId: string | null;
   /** How many Quote rows this supplier now has for this RFQ. */
   quoteCount: number;
+  /**
+   * What a supplier that made no offer wrote back, wrapped for the model. An
+   * offer's note is read with the offer, in `collect_quotes`.
+   */
+  portalAnswer?: string;
 }
 
 export type SkippedIngredientReason = 'PROHIBITED' | 'NOT_IN_CATALOG';

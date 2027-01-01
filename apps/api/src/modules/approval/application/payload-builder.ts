@@ -1,9 +1,11 @@
 import { Inject, Injectable } from '@nestjs/common';
-import type {
-  ApprovalGate,
-  ApprovalPayload,
-  G3ApprovalPayload,
-  G4ApprovalPayload,
+import {
+  wrapUntrusted,
+  type ApprovalGate,
+  type ApprovalPayload,
+  type G3ApprovalPayload,
+  type G4ApprovalPayload,
+  type OutsideText,
 } from '@dapurjaga/shared';
 
 import { ApprovalError } from '../domain/errors.js';
@@ -12,6 +14,7 @@ import { draftHash } from '../../../common/hashing/draft-hash.js';
 import { buildG2Payload } from '../domain/g2-payload.js';
 import { buildG3Payload } from '../domain/g3-payload.js';
 import { buildG4Payload } from '../domain/g4-payload.js';
+import { wrapBillTexts } from '../../invoice/domain/bill-texts.js';
 import { jakartaCalendarDate } from '../../quote/domain/rfq-day.js';
 import {
   ApprovalSourceRepository,
@@ -77,6 +80,11 @@ export interface PayloadBuildResult {
   summary: string;
   /** The rule check the payload quotes, for the card's context block. */
   compliance: ComplianceSnapshot;
+  /**
+   * Free text behind the payload, wrapped for the model (T-55). Beside the
+   * payload and not in it: what is signed stays as it was written.
+   */
+  outsideTexts?: readonly OutsideText[];
 }
 
 export interface ApprovalPayloadBuilder {
@@ -205,7 +213,15 @@ export class G3PayloadBuilder implements ApprovalPayloadBuilder {
       ruleConfigVersion: run.ruleConfigVersion,
       isRebuild: signed !== undefined,
     });
-    return { ...built, compliance: await this.source.findLastComplianceCheck(run.id) };
+    const { goodsReceiptId, lines } = built.payload;
+    return {
+      ...built,
+      compliance: await this.source.findLastComplianceCheck(run.id),
+      outsideTexts: lines.flatMap(({ ingredientCode, note }) => {
+        const text = wrapUntrusted('catatan_penerimaan', note);
+        return text === null ? [] : [{ source: `${goodsReceiptId}/${ingredientCode}`, text }];
+      }),
+    };
   }
 }
 
@@ -224,19 +240,20 @@ export class G4PayloadBuilder implements ApprovalPayloadBuilder {
       throw new Error('G4 butuh jam run saat dibuat, atau payload tersimpan saat dibangun ulang.');
     }
     const targets = signed?.invoices.map((invoice) => invoice.invoiceId) ?? request.targetIds ?? [];
+    const invoices = await this.source.findG4Invoices({ tx, sppgId: run.sppgId, targets });
     const built = buildG4Payload({
       periodId: run.periodId,
       runId: run.id,
       scheduledFor,
       targets,
-      invoices: await this.source.findG4Invoices({
-        tx,
-        sppgId: run.sppgId,
-        targets,
-      }),
+      invoices,
       signed,
     });
-    return { ...built, compliance: await this.source.findLastComplianceCheck(run.id) };
+    return {
+      ...built,
+      compliance: await this.source.findLastComplianceCheck(run.id),
+      outsideTexts: invoices.flatMap(({ number, lines }) => wrapBillTexts(number, lines)),
+    };
   }
 }
 

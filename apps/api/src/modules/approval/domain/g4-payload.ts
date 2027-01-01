@@ -9,7 +9,9 @@
  */
 
 import {
+  cleanUntrusted,
   formatRupiah,
+  INVOICE_NUMBER_MAX_LENGTH,
   payableRupiahOf,
   type G4ApprovalPayload,
   type PaymentStatus,
@@ -25,6 +27,8 @@ export interface G4Invoice {
   amountRupiah: bigint;
   /** `Invoice.matchResult`: what is left to pay, after a credit note (T-50). */
   matchResult?: unknown;
+  /** `Invoice.lines` as stored, for what the supplier wrote on them (T-55). */
+  lines?: unknown;
   poNumber: string;
   supplierCode: string;
   supplierName: string;
@@ -90,9 +94,9 @@ function selectPayable(input: G4PayloadInput): G4Invoice[] {
     if (invoice === undefined || matches.length > 1) {
       problems.push(`${target} ${invoice === undefined ? 'tidak ditemukan' : 'tidak unik'}`);
     } else if (invoice.payment !== null) {
-      problems.push(`${invoice.number} sudah punya pembayaran (${invoice.payment.status})`);
+      problems.push(`${nameOf(invoice)} sudah punya pembayaran (${invoice.payment.status})`);
     } else if (invoice.status !== 'MATCHED') {
-      problems.push(`${invoice.number} belum cocok (${invoice.status})`);
+      problems.push(`${nameOf(invoice)} belum cocok (${invoice.status})`);
     } else {
       selected.set(invoice.id, invoice);
     }
@@ -124,11 +128,16 @@ function assertAccounts(
   if (held.length === 0) {
     return;
   }
-  const numbers = held.map((invoice) => invoice.number).join(', ');
+  const numbers = held.map(nameOf).join(', ');
   const suppliers = [...new Set(held.map((invoice) => invoice.supplierCode))].join(', ');
   throw new ApprovalError(
     'BANK_ACCOUNT_CHANGED',
     `Rekening ${suppliers} berubah atau belum bisa diverifikasi, jadi pembayaran ${numbers} ditahan. Verifikasi dilakukan di luar sistem.`,
     { invoiceNumbers: numbers, supplierCodes: suppliers },
   );
+}
+
+/** The supplier's own number, fit for a sentence. The payload keeps it as it is. */
+function nameOf({ number }: G4Invoice): string {
+  return cleanUntrusted(number, INVOICE_NUMBER_MAX_LENGTH);
 }
