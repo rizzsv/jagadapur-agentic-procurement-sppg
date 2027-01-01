@@ -16,7 +16,7 @@
  * Pure module.
  */
 
-import { MatchInvoiceResultSchema } from '@dapurjaga/shared';
+import { DraftPeriodReportResultSchema, MatchInvoiceResultSchema } from '@dapurjaga/shared';
 import { z } from 'zod';
 
 /** Roughly the most characters one digest may take. */
@@ -577,6 +577,23 @@ const digestMatches = digestWith(MatchInvoiceResultSchema, ({ invoices, ...count
   );
 });
 
+// ------------------------------------------------------- draft_period_report
+
+/** Most open items named to the model; the stop reason and the report have all. */
+const OPEN_ITEM_LIMIT = 20;
+
+const digestReport = digestWith(DraftPeriodReportResultSchema, ({ openItems, ...figures }) => {
+  const rows = openItems.slice(0, OPEN_ITEM_LIMIT).map(({ code, reference, detail }) => ({
+    kode: code,
+    nomor: escapeNumber(reference),
+    keterangan: detail,
+  }));
+  return firstThatFits(
+    { ...figures, openItemCount: openItems.length, openItems: rows },
+    { ...figures, openItemCount: openItems.length },
+  );
+});
+
 const DIGESTS: Readonly<Record<string, Digest | undefined>> = {
   get_menu_plan: digestMenuPlan,
   compute_requirements: digestRequirements,
@@ -588,4 +605,5 @@ const DIGESTS: Readonly<Record<string, Digest | undefined>> = {
   search_catalog: digestCatalog,
   list_suppliers: digestSuppliers,
   match_invoice: digestMatches,
+  draft_period_report: digestReport,
 };

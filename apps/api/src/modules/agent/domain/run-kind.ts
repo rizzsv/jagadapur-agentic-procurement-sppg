@@ -1,9 +1,9 @@
 /**
- * What a run may do, read out of its goal (T-43, T-49, T-50).
+ * What a run may do, read out of its goal (T-43, T-49, T-50, T-51).
  *
- * A run shops, pays, claims or matches bills, and never two of them: the first
- * three each end in a gate of their own, and nobody should sign one while
- * meaning another. Matching ends in none.
+ * A run shops, pays, claims, matches bills or closes a period, and never two of
+ * them: all but matching end in a gate of their own, and nobody should sign one
+ * while meaning another.
  *
  * Pure module: no clock, no I/O.
  */
@@ -12,6 +12,7 @@ import type { ToolName } from '@dapurjaga/shared';
 import { z } from 'zod';
 
 import { readClaimTargets } from './claim-run.js';
+import { findPeriodRefusal, isClosingRun } from './close-run.js';
 import { readMatchTargets } from './match-run.js';
 import { readPaymentTargets } from './payment-run.js';
 
@@ -23,6 +24,8 @@ const SEVERAL_ORDERS =
   'Satu run klaim hanya untuk satu PO. Mulai run terpisah untuk tiap nomor PO.';
 const CLAIM_AND_PAYMENT =
   'Tujuan ini meminta klaim ke pemasok dan pembayaran sekaligus. Pisahkan jadi dua run: satu untuk klaim, satu untuk pembayaran.';
+const CLOSE_AND_MORE =
+  'Tujuan ini meminta penutupan periode bersama klaim atau pembayaran. Pisahkan jadi run sendiri-sendiri; periode baru bisa dikunci sesudah semuanya beres.';
 
 /**
  * Why this goal cannot become a run at all, or null when the model may be asked.
@@ -33,6 +36,9 @@ const CLAIM_AND_PAYMENT =
 export function findGoalRefusal(goal: string): string | null {
   const payable = readPaymentTargets(goal);
   const claimed = readClaimTargets(goal);
+  if (isClosingRun(goal)) {
+    return payable !== null || claimed !== null ? CLOSE_AND_MORE : findPeriodRefusal(goal);
+  }
   if (payable !== null && claimed !== null) {
     return CLAIM_AND_PAYMENT;
   }
@@ -58,6 +64,14 @@ export function findGateMisuse(goal: string, args: unknown): string | null {
     return null;
   }
   const { gate, targetIds } = parsed.data;
+  if (isClosingRun(goal)) {
+    if (gate !== 'G5') {
+      return 'Run penutupan hanya bisa meminta G5.';
+    }
+    return targetIds.length > 0
+      ? 'Kosongkan targetIds. Periodenya sudah ditentukan server saat run dimulai.'
+      : null;
+  }
   const claimed = readClaimTargets(goal);
   if (claimed !== null) {
     if (gate !== 'G3') {
@@ -83,6 +97,8 @@ export function findGateMisuse(goal: string, args: unknown): string | null {
       return 'Run belanja tidak bisa meminta G3. Retur dan potong tagihan butuh run sendiri.';
     case 'G4':
       return 'Run belanja tidak bisa meminta G4. Pembayaran butuh run sendiri.';
+    case 'G5':
+      return 'Run belanja tidak bisa meminta G5. Penutupan periode butuh run sendiri.';
     default:
       return null;
   }
@@ -107,12 +123,24 @@ export function findMatchMisuse(goal: string, args: unknown): string | null {
     : null;
 }
 
+const CLOSING_TOOLS: readonly ToolName[] = [
+  'draft_period_report',
+  'request_approval',
+  'lock_period',
+];
+
 /** These runs share a phase, but none is offered what belongs to another. */
 export function isToolOfRun(goal: string, tool: ToolName): boolean {
+  if (isClosingRun(goal)) {
+    return CLOSING_TOOLS.includes(tool);
+  }
   if (readMatchTargets(goal) !== null) {
     return tool === 'match_invoice';
   }
   switch (tool) {
+    case 'draft_period_report':
+    case 'lock_period':
+      return false;
     case 'propose_return':
       return readClaimTargets(goal) !== null;
     case 'match_invoice':

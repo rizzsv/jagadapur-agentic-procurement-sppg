@@ -24,6 +24,11 @@ export class RunContexts {
     private readonly demoClock: DemoClock,
   ) {}
 
+  /** The day in the demo's world that a run started at this instant works on. */
+  public dayOf(startedAt: Date): Date {
+    return this.demoClock.at(startedAt);
+  }
+
   /** The context of a new run, locked to the rule version in force (ADR-008). */
   public async open(scope: RunScope, startedAt: Date): Promise<Omit<ToolContext, 'runId'>> {
     const asOf = this.demoClock.at(startedAt);

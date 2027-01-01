@@ -9,6 +9,7 @@ import {
 } from '@dapurjaga/shared';
 import { z } from 'zod';
 
+import { assertPeriodWritable } from '../../../common/period/period-lock.js';
 import { AuditService } from '../../audit/application/audit.service.js';
 import type { AuditRecordInput } from '../../audit/domain/event.js';
 import { hashEntity } from '../../audit/domain/hash.js';
@@ -212,6 +213,52 @@ export class AgentRunRepository implements RecordingSource {
   }
 
   /**
+   * The period a closing goal is about (T-51), or null when there is none.
+   *
+   * By its number, locked or not, so the caller can say which it is. Without a
+   * number, the latest one that has ended and is still open.
+   */
+  public async findClosingTarget(
+    requester: { userId: string; sppgId: string },
+    goal: { sequence: number | null; today: string },
+  ): Promise<(RunTargetRow & { sequence: number; isLocked: boolean }) | null> {
+    const period = await this.prisma.period.findFirst({
+      where: {
+        sppgId: requester.sppgId,
+        ...(goal.sequence === null
+          ? { lockedAt: null, endDate: { lt: new Date(`${goal.today}T00:00:00.000Z`) } }
+          : { sequence: goal.sequence }),
+      },
+      orderBy: [{ sequence: 'desc' }],
+      select: {
+        id: true,
+        sequence: true,
+        lockedAt: true,
+        sppg: { select: { id: true, name: true } },
+      },
+    });
+    return period === null
+      ? null
+      : {
+          sppgId: period.sppg.id,
+          sppgName: period.sppg.name,
+          periodId: period.id,
+          createdById: requester.userId,
+          sequence: period.sequence,
+          isLocked: period.lockedAt !== null,
+        };
+  }
+
+  /** Whether a period is locked now, and with how much left (T-51). */
+  public async findLock(periodId: string): Promise<{ isLocked: boolean; carryOutRupiah: string }> {
+    const { lockedAt, carryOutRupiah } = await this.prisma.period.findUniqueOrThrow({
+      where: { id: periodId },
+      select: { lockedAt: true, carryOutRupiah: true },
+    });
+    return { isLocked: lockedAt !== null, carryOutRupiah: carryOutRupiah.toString() };
+  }
+
+  /**
    * The run's row and its `AGENT_RUN_STARTED` event, in one transaction.
    *
    * The goal is recorded in the event as its length and nothing else. It is the
@@ -228,6 +275,7 @@ export class AgentRunRepository implements RecordingSource {
     limits?: RunAdmissionLimits,
   ): Promise<{ id: string }> {
     return this.prisma.$transaction(async (tx) => {
+      await assertPeriodWritable(tx, input.periodId);
       if (limits !== undefined) {
         await assertAdmitted(tx, limits, input.startedAt);
       }

@@ -18,6 +18,7 @@ import {
 } from '@dapurjaga/shared';
 import type { Observable } from 'rxjs';
 
+import { PeriodLockedError } from '../../../common/period/period-lock.js';
 import type { AuthenticatedUser } from '../../../common/guards/authenticated-user.js';
 
 import {
@@ -26,6 +27,8 @@ import {
   type CreateRunInput,
   type RunTargetRow,
 } from '../infrastructure/agent-run.repository.js';
+import { jakartaCalendarDate } from '../../quote/domain/rfq-day.js';
+import { readClosingGoal } from '../domain/close-run.js';
 import { findGoalRefusal } from '../domain/run-kind.js';
 import { RunNotAdmittedError } from '../domain/run-admission.js';
 import { canTransition } from '../domain/run-state.js';
@@ -75,8 +78,12 @@ export class AgentRunService {
       throw new BadRequestException(refusal);
     }
 
-    const target = await this.resolveTarget(requester);
     const startedAt = this.support.runtime.clock();
+    const closing = readClosingGoal(request.goal);
+    const target =
+      closing === null
+        ? await this.resolveTarget(requester)
+        : await this.resolveClosingTarget(requester, closing.sequence, startedAt);
     const context = await this.support.contexts.open(target, startedAt);
     const serviceDates = request.serviceDates ?? [];
 
@@ -198,6 +205,47 @@ export class AgentRunService {
       toolCallCount: run.toolCallCount,
     });
     return true;
+  }
+
+  /**
+   * The period a closing run is about: the server's choice, never the model's.
+   *
+   * It becomes `AgentRun.periodId`, which every tool of the run reads. One that
+   * has not ended yet still gets its run, which then stops and says so.
+   */
+  private async resolveClosingTarget(
+    requester: AuthenticatedUser,
+    sequence: number | null,
+    startedAt: Date,
+  ): Promise<RunTargetRow> {
+    const target = await this.runs.findClosingTarget(
+      { userId: requester.userId, sppgId: requester.sppgId },
+      { sequence, today: jakartaCalendarDate(this.support.contexts.dayOf(startedAt)) },
+    );
+    if (target === null) {
+      throw sequence === null
+        ? new HttpException(
+            {
+              error: {
+                code: 'PERIOD_NOT_CLOSABLE',
+                message: 'Tidak ada periode yang sudah berakhir dan belum dikunci.',
+                details: {},
+              },
+            },
+            HttpStatus.UNPROCESSABLE_ENTITY,
+          )
+        : new NotFoundException({
+            error: {
+              code: 'PERIOD_NOT_FOUND',
+              message: `Periode ${String(sequence)} tidak ada.`,
+              details: {},
+            },
+          });
+    }
+    if (target.isLocked) {
+      throw new PeriodLockedError(target.sequence);
+    }
+    return target;
   }
 
   /**

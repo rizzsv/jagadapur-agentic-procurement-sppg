@@ -9,6 +9,7 @@ import { resolveServiceDates } from '../domain/rule-based-plan.js';
 import {
   EMPTY_RUN_FACTS,
   readAllocationFacts,
+  readLock,
   readMatches,
   readQueuedClaim,
   readQueuedOrders,
@@ -163,11 +164,12 @@ export class RunSession {
    * nothing that goes wrong may end the run as if it had not happened.
    */
   public get isDelivered(): boolean {
-    const { queued, payments, claim, matching } = this.facts;
+    const { queued, payments, claim, matching, locked } = this.facts;
     return (
       queued !== null ||
       payments !== null ||
       claim !== null ||
+      locked !== null ||
       // In a payment run matching is only the way to G4.
       (matching !== null && isMatchRun(this.goal))
     );
@@ -246,6 +248,9 @@ export class RunSession {
     }
     if (toolName === 'propose_return') {
       this.facts = { ...this.facts, claim: readQueuedClaim(data) };
+    }
+    if (toolName === 'lock_period') {
+      this.facts = { ...this.facts, locked: readLock(data) };
     }
     if (toolName === 'match_invoice') {
       this.facts = { ...this.facts, matching: readMatches(this.facts.matching, data) };

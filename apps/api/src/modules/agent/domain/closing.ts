@@ -4,8 +4,9 @@
  * Pure module.
  */
 
-import type { AgentPhase, RunStopCode } from '@dapurjaga/shared';
+import type { AgentPhase, RunStopCode, ToolName } from '@dapurjaga/shared';
 
+import { isClosingRun, lockPeriodInstruction } from './close-run.js';
 import { proposeReturnInstruction, readClaimTargets } from './claim-run.js';
 import type { RunView } from './llm-port.js';
 import { matchArgs, readMatchTargets } from './match-run.js';
@@ -14,6 +15,9 @@ import { describeCompliance, nextStep, ordersQueued } from './sourcing-progress.
 
 /** The phase a run works in, which decides the tools its model is given. */
 export function workingPhase(run: Pick<RunView, 'gate' | 'goal'>): AgentPhase {
+  if (isClosingRun(run.goal)) {
+    return 'CLOSE';
+  }
   if (readSettlement(run.goal) !== null || readMatchTargets(run.goal) !== null) {
     return 'SETTLE';
   }
@@ -35,6 +39,9 @@ export interface OpenWork {
 export function findOpenWork(
   run: Pick<RunView, 'gate' | 'goal' | 'approvalId' | 'lastCall' | 'sourcing'>,
 ): OpenWork | null {
+  if (isClosingRun(run.goal)) {
+    return findOpenClosing(run);
+  }
   const settlement = readSettlement(run.goal);
   if (settlement !== null) {
     return findOpenSettlement(run, settlement);
@@ -66,6 +73,39 @@ export function findOpenWork(
         : 'send_purchase_orders belum berhasil dijalankan.',
     next: sendOrdersInstruction(approvalId),
   };
+}
+
+function findOpenClosing({
+  gate,
+  approvalId,
+  lastCall,
+  sourcing,
+}: Pick<RunView, 'gate' | 'approvalId' | 'lastCall' | 'sourcing'>): OpenWork | null {
+  const done = (tool: ToolName): boolean => sourcing.completedTools.includes(tool);
+  const lastError = describeLastError(lastCall);
+  if (gate !== 'APPROVED' || approvalId === null) {
+    const drafted = done('draft_period_report');
+    return {
+      code: 'APPROVAL_NOT_REQUESTED',
+      undone: 'tanpa meminta G5',
+      problem: drafted ? 'G5 belum diminta untuk laporan ini.' : 'Laporan periode belum disusun.',
+      state:
+        lastError ??
+        `${drafted ? 'request_approval' : 'draft_period_report'} belum berhasil dijalankan.`,
+      next: drafted
+        ? 'Panggil request_approval dengan gate G5, tanpa targetIds.'
+        : 'Panggil draft_period_report tanpa argumen.',
+    };
+  }
+  return done('lock_period')
+    ? null
+    : {
+        code: 'PERIOD_NOT_LOCKED',
+        undone: 'tanpa mengunci periode yang sudah disetujui',
+        problem: 'G5 sudah disetujui, tetapi periode belum dikunci.',
+        state: lastError ?? 'lock_period belum berhasil dijalankan.',
+        next: lockPeriodInstruction(approvalId),
+      };
 }
 
 function findOpenMatching(
