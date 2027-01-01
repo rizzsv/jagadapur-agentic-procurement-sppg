@@ -8,7 +8,7 @@
 | Kriteria guidebook | Bukti |
 |---|---|
 | Beyond text generation | Agen menulis data (draf PO, alokasi, laporan) dan memicu aksi ke mock pemasok/pembayaran |
-| Tool calling / action execution | 17 tools: kueri DB, API mock, solver, rule engine |
+| Tool calling / action execution | 18 tools: kueri DB, API mock, solver, rule engine |
 | Reasoning & task decomposition | Rencana langkah JSON tampil sebelum eksekusi; plan-act-observe adaptif |
 | Human-in-the-loop | 5 gerbang, ditegakkan executor dengan hash |
 
@@ -59,7 +59,7 @@ Loop di atas hidup di `apps/api/src/modules/agent/`:
 | `infrastructure/agent-run.repository.ts` | `AgentRun` + `AgentStep`; `recordStep()` satu-satunya tempat langkah ditulis, dan sejak T-34 ia menulis langkah + `AGENT_TOOL_CALLED` dalam satu transaksi |
 | `infrastructure/agent-event.bus.ts` | satu `ReplaySubject` per run, supaya panel yang telat tetap melihat `plan.created` lebih dulu |
 | `domain/run-dates.ts` | menjaga argumen tanggal tool tetap di hari run: yang kosong diisi, yang di luar ditolak (KAN-24) |
-| `prompts/system.ts` | prompt sistem v11 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
+| `prompts/system.ts` | prompt sistem v12 dan `PROMPT_VERSION`, dicatat di setiap `AgentRun` |
 
 **Rencana keluar sebelum tool pertama.** Rencana disimpan di `AgentRun.plan` dan dikirim sebagai `plan.created` sebelum satu pun tool dijalankan; rencana yang tidak bisa dibaca diminta ulang maksimal dua kali, lalu run `FAILED` dengan alasannya.
 
@@ -147,7 +147,8 @@ Satu baris per giliran, ditulis sekali dan tidak pernah direvisi — `recordStep
 | 14 | `propose_return` | **eksternal** | G3 | SETTLE |
 | 15 | `match_invoice` | internal | – | SETTLE |
 | 16 | `schedule_payment` | **eksternal** | G4 | SETTLE |
-| 17 | `draft_period_report` | internal | dikunci G5 | CLOSE |
+| 17 | `draft_period_report` | internal | – | CLOSE |
+| 18 | `lock_period` | **eksternal** | G5 | CLOSE |
 
 **Run pembayaran (T-43).** Tujuan yang meminta bayar dan menyebut nomor tagihan (`Bayar tagihan INV-…`) bekerja di fase SETTLE: `request_approval` G4, berhenti sampai dua penyetuju memutuskan, lalu `schedule_payment`. Tanpa nomor tagihan, `POST /agent-runs` menolak sebelum run dibuat. Model tidak bisa menambah tagihan, meminta gerbang lain, atau membaca data rekening. Ringkasannya memakai status pembayaran dari database, jadi klaim "sudah dibayar" dari model dibuang kalau simulator belum menerima. Mode `replay` menolak run pembayaran karena rekamannya hanya untuk belanja.
 
@@ -174,6 +175,24 @@ Baris, jumlah, dan nilai klaim dihitung server; model hanya menyebut nomor PO. R
 | Run pembayaran, tagihan yang diminta belum cocok | G4 ditolak `APPROVAL_TARGET_EMPTY`; `match_invoice` boleh dipanggil untuk tagihan itu, lalu G4 diminta lagi |
 
 Model tidak menghitung selisih dan tidak menentukan verdict. Ringkasan run dibaca dari baris `Invoice`, bukan dari kata-kata model. Observation hanya memuat hitungan dan satu baris per tagihan; nomor tagihan berasal dari pemasok, jadi di-escape dan dipotong 64 karakter. Mode `manual` menjalankan run ini tanpa Gemini. Mode `replay` menolaknya.
+
+**Run penutupan (T-51).** Tujuan tentang menutup, mengunci, atau melaporkan satu periode (`Tutup periode 3`, `Kunci laporan periode 3`, `Susun laporan periode`) bekerja di fase CLOSE: `draft_period_report`, `request_approval` G5, berhenti sampai Kepala SPPG memutuskan, lalu `lock_period`.
+
+Periodenya ditentukan server dan disimpan di `AgentRun.periodId`; model tidak bisa memilihnya. Dengan nomor di tujuan: periode itu. Tanpa nomor: periode terbaru yang sudah berakhir dan belum dikunci.
+
+| Keadaan | Yang terjadi |
+|---|---|
+| Nomor periode tidak ada di dapur ini | 404 `PERIOD_NOT_FOUND`, run tidak dibuat |
+| Periode sudah terkunci | 409 `PERIOD_LOCKED`, run tidak dibuat |
+| Tanpa nomor, dan tidak ada periode yang bisa ditutup | 422 `PERIOD_NOT_CLOSABLE`, run tidak dibuat |
+| Dua nomor periode, tanggal tanpa nomor, atau digabung dengan klaim atau pembayaran | 400, run tidak dibuat |
+| Periode belum berakhir, atau masih ada pekerjaan terbuka | `STOPPED`, `PERIOD_NOT_CLOSABLE` dengan daftarnya, tanpa approval |
+| Model memanggil tool belanja, klaim, pencocokan, atau pembayaran | `TOOL_NOT_ALLOWED` |
+| G5 ditolak | `STOPPED`, `APPROVAL_REJECTED`. Periode tetap terbuka |
+| Data berubah sesudah G5 disetujui | `lock_period` menjawab `APPROVAL_HASH_MISMATCH`, run `STOPPED`, `PERIOD_NOT_LOCKED`. Mulai run penutupan baru |
+| G5 disetujui, model menulis teks sebelum `lock_period` sukses | Pengingat, lalu `STOPPED`, `PERIOD_NOT_LOCKED` |
+
+Observation hanya memuat angka, jumlah pengecualian, dan daftar pekerjaan terbuka. Alasan G2, catatan penerimaan, dan alasan klaim tidak dikirim ke model; nomor tagihan di-escape. Ringkasan run dibaca dari baris `Period`, jadi "sudah dikunci" dari model dibuang kalau periodenya masih terbuka. Mode `manual` menjalankan run ini tanpa Gemini. Mode `replay` menolaknya.
 
 Fase menentukan daftar tool yang **dikirim ke model**. Tool di luar fase tidak dideklarasikan sama sekali (bukan cuma ditolak).
 
