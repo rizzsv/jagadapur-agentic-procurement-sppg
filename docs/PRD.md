@@ -59,7 +59,7 @@ Pembingkaian: **membantu petugas mematuhi aturan**, bukan menuduh. Lihat §12 da
 | F2 | Penawaran & alokasi pemasok | RFQ ke pemasok tiruan, banding HET/HAP, bagi ke ≥15 pemasok, prioritas lokal | Draf PO per pemasok + alasan |
 | F3 | Pemeriksa aturan | Jalankan R1–R10 (kode), cari jalan keluar dulu sebelum minta pengecualian | Daftar lolos/gagal + pasal aturan |
 | F4 | Cocok 3 dokumen & pembayaran | Cocokkan PO–terima–invoice (`match_invoice`, invoice diketik manual, T-50), siapkan retur/potong tagihan, jadwalkan bayar sisanya | Antrean **pengecualian saja** |
-| F5 | Laporan periode & jejak audit | Susun realisasi, sisa dana, daftar pengecualian; replay setiap langkah agen | Laporan siap kunci + replay |
+| F5 | Laporan periode & jejak audit | Susun realisasi, sisa dana, daftar pengecualian (`draft_period_report`), lalu kunci periode (`lock_period`, T-51); replay setiap langkah agen | Laporan siap kunci + replay |
 
 ## 6. Gerbang persetujuan (HITL)
 
@@ -69,7 +69,7 @@ Pembingkaian: **membantu petugas mematuhi aturan**, bukan menuduh. Lihat §12 da
 | **G2** Pengecualian aturan | R1/R2/R3/R9 tak bisa dipenuhi | Kepala SPPG | R4 tidak bisa dikecualikan; semua G2 masuk laporan |
 | **G3** Retur/potong tagihan | Barang kurang/rusak/tagihan tak cocok | Kepala SPPG | Pesan ke pemasok terkirim setelah disetujui |
 | **G4** Bayar pemasok | Sebelum jadwal bayar | Kepala SPPG **dan** Mitra | Rekening berubah = selalu ditolak |
-| **G5** Kunci laporan | Akhir periode | Kepala SPPG | Data periode read-only setelah kunci |
+| **G5** Kunci laporan | Akhir periode, setelah tidak ada pekerjaan terbuka | Kepala SPPG | Data periode read-only setelah kunci |
 
 Semua persetujuan: SHA-256 payload kanonik, kedaluwarsa 12 jam, pembuat ≠ penyetuju. **G1, G2, G4 tidak boleh dipotong dari scope.**
 
@@ -123,8 +123,8 @@ Parameter aturan = **data berversi**, bukan hardcode: model `RuleConfig`, satu b
 - [ ] Rekening pemasok berubah → pembayaran ditolak otomatis + alasan.
 
 **US-5 (F5, G5)** Sebagai Dimas, saya mengunci laporan periode.
-- [ ] Laporan: realisasi, sisa dana (R8), semua G2, semua selisih.
-- [ ] Setelah G5, endpoint ubah data periode mengembalikan 409.
+- [x] Laporan: realisasi, sisa dana (R8), semua G2, semua selisih. Bukti: `apps/api/src/modules/report/domain/period-report.spec.ts` dan `apps/api/src/test/period-close.int-spec.ts` (T-51). Halamannya T-52.
+- [x] Setelah G5, endpoint ubah data periode mengembalikan 409. Bukti: `apps/api/src/test/period-lock.int-spec.ts` (T-51).
 - [ ] Replay jejak audit menampilkan seluruh AgentStep satu run.
 
 **US-6 (Juri)** Sebagai juri, saya bisa smoke test tanpa hambatan.

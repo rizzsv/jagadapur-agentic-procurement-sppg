@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 
 import { AgentEventsModule } from '../agent/agent-events.module.js';
 import { AuditModule } from '../audit/audit.module.js';
+import { ReportModule } from '../report/report.module.js';
 import { AuthModule } from '../auth/auth.module.js';
 
 import { ActiveUserGuard } from '../../common/guards/active-user.guard.js';
@@ -18,6 +19,7 @@ import {
   G2PayloadBuilder,
   G3PayloadBuilder,
   G4PayloadBuilder,
+  G5PayloadBuilder,
   type ApprovalPayloadBuilderMap,
 } from './application/payload-builder.js';
 import { ApprovalRepository } from './infrastructure/approval.repository.js';
@@ -38,7 +40,7 @@ import { ApprovalController } from './presentation/approval.controller.js';
  * agent module would close the loop (`AgentModule` → `ToolsModule` → here).
  */
 @Module({
-  imports: [AuditModule, AuthModule, AgentEventsModule],
+  imports: [AuditModule, AuthModule, AgentEventsModule, ReportModule],
   controllers: [ApprovalController],
   providers: [
     ApprovalRepository,
@@ -47,19 +49,26 @@ import { ApprovalController } from './presentation/approval.controller.js';
     G2PayloadBuilder,
     G3PayloadBuilder,
     G4PayloadBuilder,
+    G5PayloadBuilder,
     {
-      // One builder per gate (decision 4). G5 adds a line here
-      // and a class beside `G1PayloadBuilder`, and touch nothing else.
+      // One builder per gate (decision 4).
       provide: APPROVAL_PAYLOAD_BUILDERS,
       useFactory: (
-        ...[G1, G2, G3, G4]: [
+        ...[G1, G2, G3, G4, G5]: [
           G1PayloadBuilder,
           G2PayloadBuilder,
           G3PayloadBuilder,
           G4PayloadBuilder,
+          G5PayloadBuilder,
         ]
-      ): ApprovalPayloadBuilderMap => ({ G1, G2, G3, G4 }),
-      inject: [G1PayloadBuilder, G2PayloadBuilder, G3PayloadBuilder, G4PayloadBuilder],
+      ): ApprovalPayloadBuilderMap => ({ G1, G2, G3, G4, G5 }),
+      inject: [
+        G1PayloadBuilder,
+        G2PayloadBuilder,
+        G3PayloadBuilder,
+        G4PayloadBuilder,
+        G5PayloadBuilder,
+      ],
     },
     ApprovalPayloadRegistry,
     {

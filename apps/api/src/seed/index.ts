@@ -20,7 +20,7 @@ import type { Prisma } from '../generated/prisma/client.js';
 
 import { seedIngredients } from './ingredients.js';
 import { seedMenu } from './menu.js';
-import { seedPeriods } from './periods.js';
+import { ACTIVE_SERVICE_DATES, PREVIOUS_SERVICE_DATES, seedPeriods } from './periods.js';
 import { seedReferencePrices } from './reference-prices.js';
 import { seedScenarios } from './scenarios.js';
 import { seedOrganisation, USERS } from './sppg-users.js';
@@ -44,7 +44,17 @@ export async function seedAll(prisma: Prisma.TransactionClient): Promise<SeedSum
   await seedReferencePrices(prisma, ingredientIdByCode);
   const supplierIdByCode = await seedSuppliers(prisma, organisation.sppgId);
   const periods = await seedPeriods(prisma, organisation.sppgId);
-  await seedMenu(prisma, { periodId: periods.activePeriodId, ingredientIdByCode });
+  await seedMenu(prisma, {
+    periodId: periods.activePeriodId,
+    serviceDates: ACTIVE_SERVICE_DATES,
+    ingredientIdByCode,
+  });
+  // The report of the period before needs its budget, which is its menu's (T-51).
+  await seedMenu(prisma, {
+    periodId: periods.previousPeriodId,
+    serviceDates: PREVIOUS_SERVICE_DATES,
+    ingredientIdByCode,
+  });
   await seedStock(prisma, { sppgId: organisation.sppgId, ingredientIdByCode });
 
   const recordedById = organisation.userIdByEmail.get(RECEIPT_RECORDER_EMAIL);

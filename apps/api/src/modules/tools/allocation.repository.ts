@@ -3,6 +3,7 @@ import { type PurchaseOrderLine } from '@dapurjaga/shared';
 
 import { AuditService } from '../audit/application/audit.service.js';
 import { hashEntity } from '../audit/domain/hash.js';
+import { assertPeriodWritable } from '../../common/period/period-lock.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
@@ -85,6 +86,7 @@ export class AllocationRepository {
    */
   public async replaceDraftPurchaseOrders(request: ReplaceDraftsRequest): Promise<string[]> {
     return this.prisma.$transaction(async (tx) => {
+      await assertPeriodWritable(tx, request.periodId);
       await tx.purchaseOrder.deleteMany({
         where: { periodId: request.periodId, status: 'DRAFT' },
       });

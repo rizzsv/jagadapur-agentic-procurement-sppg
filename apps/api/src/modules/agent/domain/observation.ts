@@ -13,6 +13,7 @@
 
 import { sealText, wrapUntrusted, type ToolName } from '@dapurjaga/shared';
 
+import { lockPeriodInstruction } from './close-run.js';
 import { proposeReturnInstruction } from './claim-run.js';
 import { sendOrdersInstruction } from './closing.js';
 import type { LlmContent } from './llm-port.js';
@@ -236,6 +237,8 @@ function nextAfterRejection(gate: string): string {
       return 'Klaim ini tidak diajukan ulang.';
     case 'G4':
       return 'Pembayaran ini tidak dilanjutkan.';
+    case 'G5':
+      return 'Periode tetap terbuka.';
     default:
       return 'Susun ulang belanja dengan mempertimbangkan alasan itu, jalankan check_compliance lagi, lalu ajukan G1 baru.';
   }
@@ -249,6 +252,8 @@ function nextAfterApproval({ gate, approvalId }: { gate: string; approvalId: str
       return proposeReturnInstruction(approvalId);
     case 'G4':
       return schedulePaymentInstruction(approvalId);
+    case 'G5':
+      return lockPeriodInstruction(approvalId);
     default:
       return 'Tetap di SOURCE. Jalankan check_compliance lagi tanpa poDraftIds. Minta G1 hanya bila lolos.';
   }

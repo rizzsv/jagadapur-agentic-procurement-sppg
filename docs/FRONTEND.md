@@ -245,6 +245,7 @@ Semua uang adalah **string digit rupiah** dan semua kuantitas string 3 desimal �
 | G2 | `exceptions[].requestedReason`, `facts.matchedOn` |
 | G3 | `lines[].note`, `invoiceNumber`, `claim.failureReason` |
 | G4 | `invoices[].number`, `payment.failureReason` |
+| G5 dan `/reports/[periodId]` | di `report.exceptions[]`: `findings[].requestedReason`, `decisions[].reason`, `failureReason`, `number`, `invoiceNumber`, `notes`, `lines[].note`; juga `report.openItems[].reference` dan `report.runs[].goal` |
 | Detail tagihan | `number`, `lines[].listingName` (field baru, opsional) |
 | Run | `goal`, `summary`, `stoppedReason` |
 
@@ -264,11 +265,40 @@ Semua uang adalah **string digit rupiah** dan semua kuantitas string 3 desimal �
 
 Tampilkan `summary` sebagai peringatan kuning di langkah itu. Ini bukan error dan bukan event terminal: run tetap berjalan. Paling banyak satu per sumber per run. Potongan teksnya ada di `GET /agent-runs/:id/audit`, aksi `UNTRUSTED_TEXT_FLAGGED`. Fixture golden run tidak memuat event ini.
 
+**Laporan periode** (T-51, catatan untuk Jonathan di T-52; skema `PeriodReportViewSchema`, dari `GET /reports/:periodId`):
+
+```jsonc
+{
+  "periodId": "…", "periodSequence": 3, "startDate": "2026-12-14", "endDate": "2026-12-25",
+  "ruleConfigVersion": 1,
+  "budgetRupiah": "276000000", "carryInRupiah": "0", "paguRupiah": "276000000",
+  "committedRupiah": "4700000", "invoicedRupiah": "4700000", "claimedRupiah": "320000",
+  "realisasiRupiah": "4380000",
+  "carryOutRupiah": "271620000", "overspendRupiah": "0",
+  "exceptions": [{ "kind": "G3_CLAIM", "poNumber": "…", "amountRupiah": "320000" }],   // field per `kind` ada di skema
+  "openItems": [],                     // { code, reference, detail }; kosong = boleh dikunci
+  "runs": [{ "runId": "…", "goal": "…", "status": "COMPLETED" }],
+  "reportHash": "64 heksadesimal",
+  "lockedAt": null,                    // null = draf
+  "lockedBy": null                     // { name, role } sesudah dikunci
+}
+```
+
+- `lockedAt` null: beri label "Draf" dan tampilkan `openItems[].detail` sebagai daftar yang harus dibereskan. Angkanya bisa berubah tiap dibuka.
+- `lockedAt` terisi: tampilkan waktu, `lockedBy.name`, dan `reportHash`. Isinya snapshot yang disetujui.
+- `kind` di `exceptions`: `OVERSPEND`, `G2_WAIVER`, `G3_CLAIM`, `INVOICE_DISPUTED`, `PAYMENT_FAILED`, `RECEIPT_SHORT`. Tagihan sengketa membawa `label` siap tampil.
+- `runs[].runId` untuk link ke `/audit/[runId]`.
+- `requestedReason`, `reason`, `note`, `notes`, `failureReason`, `number`, dan `goal` ditulis orang. Render sebagai teks biasa.
+- **PDF:** backend tidak membuat PDF. Halaman ini dicetak lewat browser: tombol `window.print()` dan CSS `@media print` yang menyembunyikan navigasi dan tombol. Cetak `reportHash` dan `lockedAt`; beri tanda "DRAF" kalau belum dikunci.
+- **Tombol kunci** memulai run: `POST /agent-runs` dengan `goal` `"Tutup periode 3"` (hanya Pengawas Keuangan). Jawaban 409 `PERIOD_LOCKED` dan 422 `PERIOD_NOT_CLOSABLE` ditampilkan apa adanya.
+- Kartu G5: `payload.report` berisi laporan yang sama, `payload.summary` satu barisnya.
+- Event SSE-nya sama dengan run lain, termasuk `untrusted.flagged` sesudah `draft_period_report` kalau teks di laporan mencurigakan. `run.stopped` punya tiga `reasonCode` baru: `PERIOD_NOT_CLOSABLE`, `PERIOD_NOT_LOCKED`, dan `PERIOD_LOCKED`.
+
 **Jawaban keputusan** (`POST /approvals/:id/decision`) mengembalikan `{ approvalId, status, decidedAt, awaitingRoles, runStatus }`. `awaitingRoles` kosong berarti sudah lengkap; untuk G4 ia masih memuat peran kedua. `runStatus` `RESUMABLE` berarti agen akan melanjutkan begitu stream dibuka lagi. Stream yang masih terbuka juga cukup: server mengeceknya tiap 5 detik.
 
 **Stream bisa berakhir tanpa event penutup** saat run menunggu persetujuan lebih dari 5 menit, supaya tab yang ditinggal tidak menahan server gratisnya. Itu bukan error: tampilkan status menunggu, dan buka stream lagi saat pengguna kembali atau `runStatus` berubah menjadi `RESUMABLE`.
 
-**Penolakan yang harus ditampilkan apa adanya** (BACKEND.md §3): 403 `SELF_APPROVAL_FORBIDDEN` dan `APPROVAL_ROLE_FORBIDDEN`, 409 `APPROVAL_ALREADY_DECIDED` dan `APPROVAL_CONSUMED`, 410 `APPROVAL_EXPIRED`, 422 `APPROVAL_HASH_MISMATCH` ("muat ulang kartu"), 400 `VALIDATION_ERROR` untuk `REJECT` tanpa alasan.
+**Penolakan yang harus ditampilkan apa adanya** (BACKEND.md §3): 403 `SELF_APPROVAL_FORBIDDEN` dan `APPROVAL_ROLE_FORBIDDEN`, 409 `APPROVAL_ALREADY_DECIDED`, `APPROVAL_CONSUMED`, dan `PERIOD_LOCKED`, 410 `APPROVAL_EXPIRED`, 422 `APPROVAL_HASH_MISMATCH` ("muat ulang kartu"), 400 `VALIDATION_ERROR` untuk `REJECT` tanpa alasan.
 
 **`approval.requested` bukan event terminal.** Stream tetap dibuka sesudahnya, karena `approval.decided` menyusul di stream yang sama saat seseorang memutuskan.
 

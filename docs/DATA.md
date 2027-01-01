@@ -107,6 +107,13 @@ Unik pada `(approvalId, userId)`: satu orang satu keputusan. Itulah yang membuat
 
 Satu penerimaan paling banyak punya satu klaim selain `FAILED`. Penjaganya indeks unik parsial `SupplierClaim_active_receipt_key` yang ditulis tangan di migrasi, karena skema Prisma tidak bisa menyatakan syaratnya.
 
+### `Period` dan snapshot laporan (T-51)
+
+- **Terkunci = `lockedAt` terisi.** `status = LOCKED` hanya boleh ada bersama `lockedAt`. Keduanya ditulis satu kali, oleh `lock_period`. Periode yang sudah selesai tetapi belum dikunci berstatus `ACTIVE`, jadi bisa ada lebih dari satu periode `ACTIVE`; run baru dan dashboard memakai yang `sequence`-nya paling besar.
+- `lockedById` adalah penyetuju G5, bukan yang memulai run.
+- `carryOutRupiah` diisi saat kunci: pagu dikurangi realisasi, minimal 0. `carryInRupiah` periode berikutnya **tidak** ikut diubah; penerusannya langkah lanjutan.
+- Snapshot laporan disimpan di `Approval.payload` G5 yang `CONSUMED`, skema `G5ApprovalPayloadSchema`. Tidak ada tabel laporan. Bentuk laporannya `PeriodReportSchema` di `packages/shared/src/report/`.
+
 ### `Invoice.matchResult` (T-50)
 
 Hasil `match_invoice`, skema `InvoiceMatchResultSchema` di `packages/shared/src/invoice/match-result.ts`. Null sebelum tagihan dicocokkan, dan untuk tagihan seed 4a yang ditanam sebagai `MATCHED`. Uang dan jumlah disimpan sebagai string.
@@ -306,11 +313,11 @@ dua kali menghasilkan isi yang sama persis. Panduan lengkap: `prisma/seed/README
 |---|---|---|
 | SPPG | 1 — `SPPG-MELATI-01`, Zona 1, 3.000 porsi/hari | `code` |
 | Pengguna | 3 — Rina (`PENGAWAS_KEUANGAN`), Dimas (`KEPALA_SPPG`), Mitra | `email`, domain `melati.example` |
-| Periode | 2 — periode 3 selesai, periode 4 aktif mulai 4 Jan 2027 | `(sppgId, sequence)` |
+| Periode | 2 — periode 3 (14–25 Des 2026) selesai tetapi belum dikunci, periode 4 aktif mulai 4 Jan 2027 | `(sppgId, sequence)` |
 | Bahan | 45 — 7 wajib portal (R9), 3 terlarang (R4) | `code` |
 | Harga acuan | 10 — HET beras, HAP komoditas lain, Zona 1 | `(ingredientId, kind, priceZone, effectiveFrom)` |
 | Pemasok | 24, 15 lokal, termasuk 5 kode skenario | `code` |
-| Menu | 10 hari × 2 kelompok porsi | `(periodId, serviceDate)` |
+| Menu | 10 hari × 2 kelompok porsi, untuk periode 3 dan 4. Menu periode 3 dipakai menghitung pagu laporannya | `(periodId, serviceDate)` |
 | Stok awal | 8 bahan kering | `(sppgId, ingredientId, countedAt)` |
 
 Pagu periode dihitung, bukan ditulis: `(1.200 × 8.000) + (1.800 × 10.000)` per

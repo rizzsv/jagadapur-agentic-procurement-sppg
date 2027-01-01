@@ -182,6 +182,10 @@ export const RunFailedEventSchema = z.strictObject({
  *    (T-43).
  *  - `CLAIM_NOT_QUEUED` — G3 was approved and the claim was never queued (T-49).
  *  - `INVOICES_NOT_MATCHED` — a matching run closed without matching (T-50).
+ *  - `PERIOD_NOT_LOCKED` — a closing run ended with its period still open
+ *    (T-51).
+ *  - `PERIOD_NOT_CLOSABLE` — the period has open work or has not ended yet.
+ *  - `PERIOD_LOCKED` — the period is already locked.
  *  - `BANK_ACCOUNT_CHANGED` — a supplier's account changed or cannot be
  *    verified. Only a person outside this system can settle that.
  *  - `REPLAY_DIVERGED` — a tool answered differently from the recorded run, so
@@ -195,6 +199,9 @@ export const RunStopCodeSchema = z.enum([
   'PAYMENT_NOT_SCHEDULED',
   'CLAIM_NOT_QUEUED',
   'INVOICES_NOT_MATCHED',
+  'PERIOD_NOT_LOCKED',
+  'PERIOD_NOT_CLOSABLE',
+  'PERIOD_LOCKED',
   'BANK_ACCOUNT_CHANGED',
   'REPLAY_DIVERGED',
 ]);

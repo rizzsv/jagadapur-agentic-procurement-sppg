@@ -9,6 +9,7 @@ import {
   type MatchInvoiceResult,
 } from '@dapurjaga/shared';
 
+import { assertOrdersWritable } from '../../../common/period/period-lock.js';
 import type { Prisma } from '../../../generated/prisma/client.js';
 import { ClaimRepository } from '../../outbox/claim.repository.js';
 import type { RuleParams } from '../../rules/domain/rule-params.js';
@@ -76,7 +77,10 @@ export class InvoiceMatcher {
     });
   }
 
-  /** The bills to match, locked. A closed period is not written to (BACKEND.md §2.9). */
+  /**
+   * The bills to match, locked. Naming one of a closed period is refused
+   * (BACKEND.md §2.9); "every bill" passes over them, since none is still open.
+   */
   private async select(
     tx: Tx,
     { sppgId, targets }: MatchRequest,
@@ -84,7 +88,7 @@ export class InvoiceMatcher {
     const everything = targets.length === 0;
     const found = await tx.invoice.findMany({
       where: {
-        purchaseOrder: { period: { sppgId, lockedAt: null } },
+        purchaseOrder: { period: { sppgId, ...(everything ? { lockedAt: null } : {}) } },
         ...(everything
           ? { status: { in: ['RECEIVED', 'DISPUTED'] } }
           : { OR: [{ id: { in: [...targets] } }, { number: { in: [...targets] } }] }),
@@ -96,13 +100,11 @@ export class InvoiceMatcher {
       (target) => !found.some(({ id, number }) => id === target || number === target),
     );
     if (missing.length > 0) {
-      throw new InvoiceError(
-        'INVOICE_NOT_FOUND',
-        `Tagihan ${missing.join(', ')} tidak ada, atau periodenya sudah dikunci.`,
-      );
+      throw new InvoiceError('INVOICE_NOT_FOUND', `Tagihan ${missing.join(', ')} tidak ada.`);
     }
     const chosen = everything ? found.slice(0, MATCH_INVOICE_LIMIT) : found;
     const ids = chosen.map(({ id }) => id);
+    await assertOrdersWritable(tx, { invoices: { some: { id: { in: ids } } } });
     await this.invoices.lock(tx, {
       orderIds: chosen.map(({ purchaseOrderId }) => purchaseOrderId),
       invoiceIds: ids,

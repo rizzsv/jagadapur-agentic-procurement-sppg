@@ -28,7 +28,7 @@ import { splitPortionsByShare, totalPortionsOf } from '@dapurjaga/shared';
 
 import type { Prisma } from '../generated/prisma/client.js';
 
-import { ACTIVE_SERVICE_DATES, PORTIONS_GROUP_A, PORTIONS_GROUP_B, utcDate } from './periods.js';
+import { PORTIONS_GROUP_A, PORTIONS_GROUP_B, utcDate } from './periods.js';
 
 /** The two per-portion budget groups, as `RuleConfig` spells them (R5). */
 const GROUP_A = '8000';
@@ -363,14 +363,15 @@ export async function seedMenu(
   prisma: Prisma.TransactionClient,
   options: {
     readonly periodId: string;
+    readonly serviceDates: readonly string[];
     readonly ingredientIdByCode: ReadonlyMap<string, string>;
   },
 ): Promise<void> {
-  if (DAYS.length !== ACTIVE_SERVICE_DATES.length) {
+  if (DAYS.length !== options.serviceDates.length) {
     throw new Error('Jumlah hari menu tidak sama dengan jumlah tanggal layanan');
   }
 
-  for (const [index, serviceDate] of ACTIVE_SERVICE_DATES.entries()) {
+  for (const [index, serviceDate] of options.serviceDates.entries()) {
     const day = DAYS[index];
     if (day === undefined) {
       throw new Error(`Menu hari ke-${String(index + 1)} tidak ada`);

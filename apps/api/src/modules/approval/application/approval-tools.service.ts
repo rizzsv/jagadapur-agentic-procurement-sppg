@@ -22,8 +22,7 @@ import { ApprovalService } from './approval.service.js';
  * (decision 3).
  *
  * Declared in **every** phase (AI_AGENT.md §3): a gate can be needed while
- * sourcing, while settling and while closing, and a phase list would be a list
- * somebody has to remember to extend when G5 arrives.
+ * sourcing, while settling and while closing.
  */
 const EVERY_PHASE: readonly AgentPhase[] = ['PLAN', 'SOURCE', 'EXECUTE', 'SETTLE', 'CLOSE'];
 
@@ -41,6 +40,7 @@ const TOOL_ERROR_BY_APPROVAL_CODE: Readonly<Record<string, ToolErrorCode>> = {
   APPROVAL_GATE_UNSUPPORTED: 'APPROVAL_GATE_UNSUPPORTED',
   APPROVAL_RUN_REQUIRED: 'APPROVAL_RUN_REQUIRED',
   BANK_ACCOUNT_CHANGED: 'BANK_ACCOUNT_CHANGED',
+  PERIOD_NOT_CLOSABLE: 'PERIOD_NOT_CLOSABLE',
 };
 
 function toToolErrorCode(code: string): ToolErrorCode {

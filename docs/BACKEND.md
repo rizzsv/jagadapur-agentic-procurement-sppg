@@ -21,7 +21,7 @@ apps/api/src/
     agent/                 # orchestrator, prompts, run/step repo, SSE
                            #   (T-32/T-33: domain/ murni, LlmPort + adapter Gemini,
                            #    ScriptedLlm untuk test, bus event per run)
-    tools/                 # 17 tool handler + registry + executor
+    tools/                 # 18 tool handler + registry + executor
                            #   (T-27: 7 tool baca, domain/ murni, repository baca saja)
                            #   (T-28: request_quotes + ToolRegistryService)
                            #   (T-29: check_compliance + loader-nya)
@@ -29,7 +29,7 @@ apps/api/src/
     quote/                 # RFQ, Quote, recordQuoteResponse (T-28)
     rules/                 # R1–R10 (domain murni) + RuleConfig berversi (ADR-008)
     allocation/            # solver pemasok (domain murni, T-31)
-    report/                # draft_period_report, G5
+    report/                # draft_period_report, lock_period (G5), GET /reports/:periodId
     outbox/                # OutboxMessage, dispatcher, retry
     audit/                 # AuditEvent append-only berantai hash (T-34)
                            #   (domain/ murni: rumus hash, verifikasi rantai,
@@ -52,7 +52,7 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 6. **Transaksi DB** untuk setiap use case yang menulis >1 tabel (`prisma.$transaction`).
 7. **Setiap aksi yang mengubah data** menulis `AuditEvent` (actor, action, entity, before/after hash, waktu) **di dalam transaksi yang sama dengan write-nya** (T-34). Event yang commit sementara write-nya batal lebih buruk daripada tidak ada event: ia mengatakan sesuatu yang tidak terjadi. `AuditService.record(tx, …)` karena itu menerima transaksi pemanggil dan tidak pernah membuka transaksinya sendiri.
 8. **Tidak ada `any`**, tidak ada `console.log` (pakai Logger). Error lempar `DomainError` dengan kode.
-9. **Periode terkunci (G5)** → semua write ke periode itu 409 `PERIOD_LOCKED`.
+9. **Periode terkunci (G5)** → semua write ke periode itu 409 `PERIOD_LOCKED`. Terkunci = `Period.lockedAt` terisi. Write baru wajib memanggil `assertPeriodWritable` atau `assertOrdersWritable` (`common/period/period-lock.ts`) di dalam transaksinya, sebelum mengunci baris lain (§7b).
 10. **Mock dan uji juri** hanya aktif bila `DEMO_MODE=true`.
 
 ## 3. Konvensi API
@@ -74,7 +74,7 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | 404 | Tidak ada |
 | 409 | Konflik state: `PERIOD_LOCKED`, `APPROVAL_ALREADY_DECIDED`, `APPROVAL_CONSUMED` |
 | 410 | `APPROVAL_EXPIRED` |
-| 422 | Aturan bisnis gagal: `RULE_VIOLATION`, `APPROVAL_HASH_MISMATCH`, `BANK_ACCOUNT_CHANGED` |
+| 422 | Aturan bisnis gagal: `RULE_VIOLATION`, `APPROVAL_HASH_MISMATCH`, `BANK_ACCOUNT_CHANGED`, `PERIOD_NOT_CLOSABLE` |
 | 429 | Batas laju / batas agen |
 | 5xx | Bug / layanan luar; selalu ada `traceId` |
 
@@ -87,7 +87,7 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | GET | `/periods/active/dashboard` | semua | dashboard periode `ACTIVE` milik dapur di token |
 | GET | `/periods/:id/dashboard` | semua | porsi, pagu, sisa dana, status run |
 | GET | `/demo/agent-run-sample/stream` | publik | SSE: putar ulang fixture golden run; **hanya ada bila `DEMO_ENDPOINTS=true`** |
-| POST | `/agent-runs` | PENGAWAS_KEUANGAN | `{ goal, serviceDates? }` → `{ runId, status }`; run jalan di latar belakang (T-32); `400` kalau meminta pembayaran tanpa nomor tagihan; `429` `RATE_LIMITED` kalau batas run semua pengunjung atau satu alamat IP penuh (SECURITY.md §2) |
+| POST | `/agent-runs` | PENGAWAS_KEUANGAN | `{ goal, serviceDates? }` → `{ runId, status }`; run jalan di latar belakang (T-32); `400` kalau meminta pembayaran tanpa nomor tagihan; run penutupan bisa dijawab 404, 409 `PERIOD_LOCKED`, atau 422 `PERIOD_NOT_CLOSABLE` (AI_AGENT.md §3); `429` `RATE_LIMITED` kalau batas run semua pengunjung atau satu alamat IP penuh (SECURITY.md §2) |
 | GET | `/agent-runs/:id` | semua | run + langkah ringkas, tanpa `content` Gemini mentah (T-32) |
 | GET | `/agent-runs/:id/stream` | semua | SSE: plan, step, approval, selesai; melanjutkan run `RESUMABLE` dan run yang prosesnya mati. Run yang sudah berakhir dijawab dengan event penutupnya, dan stream menutup diri sesudah 5 menit menunggu persetujuan. 404 kalau run tidak ada |
 | GET | `/agent-runs/:id/steps` | semua | semua `AgentStep` satu run berurutan untuk replay, dengan argumen dan hasil, tanpa `content` Gemini (T-34) |
@@ -103,7 +103,7 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | POST | `/invoices` | PENGAWAS_KEUANGAN | catat tagihan yang diketik: `{ poNumber, number, issuedAt, lines: [{ ingredientCode, quantity, unit, unitPriceRupiah }], amountRupiah }` → 201 (T-50) |
 | POST | `/goods-receipts` | PENGAWAS_KEUANGAN | catat penerimaan |
 | POST | `/invoices/:id/match` | PENGAWAS_KEUANGAN | cocok 3 arah, logika yang sama dengan tool `match_invoice` → tagihan dengan hasilnya (T-50) |
-| GET | `/reports/:periodId` | semua | laporan periode |
+| GET | `/reports/:periodId` | semua | `PeriodReportView`. Belum terkunci: draf yang dihitung saat itu. Terkunci: snapshot yang disetujui di G5, plus `lockedAt` dan `lockedBy`. Periode dapur lain 404 (T-51) |
 | POST | `/outbox/:id/retry` | PENGAWAS_KEUANGAN | kirim ulang yang gagal |
 | POST | `/demo/reset` | KEPALA_SPPG | data demo kembali ke seed (< 30 detik), satu kali per 30 detik (`429` `RATE_LIMITED`); **hanya ada bila `DEMO_ENDPOINTS=true`** → `{ host, durationMs, tables: [{ table, before, after }], mockEntriesCleared }` (KAN-45) |
 | POST | `/demo/judge-test/unauthorized-po` | demo | uji juri: kirim PO tanpa/dengan hash salah → harus ditolak |
@@ -118,7 +118,7 @@ Per modul: `*.controller.ts` (tipis) → `*.service.ts` (use case) → `*.reposi
 | `INVOICE_DUPLICATE` | 409 | Nomor itu sudah dicatat untuk PO yang sama |
 | `INVOICE_PO_NOT_RECEIVED` | 422 | PO belum dikirim atau belum punya penerimaan |
 | `INVOICE_INGREDIENT_UNKNOWN` | 422 | Kode bahan tidak ada di katalog |
-| `PERIOD_LOCKED` | 422 | Periode PO sudah dikunci |
+| `PERIOD_LOCKED` | 409 | Periode PO sudah dikunci, juga untuk tagihan yang sudah `MATCHED` atau `PAID` |
 | `PURCHASE_ORDER_NOT_FOUND`, `INVOICE_NOT_FOUND` | 404 | Tidak ada, atau milik dapur lain |
 
 Nomor tagihan disimpan huruf besar: huruf dan angka, dipisah satu `-`, `/`, atau `_`, maksimal 64 karakter. Tujuan run membaca nomor dengan pola yang sama (`packages/shared/src/invoice/number.ts`), jadi `INV-7/A` tidak pernah terbaca sebagai `INV-7`. Tidak ada endpoint yang mengubah atau menghapus tagihan. Skemanya di `packages/shared/src/invoice/`.
@@ -284,6 +284,8 @@ hash = sha256(prevHash + "\n" + canonicalJson({ seq, sppgId, occurredAt, actorTy
 | `SUPPLIER_CLAIM_FAILED` | Dispatcher, saat batas percobaan habis | nomor PO, `reasonCode`, `kind`, total, jumlah percobaan, id approval dan outbox |
 | `INVOICE_RECORDED` | `POST /invoices`, satu transaksi dengan barisnya (T-50) | id dan nomor tagihan, nomor PO, total sebagai string |
 | `INVOICE_MATCHED` / `INVOICE_DISPUTED` | `match_invoice` (`AGENT`) atau `POST /invoices/:id/match` (`USER`), satu transaksi dengan statusnya. `WAITING` tidak dicatat karena tidak memutuskan apa pun | id dan nomor tagihan, `verdict`, `payableRupiah` |
+| `PERIOD_REPORT_DRAFTED` | `draft_period_report` (T-51); `afterHash` = `reportHash` | periodId, `reportHash`, angka utama sebagai string, jumlah pengecualian dan pekerjaan terbuka |
+| `PERIOD_LOCKED` | `lock_period`, satu transaksi dengan `Period` dan `CONSUMED` (T-51) | periodId, approvalId, lockedById, `carryOutRupiah`, `reportHash` |
 | `COMPLIANCE_CHECKED` | setelah aturan dijalankan (tidak ada write untuk digabung, jadi transaksinya sendiri) | phase, verdict, jumlah hasil, kode aturan yang gagal, versi RuleConfig, temuan, dan `priceComparisons` untuk R1 yang bisa minta G2 |
 
 `actorType`: `AGENT` untuk orkestrator dan tool, `USER` untuk aksi manusia (dipakai T-38), `SYSTEM` untuk sisanya.
@@ -458,7 +460,7 @@ Jalur dispatcher masih **terbuka** (ADR-004). Kode handler dan tabel sama untuk 
 **Alur `send_purchase_orders` (T-39, `modules/outbox/`):**
 
 1. Di transaksi gerbang: PO di payload G1 pindah `DRAFT → APPROVED`, dan satu `OutboxMessage` ditulis per PO. Isinya dari payload yang ditandatangani, bukan dari draf periode. Key-nya `${approvalId}:send_purchase_orders:${poId}`, karena satu G1 mencakup banyak PO.
-2. `targetIds` yang himpunannya berbeda, PO yang bukan draf lagi, atau periode yang dikunci dijawab `TOOL_STATE_INVALID`. Transaksinya batal, jadi approval masih bisa dipakai.
+2. `targetIds` yang himpunannya berbeda atau PO yang bukan draf lagi dijawab `TOOL_STATE_INVALID`; periode yang dikunci dijawab `PERIOD_LOCKED`. Transaksinya batal, jadi approval masih bisa dipakai.
 3. Sesudah commit, `OutboxWorker` menjalankan satu putaran di proses yang sama. Putaran yang sama jalan saat aplikasi mulai dan tiap 30 detik, jadi pesan dari proses yang mati tetap terkirim.
 4. `OutboxDispatcher` mengunci satu pesan dengan `FOR UPDATE SKIP LOCKED`, memanggil portal (tenggat 10 detik; batas transaksinya tenggat itu + 10 detik), lalu menulis PO `SENT` + `sentAt`, outbox `SENT`, dan `PO_SENT` dalam transaksi itu juga.
 5. Portal gagal: `attempts` naik dan `lastError` diisi. Percobaan berikutnya di putaran berikutnya; percobaan kelima yang gagal membuat pesan `FAILED`, sedangkan PO-nya tetap `APPROVED`. PO lain tidak ikut tertahan.
@@ -484,6 +486,40 @@ Klaim tidak mengubah status `Invoice`. `match_invoice` membaca klaim yang berlak
 4. Hasil, status, dan `AuditEvent` ditulis bersama. Hasil yang tidak berubah tidak ditulis ulang.
 
 G4 dan `schedule_payment` membayar `matchResult.payableRupiah`; tagihan tanpa `matchResult` dibayar penuh. G4 mencari tagihan di semua periode dapur yang belum dikunci, bukan hanya periode run.
+
+## 7b. Laporan periode dan kunci G5 (T-51, `modules/report/`)
+
+Laporan dihitung `report/domain/period-report.ts`, murni dan dengan `bigint`:
+
+| Angka | Dihitung dari |
+|---|---|
+| `paguRupiah` | Anggaran menu dengan fungsi yang sama dengan dashboard (`periodBudgetRupiah`) + `carryInRupiah` |
+| `committedRupiah` | PO berstatus `SENT` atau lebih jauh. Dashboard juga menghitung `APPROVED` |
+| `invoicedRupiah` | Semua tagihan |
+| `claimedRupiah` | `SupplierClaim` `SENT` |
+| `realisasiRupiah` | `Payment` `SENT`, bukan status PO |
+| `carryOutRupiah`, `overspendRupiah` | `computeCarryover(paguRupiah, realisasiRupiah)` (R8) |
+
+`exceptions` adalah daftar untuk dibaca: lebih belanja, semua G2, semua klaim, tagihan `DISPUTED`, pembayaran `FAILED`, dan penerimaan yang tidak lengkap. `openItems` adalah penghalang kunci:
+
+| Kode | Kapan |
+|---|---|
+| `INVOICE_NOT_MATCHED` | Tagihan masih `RECEIVED` |
+| `INVOICE_NOT_PAID` | Tagihan `MATCHED` tanpa pembayaran, atau pembayarannya gagal |
+| `PAYMENT_NOT_SENT` | Pembayaran belum `SENT` |
+| `CLAIM_NOT_SENT` | Klaim masih `QUEUED` |
+| `OUTBOX_NOT_SENT` | Pesan outbox masih `PENDING` |
+| `ORDER_NOT_RECEIVED` | PO `SENT` tanpa penerimaan |
+
+`reportHash` = `sha256(canonicalJson(isi laporan))`. Baris yang sama selalu memberi hash yang sama; laporan tidak memuat jam. Run penutupan sendiri tidak masuk `runs`, karena statusnya berubah selama menunggu G5.
+
+**Alur kunci:**
+
+1. `request_approval` G5 menghitung laporan. Ada `openItems` atau periode belum berakhir → 422 `PERIOD_NOT_CLOSABLE`, tanpa approval. Payload-nya snapshot laporan lengkap.
+2. `lock_period` berjalan di transaksi gerbang: baris `Period` dikunci `FOR UPDATE`, laporan dihitung ulang, hash-nya dibandingkan. Beda → 422 `APPROVAL_HASH_MISMATCH`, tidak ada yang berubah, dan approval belum terpakai.
+3. Transaksi yang sama mengisi `lockedAt`, `lockedById` (penyetuju G5), `status = LOCKED`, `carryOutRupiah`, menandai approval `CONSUMED`, dan menulis `PERIOD_LOCKED`.
+
+**Jalur write yang dijaga:** RFQ dan penawaran, draf PO, `send_purchase_orders`, `propose_return`, `schedule_payment`, tiap pengiriman outbox, `POST /invoices`, `POST /invoices/:id/match`, `match_invoice`, permintaan dan keputusan approval, dan pembuatan run. Yang dihitung adalah periode **barangnya**: klaim atau pembayaran dari run periode 4 untuk PO periode 3 ditolak kalau periode 3 terkunci. Write mengambil baris `Period` `FOR SHARE`, jadi `lock_period` menunggu write yang sedang berjalan dan write berikutnya melihat kuncinya. Lewat HTTP jawabannya 409; tool menjawab `PERIOD_LOCKED` ke model. `demo:reset` dikecualikan. `POST /goods-receipts` belum ada; kalau dibuat, wajib memakai penjaga yang sama.
 
 ## 8. Logging dan observability
 

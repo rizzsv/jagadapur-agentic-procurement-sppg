@@ -268,7 +268,7 @@ describe('tagihan pemasok lewat API (T-50)', () => {
       ],
       [
         'periode terkunci',
-        422,
+        409,
         'PERIOD_LOCKED',
         {},
         () => prisma.period.updateMany({ data: { lockedAt: new Date() } }),

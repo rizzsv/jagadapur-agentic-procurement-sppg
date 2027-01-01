@@ -10,6 +10,7 @@ import {
   type InvoiceSummary,
 } from '@dapurjaga/shared';
 
+import { assertOrdersWritable, assertPeriodWritable } from '../../../common/period/period-lock.js';
 import { Prisma, type PurchaseOrderStatus } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import type { AuthenticatedUser } from '../../../common/guards/authenticated-user.js';
@@ -132,24 +133,21 @@ export class InvoiceRepository {
     const { poNumber } = invoice;
     const found = await tx.purchaseOrder.findFirst({
       where: { number: poNumber, period: { sppgId } },
-      select: { id: true },
+      select: { id: true, periodId: true },
     });
     if (found === null) {
       throw new InvoiceError('PURCHASE_ORDER_NOT_FOUND', `PO ${poNumber} tidak ada.`);
     }
+    await assertPeriodWritable(tx, found.periodId);
     await tx.$queryRaw`SELECT id FROM "PurchaseOrder" WHERE id = ${found.id} FOR UPDATE`;
     const order = await tx.purchaseOrder.findUniqueOrThrow({
       where: { id: found.id },
       select: {
         status: true,
-        period: { select: { lockedAt: true } },
         _count: { select: { goodsReceipts: true } },
         invoices: { where: { number: invoice.number }, select: { id: true } },
       },
     });
-    if (order.period.lockedAt !== null) {
-      throw new InvoiceError('PERIOD_LOCKED', `Periode ${poNumber} sudah dikunci.`);
-    }
     if (!BILLABLE.includes(order.status) || order._count.goodsReceipts === 0) {
       throw new InvoiceError(
         'INVOICE_PO_NOT_RECEIVED',
@@ -201,6 +199,11 @@ export class InvoiceRepository {
         ingredientName: byId.get(ingredientId)?.name ?? ingredientId,
       })),
     };
+  }
+
+  /** Refuses a bill whose period G5 has locked. */
+  public async assertWritable(id: string): Promise<void> {
+    await assertOrdersWritable(this.prisma, { invoices: { some: { id } } });
   }
 
   // ------------------------------------------------ inside a matching transaction

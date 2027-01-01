@@ -6,6 +6,7 @@ import {
   type SupplierClaimStatus,
 } from '@dapurjaga/shared';
 
+import { assertOrdersWritable } from '../../common/period/period-lock.js';
 import type { SupplierClaim } from '../../generated/prisma/client.js';
 import { AuditService } from '../audit/application/audit.service.js';
 import type { AuditData } from '../audit/domain/event.js';
@@ -65,6 +66,7 @@ export class ClaimRepository {
   ): Promise<string> {
     const { sppgId, runId, approvalId, signed } = request;
     const { goodsReceiptId, poNumber, invoiceNumber, kind, totalClaimRupiah } = signed;
+    await assertOrdersWritable(tx, { goodsReceipts: { some: { id: goodsReceiptId } } });
     const { purchaseOrder } = await tx.goodsReceipt.findUniqueOrThrow({
       where: { id: goodsReceiptId },
       select: {

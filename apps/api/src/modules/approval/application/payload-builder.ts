@@ -5,6 +5,7 @@ import {
   type ApprovalPayload,
   type G3ApprovalPayload,
   type G4ApprovalPayload,
+  type G5ApprovalPayload,
   type OutsideText,
 } from '@dapurjaga/shared';
 
@@ -15,6 +16,9 @@ import { buildG2Payload } from '../domain/g2-payload.js';
 import { buildG3Payload } from '../domain/g3-payload.js';
 import { buildG4Payload } from '../domain/g4-payload.js';
 import { wrapBillTexts } from '../../invoice/domain/bill-texts.js';
+import { buildG5Payload } from '../domain/g5-payload.js';
+import { PeriodReportRepository } from '../../report/infrastructure/period-report.repository.js';
+import { PeriodLockedError } from '../../../common/period/period-lock.js';
 import { jakartaCalendarDate } from '../../quote/domain/rfq-day.js';
 import {
   ApprovalSourceRepository,
@@ -57,8 +61,8 @@ export interface PayloadBuildRequest {
    * findings hashed are the ones the approver saw.
    */
   checkedSeq?: number | undefined;
-  /** The stored payload when rebuilding a G3 or G4, which fixes its targets. */
-  signed?: G3ApprovalPayload | G4ApprovalPayload | undefined;
+  /** The stored payload when rebuilding a G3, G4 or G5, which fixes its targets. */
+  signed?: G3ApprovalPayload | G4ApprovalPayload | G5ApprovalPayload | undefined;
   /** The run's clock, for the day a new G4 schedules on. */
   asOf?: Date | undefined;
   /** The ids the agent named, or undefined for "all of this period's drafts". */
@@ -257,6 +261,40 @@ export class G4PayloadBuilder implements ApprovalPayloadBuilder {
   }
 }
 
+/**
+ * G5: the whole report of the run's own period (T-51).
+ *
+ * The rebuild reads it with the period's row locked, so the report that is
+ * compared with the signed one is the report that gets locked.
+ */
+@Injectable()
+export class G5PayloadBuilder implements ApprovalPayloadBuilder {
+  public constructor(
+    private readonly reports: PeriodReportRepository,
+    private readonly source: ApprovalSourceRepository,
+  ) {}
+
+  public async build({ run, tx, signed, asOf }: PayloadBuildRequest): Promise<PayloadBuildResult> {
+    const { sppgId, periodId, ruleConfigVersion } = run;
+    const request = { sppgId, periodId, ruleConfigVersion };
+    if (tx === undefined) {
+      const lock = await this.reports.findLock(sppgId, periodId);
+      if (lock !== null && lock.lockedAt !== null) {
+        throw new PeriodLockedError(lock.sequence);
+      }
+    }
+    const report =
+      tx === undefined
+        ? await this.reports.read(request)
+        : await this.reports.readForLock(request, tx);
+    if (report === null || (signed === undefined && asOf === undefined)) {
+      throw new Error('G5 butuh periode run dan jam run saat dibuat.');
+    }
+    const built = buildG5Payload({ report, asOf: signed === undefined ? (asOf ?? null) : null });
+    return { ...built, compliance: await this.source.findLastComplianceCheck(run.id) };
+  }
+}
+
 /** The builders, keyed by gate. Bound in `ApprovalModule`. */
 export const APPROVAL_PAYLOAD_BUILDERS = Symbol('APPROVAL_PAYLOAD_BUILDERS');
 export type ApprovalPayloadBuilderMap = Partial<Record<ApprovalGate, ApprovalPayloadBuilder>>;
@@ -279,7 +317,7 @@ export class ApprovalPayloadRegistry {
     if (builder === undefined) {
       throw new ApprovalError(
         'APPROVAL_GATE_UNSUPPORTED',
-        `Gerbang ${gate} belum punya pembangun payload. G1, G2, G3, dan G4 tersedia.`,
+        `Gerbang ${gate} belum punya pembangun payload. G1 sampai G5 tersedia.`,
         { gate },
       );
     }

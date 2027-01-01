@@ -65,7 +65,7 @@ export class PurchaseOrderToolsService {
     if (!queued) {
       throw new ToolError(
         'TOOL_STATE_INVALID',
-        'Ada PO yang bukan draf lagi, atau periodenya sudah dikunci. Tidak ada yang diantrekan.',
+        'Ada PO yang bukan draf lagi. Tidak ada yang diantrekan.',
       );
     }
 

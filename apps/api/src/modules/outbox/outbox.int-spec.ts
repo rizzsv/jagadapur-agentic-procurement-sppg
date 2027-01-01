@@ -320,8 +320,19 @@ describe('pengiriman PO lewat outbox (T-39)', () => {
       await decide();
       await prisma.period.update({ where: { id: ctx.periodId }, data: { lockedAt: NOW } });
 
-      expect(codeOf(await send())).toBe('TOOL_STATE_INVALID');
+      expect(codeOf(await send())).toBe('PERIOD_LOCKED');
       await expectNothingQueued();
+    });
+
+    it('tidak mengirim PO yang sudah antre kalau periodenya terlanjur dikunci', async () => {
+      await decide();
+      await send();
+      await prisma.period.update({ where: { id: ctx.periodId }, data: { lockedAt: NOW } });
+
+      await stack.dispatcher.dispatchPending();
+
+      expect(received).toEqual([]);
+      expect(await statuses()).toEqual({ orders: { APPROVED: 15 }, outbox: { PENDING: 15 } });
     });
   });
 

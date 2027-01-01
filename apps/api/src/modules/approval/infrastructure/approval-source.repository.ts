@@ -14,6 +14,7 @@ import {
 } from '@dapurjaga/shared';
 import { z } from 'zod';
 
+import { assertOrdersWritable, assertPeriodWritable } from '../../../common/period/period-lock.js';
 import { Prisma } from '../../../generated/prisma/client.js';
 import { PrismaService } from '../../../prisma/prisma.service.js';
 import type { ApprovalTx } from './approval.repository.js';
@@ -132,6 +133,7 @@ export class ApprovalSourceRepository {
     periodId: string;
     targetIds: readonly string[] | undefined;
   }): Promise<(G1DraftOrder & { supplierId: string; supplierIsLocal: boolean })[]> {
+    await assertPeriodWritable(this.client(request.tx), request.periodId);
     if (request.tx !== undefined) {
       await this.lockDrafts(request.tx, request.periodId, request.targetIds);
     }
@@ -172,7 +174,7 @@ export class ApprovalSourceRepository {
   /**
    * The kitchen's named invoices, with what G4 has to judge (T-43).
    *
-   * Of any period that is still open, as a claim is (T-49): a bill settled by a
+   * Of any period, as a claim is (T-49), but refused when that one is locked: a bill settled by a
    * credit note is often paid in the period after its goods arrived (T-50).
    *
    * By id or by number: a person asks for an invoice by its number. Inside a
@@ -193,14 +195,14 @@ export class ApprovalSourceRepository {
     const where: Prisma.InvoiceWhereInput = {
       OR: [{ id: { in: [...targets] } }, { number: { in: [...targets] } }],
       purchaseOrder: {
-        period: {
-          sppgId: request.sppgId,
-          ...(request.includeLocked === true ? {} : { lockedAt: null }),
-        },
+        period: { sppgId: request.sppgId },
         supplier: { sppgId: request.sppgId },
       },
     };
     const client = this.client(tx);
+    if (request.includeLocked !== true) {
+      await assertOrdersWritable(client, { invoices: { some: where } });
+    }
     if (tx !== undefined) {
       const found = await tx.invoice.findMany({
         where,
@@ -262,8 +264,8 @@ export class ApprovalSourceRepository {
   /**
    * The deliveries a claim could be about: one by id, or all of one order (T-49).
    *
-   * Anywhere in the kitchen's unlocked periods and not only the run's own: goods
-   * that arrived short last period are still owed. Inside a transaction the
+   * Anywhere in the kitchen and not only the run's own period: goods that arrived
+   * short last period are still owed. One of a locked period is refused. Inside a transaction the
    * deliveries and their orders are locked first, in that order, so two claims
    * for one delivery see each other.
    */
@@ -278,8 +280,9 @@ export class ApprovalSourceRepository {
     }
     const where: Prisma.GoodsReceiptWhereInput = {
       OR: [{ id: { in: [...targets] } }, { purchaseOrder: { number: { in: [...targets] } } }],
-      purchaseOrder: { period: { sppgId, lockedAt: null }, supplier: { sppgId } },
+      purchaseOrder: { period: { sppgId }, supplier: { sppgId } },
     };
+    await assertOrdersWritable(this.client(tx), { goodsReceipts: { some: where } });
     if (tx !== undefined) {
       const found = await tx.goodsReceipt.findMany({
         where,

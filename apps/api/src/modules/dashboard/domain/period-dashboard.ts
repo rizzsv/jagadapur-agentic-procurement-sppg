@@ -143,6 +143,23 @@ function budgetForDay(
 }
 
 /**
+ * What the menu allows a period to spend on ingredients.
+ *
+ * Exported for the period report (T-51), so the figure signed at G5 is the one
+ * this screen showed.
+ */
+export function periodBudgetRupiah(
+  input: Pick<BuildDashboardInput, 'menuDays' | 'budgetPerPortionRupiah' | 'maxPortionsPerDay'>,
+): bigint {
+  const { menuDays, budgetPerPortionRupiah, maxPortionsPerDay } = input;
+  return menuDays.reduce(
+    (total, day) =>
+      total + (budgetForDay(day, budgetPerPortionRupiah, maxPortionsPerDay)?.budgetRupiah ?? 0n),
+    0n,
+  );
+}
+
+/**
  * The first service date strictly after `asOf`.
  *
  * Strictly after, so a dashboard opened on the morning of a service day points
@@ -178,11 +195,7 @@ export function buildPeriodDashboard(input: BuildDashboardInput): PeriodDashboar
     asOf,
   } = input;
 
-  let budgetTotalRupiah = 0n;
-  for (const day of menuDays) {
-    budgetTotalRupiah +=
-      budgetForDay(day, budgetPerPortionRupiah, maxPortionsPerDay)?.budgetRupiah ?? 0n;
-  }
+  const budgetTotalRupiah = periodBudgetRupiah(input);
 
   const committed = new Set<string>(COMMITTED_PO_STATUSES);
   let committedRupiah = 0n;

@@ -11,6 +11,8 @@ import { OutboxModule } from '../outbox/outbox.module.js';
 import { PaymentToolsService } from '../outbox/payment-tools.service.js';
 import { PurchaseOrderToolsService } from '../outbox/purchase-order-tools.service.js';
 import { QuoteModule } from '../quote/quote.module.js';
+import { ReportToolsService } from '../report/application/report-tools.service.js';
+import { ReportModule } from '../report/report.module.js';
 import { RulesModule } from '../rules/rules.module.js';
 
 import { AllocationRepository } from './allocation.repository.js';
@@ -38,7 +40,8 @@ import { ToolsRepository } from './tools.repository.js';
  * order drafts. `PurchaseOrderToolsService` comes from `OutboxModule` and only
  * queues what G1 approved (T-39); `PaymentToolsService` does the same for G4
  * (T-43) and `ClaimToolsService` for G3 (T-49). `InvoiceToolsService` writes what
- * matching a bill found and needs no gate (T-50).
+ * matching a bill found and needs no gate (T-50). `ReportToolsService` drafts the
+ * period report and locks the period once G5 is signed (T-51).
  *
  * `ApprovalModule` is imported for two things at once (T-38): `request_approval`
  * joins the registry like any other source, and `ApprovalGateService` is bound
@@ -56,6 +59,7 @@ import { ToolsRepository } from './tools.repository.js';
     QuoteModule,
     OutboxModule,
     InvoiceModule,
+    ReportModule,
   ],
   providers: [
     ToolsRepository,
@@ -81,6 +85,7 @@ import { ToolsRepository } from './tools.repository.js';
         PaymentToolsService,
         ClaimToolsService,
         InvoiceToolsService,
+        ReportToolsService,
       ],
     },
     ToolRegistryService,

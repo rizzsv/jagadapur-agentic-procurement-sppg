@@ -52,6 +52,10 @@ export const ApprovalErrorCodeSchema = z.enum([
   'RULE_NOT_EXCEPTABLE',
   /** The supplier's account changed, or cannot be verified (G4, BACKEND.md §6). */
   'BANK_ACCOUNT_CHANGED',
+  /** The period is locked: nothing in it can be written or decided (T-51). */
+  'PERIOD_LOCKED',
+  /** G5 asked for with work still open, or before the period has ended. */
+  'PERIOD_NOT_CLOSABLE',
 ]);
 export type ApprovalErrorCode = z.infer<typeof ApprovalErrorCodeSchema>;
 
@@ -77,4 +81,6 @@ export const APPROVAL_ERROR_STATUS: Readonly<Record<ApprovalErrorCode, number>> 
   APPROVAL_BLOCKED: 422,
   RULE_NOT_EXCEPTABLE: 422,
   BANK_ACCOUNT_CHANGED: 422,
+  PERIOD_LOCKED: 409,
+  PERIOD_NOT_CLOSABLE: 422,
 };
