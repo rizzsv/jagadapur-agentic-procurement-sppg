@@ -4,6 +4,7 @@ import {
   checkComplianceTool,
   parseQuantity,
   parsePortionGroups,
+  wrapUntrusted,
   PortionGroupsError,
   type AgentPhase,
   type ToolFunctionDeclaration,
@@ -144,7 +145,7 @@ export class ComplianceService {
           : [],
       ...('draftHash' in loaded ? { draftHash: loaded.draftHash } : {}),
     });
-    return summary;
+    return { ...summary, findings: summary.findings.map(withWrappedListing) };
   }
 
   /** Read only when there is a price to waive, which most checks have not. */
@@ -440,4 +441,17 @@ function pricedAt(line: PurchaseOrderLine, ctx: ToolContext): Date {
 
 function latest(dates: readonly Date[]): Date {
   return new Date(Math.max(0, ...dates.map((date) => date.getTime())));
+}
+
+/**
+ * A finding as the model gets it. R4 quotes the name a supplier gave its goods;
+ * the audit trail and the G2 payload keep that name as it was written.
+ */
+function withWrappedListing(finding: RuleResult): RuleResult {
+  const { matchedOn } = finding.facts;
+  const wrapped =
+    matchedOn === finding.subject.ingredientCode ? null : wrapUntrusted('teks_katalog', matchedOn);
+  return wrapped === null
+    ? finding
+    : { ...finding, facts: { ...finding.facts, matchedOn: wrapped } };
 }

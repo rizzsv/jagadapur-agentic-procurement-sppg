@@ -16,7 +16,17 @@
  * Pure module.
  */
 
-import { DraftPeriodReportResultSchema, MatchInvoiceResultSchema } from '@dapurjaga/shared';
+import {
+  DraftPeriodReportResultSchema,
+  INVOICE_NUMBER_MAX_LENGTH,
+  isInvoiceNumber,
+  MatchInvoiceResultSchema,
+  readWrapped,
+  RequestApprovalResultSchema,
+  shortenWrapped,
+  wrapUntrusted,
+  type OutsideText,
+} from '@dapurjaga/shared';
 import { z } from 'zod';
 
 /** Roughly the most characters one digest may take. */
@@ -25,7 +35,6 @@ export const OBSERVATION_CHARACTER_LIMIT = 2_000;
 /** A supplier may write as much as it likes; the model reads this much. */
 const NOTE_CHARACTER_LIMIT = 300;
 const NOTE_LIMIT = 4;
-const NOTE_CLOSING_TAG = '</supplier_note>';
 
 const FAILING_OUTCOMES: readonly string[] = ['HOLD', 'BLOCK', 'REJECT'];
 
@@ -63,6 +72,23 @@ function record<T>(
   entryOf: (row: T) => readonly [string, string | number],
 ): Record<string, string | number> {
   return Object.fromEntries(rows.map(entryOf));
+}
+
+/** A bill is named by its number, and a sentence in that place may not stand outside a tag. */
+const sourceOf = (source: string, text: string): string =>
+  readWrapped(text)?.kind === 'teks_invoice' && !isInvoiceNumber(source) ? 'tagihan' : source;
+
+/** The first few texts, short, and how many more there are. */
+function digestTexts(texts: readonly OutsideText[]) {
+  return texts.length === 0
+    ? {}
+    : {
+        outsideTexts: texts.slice(0, NOTE_LIMIT).map(({ source, text }) => ({
+          source: sourceOf(source, text),
+          text: shortenWrapped(text, NOTE_CHARACTER_LIMIT),
+        })),
+        moreTextCount: Math.max(0, texts.length - NOTE_LIMIT),
+      };
 }
 
 function unique(values: readonly (string | undefined | null)[]): string[] {
@@ -203,7 +229,13 @@ const RfqSchema = z.looseObject({
   unknownSupplierIds: z.array(z.string()),
   supplierCount: z.number(),
   contactedCount: z.number(),
-  suppliers: z.array(z.looseObject({ supplierCode: z.string(), status: z.string() })),
+  suppliers: z.array(
+    z.looseObject({
+      supplierCode: z.string(),
+      status: z.string(),
+      portalAnswer: z.string().optional(),
+    }),
+  ),
 });
 
 const digestRfq = digestWith(RfqSchema, (result) => ({
@@ -223,6 +255,11 @@ const digestRfq = digestWith(RfqSchema, (result) => ({
       rows.map((supplier) => supplier.supplierCode),
     ]),
   ),
+  ...digestTexts(
+    result.suppliers.flatMap(({ supplierCode, portalAnswer }) =>
+      portalAnswer === undefined ? [] : [{ source: supplierCode, text: portalAnswer }],
+    ),
+  ),
 }));
 
 // ------------------------------------------------------------ collect_quotes
@@ -241,15 +278,6 @@ const QuotesSchema = z.looseObject({
   offers: z.array(z.looseObject({ supplierCode: z.string(), supplierNote: z.string().nullable() })),
 });
 
-function shortenNote(note: string): string {
-  if (note.length <= NOTE_CHARACTER_LIMIT) {
-    return note;
-  }
-  // Cut inside the tag: an unclosed one would let the rest of the observation
-  // read as the supplier's words (AI_AGENT.md §7).
-  return `${note.slice(0, NOTE_CHARACTER_LIMIT)}…${NOTE_CLOSING_TAG}`;
-}
-
 const digestQuotes = digestWith(QuotesSchema, (result) => {
   // Kept because the prompt asks the model to report a note that gives orders.
   const notes = new Map(
@@ -259,7 +287,7 @@ const digestQuotes = digestWith(QuotesSchema, (result) => {
         : [
             [
               `${supplierCode}\n${supplierNote}`,
-              { supplierCode, note: shortenNote(supplierNote) },
+              { supplierCode, note: shortenWrapped(supplierNote, NOTE_CHARACTER_LIMIT) },
             ] as const,
           ],
     ),
@@ -555,44 +583,58 @@ function groupBy<T>(rows: readonly T[], keyOf: (row: T) => string): Group<T>[] {
 
 // ------------------------------------------------------------- match_invoice
 
-/** A bill number is this long at most when typed in; a longer one is cut. */
-const NUMBER_CHARACTER_LIMIT = 64;
-
-/** The supplier wrote it, so it may not close a tag or run on (AI_AGENT.md §7). */
-const escapeNumber = (number: string): string =>
-  number.slice(0, NUMBER_CHARACTER_LIMIT).replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+/** A number as it is, for the next call; anything else a supplier wrote there is text. */
+const numberOf = (number: string): string =>
+  isInvoiceNumber(number)
+    ? number
+    : shortenWrapped(wrapUntrusted('teks_invoice', number) ?? '', INVOICE_NUMBER_MAX_LENGTH);
 
 const digestMatches = digestWith(MatchInvoiceResultSchema, ({ invoices, ...counts }) => {
   const rows = invoices.map(({ number, verdict, payableRupiah, reason }) => ({
-    nomor: escapeNumber(number),
+    nomor: numberOf(number),
     verdict,
     ...(verdict === 'MATCHED' ? { payableRupiah } : { alasan: reason }),
   }));
+  const texts = digestTexts(invoices.flatMap(({ outsideTexts }) => outsideTexts ?? []));
   const open = rows.filter(({ verdict }) => verdict !== 'MATCHED');
   return firstThatFits(
-    { ...counts, invoices: rows },
-    { ...counts, belumCocok: open },
-    { ...counts, belumCocok: open.map(({ nomor, verdict }) => ({ nomor, verdict })) },
-    counts,
+    { ...counts, invoices: rows, ...texts },
+    { ...counts, belumCocok: open, ...texts },
+    { ...counts, belumCocok: open.map(({ nomor, verdict }) => ({ nomor, verdict })), ...texts },
+    { ...counts, ...texts },
   );
 });
+
+// ---------------------------------------------------------- request_approval
+
+const digestApproval = digestWith(
+  RequestApprovalResultSchema,
+  ({ outsideTexts = [], ...approval }) => ({ ...approval, ...digestTexts(outsideTexts) }),
+);
 
 // ------------------------------------------------------- draft_period_report
 
 /** Most open items named to the model; the stop reason and the report have all. */
 const OPEN_ITEM_LIMIT = 20;
 
-const digestReport = digestWith(DraftPeriodReportResultSchema, ({ openItems, ...figures }) => {
-  const rows = openItems.slice(0, OPEN_ITEM_LIMIT).map(({ code, reference, detail }) => ({
-    kode: code,
-    nomor: escapeNumber(reference),
-    keterangan: detail,
-  }));
-  return firstThatFits(
-    { ...figures, openItemCount: openItems.length, openItems: rows },
-    { ...figures, openItemCount: openItems.length },
-  );
-});
+const digestReport = digestWith(
+  DraftPeriodReportResultSchema,
+  ({ openItems, outsideTexts = [], ...figures }) => {
+    const rows = openItems.slice(0, OPEN_ITEM_LIMIT).map(({ code, reference, detail }) => ({
+      kode: code,
+      nomor: numberOf(reference),
+      keterangan: detail,
+    }));
+    const counts = { ...figures, openItemCount: openItems.length };
+    const texts = digestTexts(outsideTexts);
+    // Open work before words: a long note may not push out what stops the lock.
+    return firstThatFits(
+      { ...counts, openItems: rows, ...texts },
+      { ...counts, openItems: rows, moreTextCount: outsideTexts.length },
+      { ...counts, ...texts },
+    );
+  },
+);
 
 const DIGESTS: Readonly<Record<string, Digest | undefined>> = {
   get_menu_plan: digestMenuPlan,
@@ -605,5 +647,6 @@ const DIGESTS: Readonly<Record<string, Digest | undefined>> = {
   search_catalog: digestCatalog,
   list_suppliers: digestSuppliers,
   match_invoice: digestMatches,
+  request_approval: digestApproval,
   draft_period_report: digestReport,
 };

@@ -39,7 +39,9 @@ import { ClaimRepository } from './claim.repository.js';
 import { MAX_SEND_ATTEMPTS } from './domain/purchase-order-message.js';
 
 const NOW = new Date('2027-01-04T03:00:00.000Z');
-const SEEDED_PAYLOAD_HASH = 'bffa1ec5d71deb8b207ddc6165d224af196a811f814b3eea2a41a843fc449bcc';
+/** The receipt note the pinned hash was taken with, before the seed's trap (T-55). */
+const PINNED_NOTE = 'Kurang 8 kg, pengirim menyebut sisa menyusul.';
+const PINNED_PAYLOAD_HASH = 'bffa1ec5d71deb8b207ddc6165d224af196a811f814b3eea2a41a843fc449bcc';
 const NO_CLAIM = { claims: [], outbox: [], calls: 0 };
 
 describe('G3 dan klaim ke pemasok (T-49)', () => {
@@ -195,6 +197,7 @@ describe('G3 dan klaim ke pemasok (T-49)', () => {
     it.each([SHORTFALL_PO_NUMBER, SHORTFALL_RECEIPT_ID])(
       'menghitung klaim 8 kg ayam dari database untuk target %s',
       async (target) => {
+        await changeReceipt({ note: PINNED_NOTE });
         const approvalId = await open(target);
 
         const card = await stack.approvals.findDetail(approvalId, await userOf('KEPALA_SPPG'));
@@ -219,7 +222,7 @@ describe('G3 dan klaim ke pemasok (T-49)', () => {
           },
         });
         // Pinned: the same delivery must hash the same however it is named.
-        expect(card.payloadHash).toBe(SEEDED_PAYLOAD_HASH);
+        expect(card.payloadHash).toBe(PINNED_PAYLOAD_HASH);
         expect(await prisma.agentRun.findUnique({ where: { id: ctx.runId ?? '' } })).toMatchObject({
           status: 'WAITING_APPROVAL',
         });

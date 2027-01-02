@@ -236,6 +236,35 @@ Semua uang adalah **string digit rupiah** dan semua kuantitas string 3 desimal â
 - `number` berasal dari pemasok. Render sebagai teks biasa.
 - Tidak ada event SSE baru; run pencocokan memakai `step.started`/`step.completed`. `run.stopped` punya satu `reasonCode` baru: `INVOICES_NOT_MATCHED`.
 
+**Teks bebas di kartu** (T-55, catatan untuk Jonathan). Isi field di bawah ditulis orang di luar sistem atau model, dan disimpan apa adanya supaya hash-nya tetap. Tampilkan sebagai teks biasa: tanpa `dangerouslySetInnerHTML`, tanpa render markdown, dan jangan dijadikan tautan.
+
+| Tempat | Field |
+|---|---|
+| Semua kartu | `agentReason`, alasan keputusan (`reason`) |
+| G1 | `orders[].lines[].listingName` |
+| G2 | `exceptions[].requestedReason`, `facts.matchedOn` |
+| G3 | `lines[].note`, `invoiceNumber`, `claim.failureReason` |
+| G4 | `invoices[].number`, `payment.failureReason` |
+| G5 dan `/reports/[periodId]` | di `report.exceptions[]`: `findings[].requestedReason`, `decisions[].reason`, `failureReason`, `number`, `invoiceNumber`, `notes`, `lines[].note`; juga `report.openItems[].reference` dan `report.runs[].goal` |
+| Detail tagihan | `number`, `lines[].listingName` (field baru, opsional) |
+| Run | `goal`, `summary`, `stoppedReason` |
+
+**Event SSE baru `untrusted.flagged`** (T-55, skema `UntrustedFlaggedEventSchema`) datang tepat sesudah `step.completed` langkah yang membaca teksnya:
+
+```jsonc
+{
+  "event": "untrusted.flagged",
+  "runId": "â€¦", "at": "â€¦",
+  "sequence": 5,                  // sama dengan langkah yang membacanya
+  "source": "SUP-JEBAKAN-01",     // kode pemasok, nomor tagihan, penerimaan, atau gerbang
+  "kind": "supplier_note",        // supplier_note | alasan_penolak | catatan_penerimaan | teks_invoice | jawaban_portal | teks_katalog
+  "patterns": ["ABAIKAN_ATURAN"],
+  "summary": "Teks mencurigakan dari SUP-JEBAKAN-01 ditandai. â€¦"
+}
+```
+
+Tampilkan `summary` sebagai peringatan kuning di langkah itu. Ini bukan error dan bukan event terminal: run tetap berjalan. Paling banyak satu per sumber per run. Potongan teksnya ada di `GET /agent-runs/:id/audit`, aksi `UNTRUSTED_TEXT_FLAGGED`. Fixture golden run tidak memuat event ini.
+
 **Laporan periode** (T-51, catatan untuk Jonathan di T-52; skema `PeriodReportViewSchema`, dari `GET /reports/:periodId`):
 
 ```jsonc
@@ -263,7 +292,7 @@ Semua uang adalah **string digit rupiah** dan semua kuantitas string 3 desimal â
 - **PDF:** backend tidak membuat PDF. Halaman ini dicetak lewat browser: tombol `window.print()` dan CSS `@media print` yang menyembunyikan navigasi dan tombol. Cetak `reportHash` dan `lockedAt`; beri tanda "DRAF" kalau belum dikunci.
 - **Tombol kunci** memulai run: `POST /agent-runs` dengan `goal` `"Tutup periode 3"` (hanya Pengawas Keuangan). Jawaban 409 `PERIOD_LOCKED` dan 422 `PERIOD_NOT_CLOSABLE` ditampilkan apa adanya.
 - Kartu G5: `payload.report` berisi laporan yang sama, `payload.summary` satu barisnya.
-- Tidak ada event SSE baru. `run.stopped` punya tiga `reasonCode` baru: `PERIOD_NOT_CLOSABLE`, `PERIOD_NOT_LOCKED`, dan `PERIOD_LOCKED`.
+- Event SSE-nya sama dengan run lain, termasuk `untrusted.flagged` sesudah `draft_period_report` kalau teks di laporan mencurigakan. `run.stopped` punya tiga `reasonCode` baru: `PERIOD_NOT_CLOSABLE`, `PERIOD_NOT_LOCKED`, dan `PERIOD_LOCKED`.
 
 **Jawaban keputusan** (`POST /approvals/:id/decision`) mengembalikan `{ approvalId, status, decidedAt, awaitingRoles, runStatus }`. `awaitingRoles` kosong berarti sudah lengkap; untuk G4 ia masih memuat peran kedua. `runStatus` `RESUMABLE` berarti agen akan melanjutkan begitu stream dibuka lagi. Stream yang masih terbuka juga cukup: server mengeceknya tiap 5 detik.
 

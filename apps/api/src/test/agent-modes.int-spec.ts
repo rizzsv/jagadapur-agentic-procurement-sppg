@@ -43,8 +43,11 @@ function golden() {
 
 /** What the panel draws from: which event, and which tool it is about. */
 function shapeOf(events: readonly AgentEvent[]): string[] {
-  return events.map((event) =>
-    'toolName' in event ? `${event.event} ${event.toolName}` : event.event,
+  return (
+    events
+      // Not in the recording, and tested in `prompt-injection.int-spec.ts`.
+      .filter((event) => event.event !== 'untrusted.flagged')
+      .map((event) => ('toolName' in event ? `${event.event} ${event.toolName}` : event.event))
   );
 }
 

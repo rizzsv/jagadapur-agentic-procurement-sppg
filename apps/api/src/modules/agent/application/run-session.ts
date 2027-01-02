@@ -4,6 +4,7 @@ import type { ToolContext } from '../../tools/domain/context.js';
 import { workingPhase } from '../domain/closing.js';
 import type { LastToolCall, LlmContent, RunView } from '../domain/llm-port.js';
 import type { ResumedConversation, StoredStep } from '../domain/resume.js';
+import { findSuspiciousTexts, type FlaggedText } from '../domain/outside-text.js';
 import { isMatchRun } from '../domain/match-run.js';
 import { resolveServiceDates } from '../domain/rule-based-plan.js';
 import {
@@ -79,6 +80,8 @@ export class RunSession {
   public knownSteps = 0;
 
   private sequence = 0;
+  /** Sources already flagged in this run, so each is reported once. */
+  private readonly flaggedSources = new Set<string>();
   private readonly failures = new Map<ToolName, number>();
 
   public constructor(
@@ -139,7 +142,9 @@ export class RunSession {
 
     for (const { toolName, args, result, isError } of steps) {
       if (toolName !== null && !isError) {
-        this.observeFacts(toolName, args, readToolData(result));
+        const data = readToolData(result);
+        this.observeFacts(toolName, args, data);
+        this.takeUnflagged(findSuspiciousTexts(toolName, data));
       }
     }
     const turns = steps.filter((step) => MODEL_STEP_TYPES.includes(step.type));
@@ -229,6 +234,13 @@ export class RunSession {
 
   public clearFailures(toolName: ToolName): void {
     this.failures.delete(toolName);
+  }
+
+  /** The texts whose source this run has not flagged yet, flagged from now on. */
+  public takeUnflagged(texts: readonly FlaggedText[]): FlaggedText[] {
+    const fresh = texts.filter(({ source }) => !this.flaggedSources.has(source));
+    fresh.forEach(({ source }) => this.flaggedSources.add(source));
+    return fresh;
   }
 
   /** Keeps what the run may say about itself without asking the model. */

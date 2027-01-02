@@ -12,7 +12,8 @@ import type { AuditAction, AuditActorType } from '@dapurjaga/shared';
  * Summary fields only. The rules for what may go in here are in DATA.md §1:
  * ids, tool names, statuses, verdicts, counts, totals as strings, hashes. Never
  * a bank account or any digit of one, never a key, never Gemini's `content`,
- * never raw supplier text.
+ * never raw supplier text. The one exception is
+ * `UNTRUSTED_TEXT_FLAGGED`, which keeps 80 cleaned characters as evidence (T-55).
  *
  * Nested arrays and objects are allowed because some summaries are per-entity
  * (a hash per draft purchase order). `bigint` is not: money crosses into the

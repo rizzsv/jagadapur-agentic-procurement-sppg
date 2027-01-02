@@ -14,6 +14,7 @@ import { ToolError } from '../../tools/domain/errors.js';
 import { defineTool, type ToolRegistryEntry } from '../../tools/tool-registry.js';
 import { requireToolTransaction } from '../../tools/tool-transaction.js';
 import { describeOpenItems, isPeriodOver } from '../domain/period-report.js';
+import { wrapReportTexts } from '../domain/report-texts.js';
 import { PeriodReportRepository } from '../infrastructure/period-report.repository.js';
 
 /**
@@ -88,6 +89,7 @@ export class ReportToolsService {
         ...figures,
         openItems: report.openItems,
         reportHash: report.reportHash,
+        outsideTexts: wrapReportTexts(report),
       };
     });
   }

@@ -14,6 +14,8 @@ export interface MatchSource {
   number: string;
   status: InvoiceStatus;
   matchResult: unknown;
+  /** The bill's lines as stored, for what the supplier wrote on them. */
+  lines: unknown;
   purchaseOrderId: string;
   goodsReceiptIds: string[];
   input: Omit<ThreeWayMatchInput, 'claims' | 'params' | 'ruleConfigVersion'>;
@@ -77,6 +79,7 @@ export async function findMatchSources(
       number: row.number,
       status: row.status,
       matchResult: row.matchResult,
+      lines: row.lines,
       purchaseOrderId: order.id,
       goodsReceiptIds: order.goodsReceipts.map(({ id }) => id),
       input: {

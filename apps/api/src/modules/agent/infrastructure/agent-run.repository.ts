@@ -138,6 +138,8 @@ export interface RecordStepInput {
    * event nor the step can exist without the other.
    */
   audit: Omit<AuditRecordInput, 'stepId'> | null;
+  /** What else this step put on the trail, such as a suspicious text it read. */
+  alsoAudit?: readonly Omit<AuditRecordInput, 'stepId'>[];
 }
 
 export interface SavePlanInput {
@@ -486,8 +488,10 @@ export class AgentRunRepository implements RecordingSource {
         });
       }
 
-      if (input.audit !== null) {
-        await this.audit.record(tx, { ...input.audit, stepId: step.id });
+      for (const event of [input.audit, ...(input.alsoAudit ?? [])]) {
+        if (event !== null) {
+          await this.audit.record(tx, { ...event, stepId: step.id });
+        }
       }
     });
   }

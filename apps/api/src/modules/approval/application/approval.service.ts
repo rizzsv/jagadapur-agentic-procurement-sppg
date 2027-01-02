@@ -154,6 +154,9 @@ export class ApprovalService {
       payloadHash: approval.payloadHash,
       expiresAt: approval.expiresAt.toISOString(),
       requiredRoles: [...approval.requiredRoles],
+      ...(built.outsideTexts === undefined || built.outsideTexts.length === 0
+        ? {}
+        : { outsideTexts: [...built.outsideTexts] }),
     };
   }
 

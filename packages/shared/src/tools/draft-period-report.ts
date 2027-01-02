@@ -10,6 +10,7 @@
 import { z } from 'zod';
 
 import { PeriodOpenItemSchema } from '../report/period-report.js';
+import { OutsideTextSchema } from '../untrusted/outside-text.js';
 
 import type { ToolSchemaDefinition } from './tool-declaration.js';
 
@@ -25,7 +26,7 @@ export const draftPeriodReportTool: ToolSchemaDefinition<typeof DraftPeriodRepor
 
 const RupiahSchema = z.string().regex(/^\d+$/);
 
-/** Counts and figures only: what people wrote stays in the report itself. */
+/** Counts and figures, and beside them what people wrote, wrapped. */
 export const DraftPeriodReportResultSchema = z.strictObject({
   periodSequence: z.int().positive(),
   startDate: z.iso.date(),
@@ -40,5 +41,7 @@ export const DraftPeriodReportResultSchema = z.strictObject({
   exceptionCount: z.int().nonnegative(),
   openItems: z.array(PeriodOpenItemSchema),
   reportHash: z.string().length(64),
+  /** Reasons, delivery notes, portal answers, and bill numbers that are no number (T-55). */
+  outsideTexts: z.array(OutsideTextSchema).optional(),
 });
 export type DraftPeriodReportResult = z.infer<typeof DraftPeriodReportResultSchema>;

@@ -284,6 +284,59 @@ describe('ringkasan collect_quotes', () => {
   });
 });
 
+describe('teks luar di ringkasan (T-55)', () => {
+  const answer = (index: number) => ({
+    supplierId: `sup-${String(index)}`,
+    supplierCode: `SUP-${String(index)}`,
+    status: 'REJECTED',
+    portalAnswer: `<jawaban_portal>Stok habis ${String(index)}</jawaban_portal>`,
+  });
+  const texts = (count: number) =>
+    Array.from({ length: count }, (_value, index) => ({
+      source: `INV-${String(index)}`,
+      text: `<teks_invoice>${'y'.repeat(500)}</teks_invoice>`,
+    }));
+
+  it('membawa jawaban portal dengan kode pemasoknya, paling banyak empat', () => {
+    expect(
+      digestToolResult('request_quotes', {
+        rfqDate: '2027-01-04',
+        ingredientCodes: ['AYAM'],
+        skippedIngredients: [],
+        unknownSupplierIds: [],
+        supplierCount: 6,
+        contactedCount: 6,
+        suppliers: Array.from({ length: 6 }, (_value, index) => answer(index)),
+      }),
+    ).toMatchObject({
+      outsideTexts: [0, 1, 2, 3].map((index) => ({
+        source: `SUP-${String(index)}`,
+        text: answer(index).portalAnswer,
+      })),
+      moreTextCount: 2,
+    });
+  });
+
+  it('memotong teks di hasil request_approval dan menyebut sisanya', () => {
+    const digest = digestToolResult('request_approval', {
+      approvalId: 'apr-1',
+      gate: 'G4',
+      status: 'WAITING_APPROVAL',
+      summary: 'G4',
+      payloadHash: 'a'.repeat(64),
+      expiresAt: '2027-01-04T15:00:00.000Z',
+      requiredRoles: ['MITRA'],
+      outsideTexts: texts(6),
+    }) as { outsideTexts: { text: string }[]; moreTextCount: number };
+
+    expect(digest).toMatchObject({ approvalId: 'apr-1', moreTextCount: 2 });
+    expect(digest.outsideTexts).toHaveLength(4);
+    for (const { text } of digest.outsideTexts) {
+      expect(text).toMatch(/^<teks_invoice>y{1,300}….*<\/teks_invoice>$/u);
+    }
+  });
+});
+
 describe('ringkasan allocate_suppliers', () => {
   it('menyebut kekurangan dan alasan per kode, tanpa daftar id draf', () => {
     const digest = digestToolResult('allocate_suppliers', {

@@ -9,8 +9,10 @@
  */
 
 import {
+  cleanUntrusted,
   DISPUTE_OPEN_LABEL,
   G2ApprovalPayloadSchema,
+  INVOICE_NUMBER_MAX_LENGTH,
   parseQuantity,
   type AgentRunStatus,
   type ApprovalStatus,
@@ -184,9 +186,11 @@ export function isPeriodOver(endDate: string, asOf: Date): boolean {
   return endDate < wibDateOf(asOf);
 }
 
-/** The open work in one line, for an error message or a stop reason. */
+/** The open work in one line, for an error message or a stop reason. A number is a supplier's. */
 export function describeOpenItems(items: readonly PeriodOpenItem[]): string {
-  const listed = items.slice(0, LISTED_ITEMS).map((item) => `${item.reference}: ${item.detail}`);
+  const listed = items
+    .slice(0, LISTED_ITEMS)
+    .map((item) => `${cleanUntrusted(item.reference, INVOICE_NUMBER_MAX_LENGTH)}: ${item.detail}`);
   const rest = items.length - listed.length;
   return `${listed.join('; ')}${rest > 0 ? `; dan ${String(rest)} lainnya` : ''}`;
 }

@@ -101,6 +101,8 @@ export interface RecordedStep {
   quotaWaitMs: number | null;
   /** The audit event the step carried, if any (T-34). */
   audit: Record<string, unknown> | null;
+  /** What else went on the trail with it, such as a flagged text (T-55). */
+  alsoAudit: readonly Record<string, unknown>[];
 }
 
 export interface Harness {
@@ -138,6 +140,8 @@ export interface HarnessOptions {
   declared?: readonly ToolName[];
   limits?: { maxToolCalls: number; maxRunMs: number };
   tickMs?: number;
+  /** The real registry, for the tests about which tools a run is given. */
+  registry?: ToolRegistryService;
   /** Zero is what `AGENT_MODE=manual` runs with. */
   maxRepairRounds?: number;
 }
@@ -222,6 +226,7 @@ export function buildHarness(options: HarnessOptions): Harness {
         modelDurationMs: (input.modelDurationMs as number | null) ?? null,
         quotaWaitMs: (input.quotaWaitMs as number | null) ?? null,
         audit: (input.audit as Record<string, unknown> | null) ?? null,
+        alsoAudit: (input.alsoAudit as Record<string, unknown>[] | undefined) ?? [],
       });
       return Promise.resolve();
     }),
@@ -259,7 +264,7 @@ export function buildHarness(options: HarnessOptions): Harness {
     pulse: { lostMs: () => harness.lostMs },
   } as unknown as AgentRuntime;
 
-  harness.orchestrator = new Orchestrator(runs, registry, runtime);
+  harness.orchestrator = new Orchestrator(runs, options.registry ?? registry, runtime);
   return harness;
 }
 

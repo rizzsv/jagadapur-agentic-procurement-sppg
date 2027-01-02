@@ -224,6 +224,7 @@ export class ApprovalSourceRepository {
         status: true,
         amountRupiah: true,
         matchResult: true,
+        lines: true,
         payment: { select: { status: true, failureReason: true, sentAt: true } },
         purchaseOrder: {
           select: {

@@ -11,6 +11,11 @@
 export const INVOICE_NUMBER_PATTERN = /^[A-Z0-9]+(?:[-/_][A-Z0-9]+)*$/;
 export const INVOICE_NUMBER_MAX_LENGTH = 64;
 
+/** Whether a bill's number has the shape of one, with no room for a sentence. */
+export function isInvoiceNumber(number: string): boolean {
+  return number.length <= INVOICE_NUMBER_MAX_LENGTH && INVOICE_NUMBER_PATTERN.test(number);
+}
+
 /** Whole numbers only: with more of a number on either side, nothing matches. */
 const NUMBER_IN_TEXT =
   /(?<![A-Z0-9][-/_]?)INV(?:[-/_][A-Z0-9]+)+(?![A-Z0-9]|[-/_]+[A-Z0-9]|\.\d)/giu;

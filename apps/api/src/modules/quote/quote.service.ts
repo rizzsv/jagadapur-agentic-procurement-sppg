@@ -2,6 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import {
   parseQuantity,
   parseRupiah,
+  wrapUntrusted,
   type RequestQuotesArgs,
   type RfqResponse,
 } from '@dapurjaga/shared';
@@ -234,9 +235,14 @@ export class QuoteService {
       items: sent.map((ingredient) => ({ ingredientCode: ingredient.code })),
     });
 
+    const status = await this.recordQuoteResponse({ response, claim, ingredients: sent });
+    const portalAnswer =
+      status === 'RESPONDED' ? null : wrapUntrusted('jawaban_portal', response.supplierNote);
+
     return {
       ...base,
-      status: await this.recordQuoteResponse({ response, claim, ingredients: sent }),
+      status,
+      ...(portalAnswer === null ? {} : { portalAnswer }),
       rfqId: claim.rfqId,
       quoteCount: claim.quoteIdByIngredientId.size,
     };
