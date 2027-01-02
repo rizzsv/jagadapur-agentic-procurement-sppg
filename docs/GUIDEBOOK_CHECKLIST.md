@@ -37,16 +37,16 @@
 
 ## 4. Repositori (README wajib 9 bagian)
 
-- [ ] (1) Project header
-- [ ] (2) Key features
-- [ ] (3) Tech stack
-- [ ] (4) System prerequisites
-- [ ] (5) Environment variables
-- [ ] (6) Getting started
-- [ ] (7) Usage example
-- [ ] (8) Demo credentials
-- [ ] (9) License & acknowledgments (termasuk daftar library dan alat AI, T-72/T-73)
-- [ ] Repo publik, tanpa secret
+- [ ] (1) Project header — sudah ditulis; menunggu URL live, API, video, dan proposal (`BELUM_ADA_URL_*`)
+- [x] (2) Key features
+- [x] (3) Tech stack
+- [x] (4) System prerequisites
+- [x] (5) Environment variables
+- [ ] (6) Getting started — sudah ditulis; langkah yang butuh Postgres belum dijalankan di lokal
+- [ ] (7) Usage example — sudah ditulis; urutan `curl` belum dijalankan dari ujung ke ujung
+- [x] (8) Demo credentials
+- [ ] (9) License & acknowledgments (termasuk daftar library dan alat AI, T-72/T-73) — lisensi dan daftar library selesai; menunggu deklarasi alat AI (`BELUM_DIISI_T73`)
+- [x] Repo publik, tanpa secret
 
 ## 5. Aplikasi berjalan
 
